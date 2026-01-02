@@ -1,0 +1,9 @@
+build
+**/__pycache__
+**/*.pyc
+anal/vv/output/
+test/*
+!test/
+!test/*.py
+!test/*.input
+!test/*.sh

@@ -1,0 +1,127 @@
+import matplotlib
+matplotlib.use('Agg')
+import configparser
+from mpi4py import MPI
+import sys
+import numpy as np
+import matplotlib.pyplot as plt
+from datetime import datetime
+from matplotlib.ticker import MultipleLocator
+
+comm = MPI.COMM_WORLD
+rank = comm.Get_rank()
+
+
+pic_path=sys.argv[1]
+input_path = "../namelist/initial_for_obstat.input"
+cf = configparser.ConfigParser()
+cf.read(input_path)
+
+casebag = eval(cf.get("case_ini", "casename_bag")).split(',')
+casename = eval(cf.get("case_ini", "casename_plot")).split(',')
+casepath = eval(cf.get("case_ini", "casepath"))
+mpas_num_lev = int(cf.get("case_ini", "mpas_num_lev"))
+mpas_num_lev_start = int(cf.get("case_ini", "mpas_num_lev_start"))
+delta_lev_id = int(cf.get("case_ini", "stat_interval_vertical"))
+var_name = eval(cf.get("case_ini", "var_name")).split(',')
+case_start_time = eval(cf.get("case_ini", "case_start_time"))
+case_end_time = eval(cf.get("case_ini", "case_end_time"))
+start0,start1,start2,start3,start4 = case_start_time.split(',',4)
+end0,end1,end2,end3,end4 = case_end_time.split(',',4)
+start_time = datetime(int(start0),int(start1),int(start2),int(start3),int(start4)).strftime("%Y%m%d%H%M")
+end_time = datetime(int(end0),int(end1),int(end2),int(end3),int(end4)).strftime("%Y%m%d%H%M")
+
+casename_in_key=casename[rank%len(casename)]
+casebag_in_key=casebag[rank%len(casebag)]
+
+f = open(casepath+casebag_in_key+'/vv'+casebag_in_key+'.dat', 'r')
+
+lineid=0
+numsplit=len(var_name)+1
+value=[]
+for line in f.readlines():
+    line = line.strip('[')
+    line = line.strip(']\n')
+    if lineid == 0:
+        title = line.split(',',numsplit)
+        title = [eval(x) for x in title]
+    else:
+        v = line.split(',')
+        v = [eval(x) for x in v]
+        value.append(v)
+    lineid=lineid+1
+
+print(value)
+value=np.array(value)
+id_start=value[:,-1].tolist().index(start_time)
+id_end=value[:,-1].tolist().index(end_time)
+id_var=[title.index(x) for x in var_name]
+print("title",title)
+print(id_var)
+
+value_send = value[id_start:id_end+1,:].tolist()
+value_gather = comm.gather(value_send, root=0)
+
+#linecolor=["red",[0,0.5,0],"blue","black","red",[0,0.5,0],"blue","black"]
+#linestyle=["-","-","-","-","--","--","--","--"]
+linecolor=["red","red",[0,0.5,0],[0,0.5,0],"blue","blue","black","black"]
+linestyle=["-","--","-","--","-","--","-","--"]
+#linestyle=["-","-","-","-","-","-","-","-","-"]
+#linecolor=["red","red","blue","blue","black","black"]
+
+
+if rank == 0:
+    print(len(value_gather))
+    print(len(value_gather[0]))
+    value_array=np.array(value_gather)
+    print("len_value:",len(value_array[0,0,:]))
+    fig = plt.figure(figsize=(20, 10))
+
+    createVar = locals()
+    for i in range(0,len(id_var)):
+        createVar["axes"+str(i)] = plt.axes([0.05+0.33*i, 0.65, 0.27, 0.3])
+        max_rmse1 = np.zeros([len(casename)])
+        for j in range(0, len(casename)):
+            if i < len(id_var):
+                array_plot= [float(x) for x in value_array[j,:,id_var[i]]]
+            else:
+                array_plot= [float(x) for x in value_array[j,:,-2]]
+            createVar["axes"+str(i)].plot(np.arange(1, len(array_plot)+1),array_plot,color=linecolor[j],label=casename[j]+'-RMSE',linestyle=linestyle[j], linewidth=2)
+            if i < len(id_var):
+                array_plot= [float(x) for x in value_array[j,:,id_var[i]+len(id_var)]]
+            else:
+                array_plot= [float(x) for x in value_array[j,:,-2]]
+            if j%2 == 0:
+                createVar["axes"+str(i)].plot(np.arange(1, len(array_plot)+1),array_plot,color=linecolor[j],label=casename[j]+'-prior STD',linestyle=linestyle[j], linewidth=2, marker='o')
+            else:
+                createVar["axes"+str(i)].plot(np.arange(1, len(array_plot)+1),array_plot,color=linecolor[j],label=casename[j]+'-prior STD',linestyle=linestyle[j], linewidth=2, marker='v')
+                
+            max_rmse1[j] = np.max(array_plot)
+            print("qsm",casename[j], var_name[id_var[i]], np.mean(array_plot))
+        if (i == 0):
+            plt.text(2, np.max(max_rmse1)/20, '(d)', size=15)
+        elif (i == 1):
+            plt.text(2, np.max(max_rmse1)/20, '(e)', size=15)
+        elif (i == 2):
+            plt.text(2, np.max(max_rmse1)/20, '(f)', size=15)
+        plt.tick_params(labelsize=15)
+        plt.xlim([1, len(array_plot)])
+        createVar["axes"+str(i)].set_ylim([0, np.max(max_rmse1)+0.5])
+        createVar["axes"+str(i)].xaxis.set_minor_locator(MultipleLocator(1))
+        createVar["axes"+str(i)].tick_params(top=True, which='both', direction='in')
+        if (var_name[id_var[i]] == 'u'):
+            createVar["axes"+str(i)].set_ylabel('RMSE/Prior STD of u (m/s)', fontsize=15)
+        elif (var_name[id_var[i]] == 'v'):
+            createVar["axes"+str(i)].set_ylabel('RMSE/Prior STD of v (m/s)', fontsize=15)
+        elif (var_name[id_var[i]] == 'pt'):
+            createVar["axes"+str(i)].set_ylabel('RMSE/Prior STD of pt (K)', fontsize=15)
+        plt.xticks(fontsize=15)
+        plt.yticks(fontsize=15)
+        plt.xlabel('timestep', fontsize=15)
+        plt.grid(b=True, which='major', axis='both', linestyle='--')
+        if (i==1):
+            plt.legend(loc='center',bbox_to_anchor=(0.5, -0.4), ncol=4, fontsize=15)
+            leg = plt.gca().get_legend()
+            ltext = leg.get_texts()
+            plt.setp(ltext)
+    plt.savefig(pic_path+"/"+"global-new"+".png", dpi=600, bbox_inches = 'tight')
