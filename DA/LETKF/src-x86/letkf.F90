@@ -1,6 +1,6 @@
 ! LETKF 3.0
 
-#include "../../utils/da_config.inc"
+#include "../../../prec_config.inc"
 
 #define DEBUG 1
 #define DEBUG_PRINT 1

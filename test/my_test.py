@@ -47,14 +47,15 @@ model = LGUnet_all(img_size=[721, 1440],
 mean = np.load(mean_npy_path)
 std = np.load(std_npy_path)
 
-inter_num = 8
+inter_num = 1 # 同化周期数
+total_num = 16 # 总member数
+group_num = 16  # 组数
+
 lev_num = 69
 lat_num = 721
 lon_num = 1440
 
-mct_rank = 2
-total_num = 16 # 总member数
-group_num = 16  # 组数
+mct_rank = 2 # 别动
 member_per_group = int(total_num / group_num) # 每组member数
 process_per_group = 1 # 每组进程数
 data_sz = []
@@ -78,7 +79,7 @@ if (group_rank % gather_cyc == 0):
         inf_mem = total_num - group_rank
 
 def mct_init():
-    print("begin mct init ", bias_rank, comm_rank, new_comm_rank, inf_mem, flush=True)
+    print("[fengwu] begin mct init ", bias_rank, comm_rank, new_comm_rank, inf_mem, flush=True)
     py_root = bias_rank
     # py_comm = new_comm
     # (mem, lev, lat, lon)  -> (mem, lat, lon, lev)
@@ -101,7 +102,7 @@ def mct_init():
     bias_pos = group_rank * member_per_group * lev_num * lat_num * lon_num
     send_st = [bias_pos + 1]
     send_ln = [member_per_group * lev_num * lat_num * lon_num]
-    print(new_comm_rank, send_st, send_ln, flush=True)
+    # print(new_comm_rank, send_st, send_ln, flush=True)
     # py_map_send = MapInit(send_st, send_ln, new_comm, total_num*lev_num*lat_num*lon_num, mct_rank)
     # print("done send map init", comm_rank, flush=True)
     # router_send = RouterInit(mct_rank-1, py_map_send, new_comm)
@@ -109,7 +110,7 @@ def mct_init():
     # vector_size_send = py_map_send.Getlsize(new_comm_rank)
     # print("done send vector init", comm_rank, flush=True)
     # vec_send = AttrVectInit(avsize=vector_size_send, rList='val')
-    print("end mct init", comm_rank, flush=True)
+    print("[fengwu] end mct init ", comm_rank, flush=True)
 
     return router_recv, vec_recv, router_recv, vec_recv
 

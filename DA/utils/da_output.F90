@@ -1,4 +1,4 @@
-#include "da_config.inc"
+#include "../prec_config.inc"
 module da_output_mod
 
     use coupler_config, only:case_name, atm_mpas_sceneid, num_lon, num_lat, num_lev, lev_phs

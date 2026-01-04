@@ -20,7 +20,7 @@ def MCTWorldInit(ncomps: int, gComm: MPI.Comm, myComm: MPI.Comm, myid: int):
     nProcs = None
 
     #Gather Local Sizes
-    print ("mctworld_init", Lid, Gid, ncomps, flush=True)
+    # print ("mctworld_init", Lid, Gid, ncomps, flush=True)
 
     if Gid == 0:
         nProcs = np.empty([ncomps], dtype='i')

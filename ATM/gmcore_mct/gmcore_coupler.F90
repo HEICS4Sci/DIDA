@@ -1,4 +1,4 @@
-#include "../../mp_config/mct_config.inc"
+#include "../../prec_config.inc"
 
 #define INDEX(i, j, k, N, L) ((i-1)*(N)*(L)+(j-1)*(L)+(k-1))
 

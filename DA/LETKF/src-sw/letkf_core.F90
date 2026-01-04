@@ -10,7 +10,7 @@
 ! overline_w : overline w^a
  
 
-#include "../../utils/da_config.inc"
+#include "../../../prec_config.inc"
 #define DEBUG 1
 
 subroutine letkf_core_batch(batch,batch_large_matrix,MAX_OBS,nanals,nobsl,hxens,rdiaginv,dep,rloc,trans,&

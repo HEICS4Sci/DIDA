@@ -1,5 +1,5 @@
 #!/bin/sh
-DIDAROOT=$PWD/..
+DIDAROOT=$PWD
 build_dir=build
 threads=24
 
@@ -47,15 +47,8 @@ else
   fi
   mkdir ${DIDAROOT}/$build_dir
   cd ${DIDAROOT}/$build_dir
-  cmake -C CMakeLists.$DIDA_PLATFORM.txt ..
+  cmake .. -DDIDA_PLATFORM=$DIDA_PLATFORM
   make -j $threads
-
-  if [ -e dida.exe ]; then
-    echo '     'dida.exe created!
-  else
-    echo '     'dida.exe NOT created!
-  fi
-  sleep 1
 
   echo ' '
   echo ======================================================================

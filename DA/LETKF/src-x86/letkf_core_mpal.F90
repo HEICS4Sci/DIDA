@@ -1,4 +1,4 @@
-#include "../../utils/da_config.inc"
+#include "../../../prec_config.inc"
 
 subroutine letkf_core_mpal(nanals,nobsl,hxens,rdiaginv,dep,rloc,trans,overline_w,inflation_factor,pflag)
 

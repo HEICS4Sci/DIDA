@@ -1,4 +1,4 @@
-#include "../../mp_config/mct_config.inc"
+#include "../../prec_config.inc"
 
 module atm_coupler
 

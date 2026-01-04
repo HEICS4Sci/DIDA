@@ -1,4 +1,4 @@
-#include "da_config.inc"
+#include "../prec_config.inc"
 module da_vert_coord_mod
 
     use flogger

@@ -116,7 +116,7 @@ then
    
    # sw
    if [[ "$DIDA_PLATFORM" == "x86" ]]; then
-      salloc -n $p -p intel mpirun -n $p python consumer-level-nc-update-corun.py ../$pic_path ../namelist/initial_for_obstat.input 1234
+      salloc -J dida-vv -n $p -p intel mpirun -n $p python consumer-level-nc-update-corun.py ../$pic_path ../namelist/initial_for_obstat.input 1234
    elif [[ "$DIDA_PLATFORM" == "sw" ]]; then
       python cal_rmse.py ../$pic_path ../namelist/initial_for_obstat.input 1234
    else

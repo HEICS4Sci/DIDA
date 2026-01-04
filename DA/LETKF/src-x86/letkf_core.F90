@@ -9,7 +9,7 @@
 ! trans      : W^a
 ! overline_w : overline w^a
 
-#include "../../utils/da_config.inc"
+#include "../../../prec_config.inc"
 
 #define DEBUG 1
 

@@ -2,6 +2,9 @@ module randn_mod
   Implicit None
 
   double precision, parameter :: pi = 3.141592653589793239
+  integer, dimension(33) :: seed
+  integer, parameter :: seed_value = 888
+
 ! ran return a uniform random number between 0-1  
 ! norma return a normal distribution  
 contains 
@@ -9,8 +12,11 @@ contains
     implicit none 
     integer , save :: flag = 0
     double precision :: ran 
-    if(flag==0) then 
-      call random_seed()
+    if(flag==0) then
+      ! call random_seed()
+      ! Set the seed to a specific value for consistent results
+      seed = seed_value
+      call random_seed(PUT=seed)
       flag = 1 
     endif 
     call random_number(ran)     ! built in fortran 90 random number

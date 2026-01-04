@@ -1,4 +1,4 @@
-#include "../../utils/da_config.inc"
+#include "../../../prec_config.inc"
 #define SINGLE_POINT 0
 
 module read_obs_mod
