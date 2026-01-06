@@ -45,12 +45,10 @@ module coupler_mod
     end if
     range(3,1) = 1
 
-    print *, "MPI_COMM_GROUP =", ai_share_process
     call MPI_COMM_GROUP(MPI_COMM_WORLD, global_group, ierr)
     call MPI_GROUP_RANGE_INCL(global_group, 1, range, local_group, ierr)
     call MPI_COMM_CREATE_GROUP(MPI_COMM_WORLD, local_group, 0, dida_comm, ierr)
   
-    print *, "MPI_COMM_SIZE =", ai_share_process
     call MPI_COMM_SIZE(dida_comm, cinfo%globalsize, ierr)
     call MPI_COMM_RANK(dida_comm, cinfo%globalrank, ierr)
 
@@ -66,7 +64,6 @@ module coupler_mod
     snode_color=DEFAULT_Color
     snode_atmgcolor=DEFAULT_Color
 
-    print *, "MPI_GET_PROCESSOR_NAME =", ai_share_process
     call MPI_GET_PROCESSOR_NAME(hostname, namelen, ierr)
     call MPI_ALLGATHER(hostname, 16, MPI_CHARACTER, hostnames, 16, &
         MPI_CHARACTER,  dida_comm, ierr)
@@ -93,7 +90,6 @@ module coupler_mod
     ! cnn_comp
     ! case no python
     ! cinfo%ncomps = cinfo%ncomps + 1
-    print *, "ai_share_process =", ai_share_process
     if (ai_use_python .or. .not. ai_share_process) then
       cinfo%ncomps = cinfo%ncomps + 1
     end if
@@ -159,13 +155,11 @@ module coupler_mod
     atm_groupmember%atm_subgid = atm_gcolor(cinfo%globalrank) + 1
     atm_groupmember%snode_id = snode_color(cinfo%globalrank)
 
-    print *, "MPI_COMM_SPLIT"
     call MPI_COMM_SPLIT(dida_comm, snode_color(cinfo%globalrank) ,&
                         0, snode%snode_comm, ierr)
     call MPI_COMM_SIZE(snode%snode_comm, snode%snode_size, ierr)
     call MPI_COMM_RANK(snode%snode_comm, snode%snode_rank, ierr)
 
-    print *, "MPI_COMM_SPLIT"
     call MPI_COMM_SPLIT(dida_comm, snode_atmgcolor(cinfo%globalrank) , &
                         0, atm_groupmember%atm_snodesubcomm, ierr)
     call MPI_COMM_SIZE(atm_groupmember%atm_snodesubcomm, &
@@ -173,7 +167,6 @@ module coupler_mod
     call MPI_COMM_RANK(atm_groupmember%atm_snodesubcomm, &
                        atm_groupmember%atm_snodesubrank, ierr)
 
-    print *, "MPI_COMM_SPLIT"
     call MPI_COMM_SPLIT(dida_comm, atm_gcolor(cinfo%globalrank) , &
                         0, atm_groupmember%atm_subcomm, ierr)
     call MPI_COMM_SIZE(atm_groupmember%atm_subcomm, &

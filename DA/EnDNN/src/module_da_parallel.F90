@@ -120,12 +120,13 @@ module da_parallel
     ! !!!!!!!!!!!!!
     ! !!!!!!!!!!!!!
 
-    print *, "da_parallel_nmax", n_max
+    ! print *, "da_parallel_nmax", n_max
 
     ! call obs_init(ens)
     call pro_info_init(da_rc, ny, nx, coords(2)+1, coords(1)+1, y_sec, y_res, x_sec, x_res)
     ! call pro_info_show()
 
+    ! TODO:
     call da_vert_coord_init(num_lev, vert_coord_scheme, vert_coord_template)
 
     ! call letkf_init(ens, ny, nx, num_lev, da_halo, n_max, &
@@ -161,8 +162,8 @@ module da_parallel
     integer, intent(in) :: num_times
     axb_type, intent(in) :: xb_in(ens, n_max, 1-da_halo:nx+da_halo, 1-da_halo:ny+da_halo)
     axb_type, intent(out) :: xa_out(ens, n_max, 1-da_halo:nx+da_halo, 1-da_halo:ny+da_halo)
-    real(8), intent(out) :: spread_b(n_max, 1:nx, 1:ny)
-    real(8), intent(out) :: spread_a(n_max, 1:nx, 1:ny)
+    axb_type, intent(out) :: spread_b(n_max, 1:nx, 1:ny)
+    axb_type, intent(out) :: spread_a(n_max, 1:nx, 1:ny)
 
 #if (HALF_PRECISION == 1)
     type(rpe_var) :: tmp

@@ -68,12 +68,17 @@ if (( $# == 2)); then
     cp $py_script $work_dir/
     cd $work_dir
 
-    ntasks_per_node=16
+    export OMP_NUM_THREADS=4
+    export I_MPI_DEBUG=5
+    export I_MPI_PIN_DOMAIN=omp:compact
+    export KMP_AFFINITY=granularity=fine,compact,1,0
+    ntasks_per_node=`expr 64 / $OMP_NUM_THREADS`
     mo_num=`expr $num_proc % $ntasks_per_node`
     if [ $mo_num -gt "0" ]; then
         mo_num=1
     fi
     node_num=`expr $num_proc / $ntasks_per_node + $mo_num`
+    echo "[INFO] $OMP_NUM_THREADS/proc, $ntasks_per_node procs/node, $node_num nodes"
 
     ulimit -s unlimited
     ulimit -c unlimited

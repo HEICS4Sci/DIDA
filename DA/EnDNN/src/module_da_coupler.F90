@@ -182,11 +182,11 @@ subroutine init_da_coupler(MPI_DA_GROUP)
   call log_notice("before map_init")
 
   call GlobalSegMap_init(DA_GSMap, start, length, 0, MPI_DA_GROUP, DA_Id, gsize=gnum)
-  if (myid == 0) then
-    ! do i = 1, ij
-    !   print *, "Seg1Debug ", start(i), length(i)
-    ! end do
-  end if
+  ! if (myid == 0) then
+  !   ! do i = 1, ij
+  !   !   print *, "Seg1Debug ", start(i), length(i)
+  !   ! end do
+  ! end if
 
   deallocate(start)
   deallocate(length)
@@ -396,14 +396,14 @@ subroutine dafatm_coupling(MPI_DA_GROUP)
   axb_type, allocatable, dimension(:, :, :) :: da_data_mean
   axb_type, allocatable, dimension(:, :, :) :: result_data_mean
 
-  real(8), allocatable, dimension(:, :, :) :: spread_b
-  real(8), allocatable, dimension(:, :, :) :: spread_a
+  xb_type, allocatable, dimension(:, :, :) :: spread_b
+  xb_type, allocatable, dimension(:, :, :) :: spread_a
 
-  real(8), allocatable, dimension(:, :, :, :) :: data_middle
-  real(8), allocatable, dimension(:, :, :, :) :: data_to_svr
-  ! real(8), allocatable, dimension(:, :, :, :) :: data_to_svr_all
-  real(8), allocatable, dimension(:, :, :, :) :: data_from_svr
-  ! real(8), allocatable, dimension(:, :, :, :) :: data_from_svr_sep
+  xb_type, allocatable, dimension(:, :, :, :) :: data_middle
+  xb_type, allocatable, dimension(:, :, :, :) :: data_to_svr
+  ! xb_type, allocatable, dimension(:, :, :, :) :: data_to_svr_all
+  xb_type, allocatable, dimension(:, :, :, :) :: data_from_svr
+  ! xb_type, allocatable, dimension(:, :, :, :) :: data_from_svr_sep
   integer :: data_info(10)
   integer :: send_data_sz, recv_data_sz, global_rank, da_size
   integer :: istat(mpi_status_size)

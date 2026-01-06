@@ -689,7 +689,7 @@ contains
     print *, "onepoint debug obserror ", obsinfo%obs_nvar, obs_r_tmp(1,1)
 #endif
 
-    print *, "obserror debug ", obs_r_tmp, obsinfo%obs_nvar, obsinfo%obs_nz, obs_err
+    ! print *, "obserror debug ", obs_r_tmp, obsinfo%obs_nvar, obsinfo%obs_nz, obs_err
 
     do n = 1, obsinfo%obs_nvar
       do i = 1, obsinfo%obs_nz
