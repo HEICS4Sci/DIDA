@@ -36,7 +36,7 @@ subroutine letkf_compute_nooverlap(xb, axb, xa, axa)
    ! ayb_type :: ayb(MAX_OBS)
    ayb_type :: dis(MAX_OBS, batch_num)
    yb_type  :: rloc(MAX_OBS, batch_num)
-   real(8)  :: rdiaginv(MAX_OBS, batch_num)
+   yb_type  :: rdiaginv(MAX_OBS, batch_num)
 
    ! result of letkf_core
    yb_type :: trans(ens, ens, batch_num)
@@ -294,7 +294,7 @@ subroutine letkf_compute(xb, axb, xa, axa)
    ayb_type :: ayb(MAX_OBS)
    ayb_type :: dis(MAX_OBS)
    yb_type  :: rloc(MAX_OBS)
-   real(8)  :: rdiaginv(MAX_OBS)
+   yb_type  :: rdiaginv(MAX_OBS)
 
    ! result of letkf_core
    yb_type :: trans(ens, ens)
@@ -639,14 +639,14 @@ subroutine letkf_compute_nooverlap_vertical(xb, axb, xa, axa, ntimes)
    yb_type, allocatable, dimension(:, :)  :: yb
    ayb_type, allocatable, dimension(:) :: ayb, dis, obs_lnp
    yb_type, allocatable, dimension(:) :: rloc_no_vertical, rloc
-   real(8), allocatable, dimension(:) :: rdiaginv
+   yb_type, allocatable, dimension(:) :: rdiaginv
 
    !yb_type  :: yb(ens, MAX_OBS)
    !ayb_type :: ayb(MAX_OBS)
    !ayb_type :: dis(MAX_OBS)
    !yb_type  :: rloc_no_vertical(MAX_OBS)
    !yb_type  :: rloc(MAX_OBS)
-   !real(8)  :: rdiaginv(MAX_OBS)
+   !yb_type  :: rdiaginv(MAX_OBS)
    !ayb_type :: obs_lnp(MAX_OBS)
 
    ayb_type :: alnp(nz)
@@ -699,13 +699,6 @@ subroutine letkf_compute_nooverlap_vertical(xb, axb, xa, axa, ntimes)
 
          call get_yb_nobsl(sj, si, ej, ei, nobsl)
 
-         !yb_type  :: yb(ens, MAX_OBS)
-         !ayb_type :: ayb(MAX_OBS)
-         !ayb_type :: dis(MAX_OBS)
-         !yb_type  :: rloc_no_vertical(MAX_OBS)
-         !yb_type  :: rloc(MAX_OBS)
-         !real(8)  :: rdiaginv(MAX_OBS)
-         !ayb_type :: obs_lnp(MAX_OBS)
          allocate(yb(ens, nobsl))
          allocate(dis(nobsl))
          allocate(rdiaginv(nobsl))

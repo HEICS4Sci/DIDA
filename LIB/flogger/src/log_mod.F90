@@ -50,8 +50,13 @@ contains
   subroutine log_init_file()
     character(128) :: filename
 
+#ifdef DIDA_SW
+#warning "Ignore time intrinsic for log file naming on SW."
+    mytime = ' '
+#else
+#warning "Using time intrinsic for log file naming."
     call time(mytime)
-    !mytime = ' '
+#endif
     call date_and_time(mydate)
 
     if(atm_groupmember%atm_subgid .eq. (DA_Color + 1)) then
@@ -69,8 +74,11 @@ contains
   subroutine log_close_file()
     character(128) :: filename
 
+#ifdef DIDA_SW
+    mytime = ' '
+#else
     call time(mytime)
-    !mytime = ' '
+#endif
     call date_and_time(mydate)
 
     if(atm_groupmember%atm_subgid .eq. (DA_Color + 1)) then
@@ -108,8 +116,11 @@ contains
     logical is_redirected
     is_redirected = .not. isatty(6)
 
+#ifdef DIDA_SW
+    mytime = ' '
+#else
     call time(mytime)
-    !mytime = ' '
+#endif
     call date_and_time(mydate)
 
     if (present(file) .and. present(line)) then
@@ -165,8 +176,11 @@ contains
     logical is_redirected
     is_redirected = .not. isatty(6)
 
+#ifdef DIDA_SW
+    mytime = ' '
+#else
     call time(mytime)
-    !mytime = ' '
+#endif
     call date_and_time(mydate)
 
     if (present(file) .and. present(line)) then
@@ -223,8 +237,11 @@ contains
     logical is_redirected
     is_redirected = .not. isatty(6)
 
+#ifdef DIDA_SW
+    mytime = ' '
+#else
     call time(mytime)
-    !mytime = ' '
+#endif
     call date_and_time(mydate)
 
     if (present(file) .and. present(line)) then
@@ -312,8 +329,11 @@ contains
     logical is_redirected
     is_redirected = .not. isatty(6)
 
+#ifdef DIDA_SW
+    mytime = ' '
+#else
     call time(mytime)
-    !mytime = ' '
+#endif
     call date_and_time(mydate)
 
     if (is_redirected) then
@@ -359,8 +379,11 @@ contains
 
     call MPI_COMM_RANK(MPI_COMM_WORLD, myrank, ierr)
 
+#ifdef DIDA_SW
+    mytime = ' '
+#else
     call time(mytime)
-    !mytime = ' '
+#endif
     call date_and_time(mydate)
 
     if(myrank == 0) then

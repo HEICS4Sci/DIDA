@@ -296,9 +296,6 @@ subroutine obs_interpolation_3d_2(xb, axb, ph, obs_d, obs_vid, obs_i, t1, t2)
                   r3 = r3 * t2 + r4 * (1 - t2)
                   obs_d%pro_yb(i, k, l, obs_i) = r1 * t3 + r3 * (1 - t3)
                   
-                  if (isnan(obs_d%pro_yb(i,k,l,obs_i))) then
-                     print *, "nan interpolate ", i, k, l, obs_i
-                  end if
                   ! print *, "t1=", t1, ",t2=",t2,",t3=",t3,",xb=",xb(i,tl:tl+1,1:2,1:2)+axb(tl:tl+1,1:2,1:2),",pro=",obs_d%pro_yb(i, k, l, obs_i)
                   
                   ! if (pid == 0 .and. obs_d%pro_yb(i, k, l, obs_i) == 0.0) then

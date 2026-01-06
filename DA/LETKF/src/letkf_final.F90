@@ -10,6 +10,7 @@ subroutine letkf_final()
             end do
         end do
     end do
+    ! obs ordered deallocation
     if (allocated(obs_ordered%obs_varname)) deallocate(obs_ordered%obs_varname)
     if (allocated(obs_ordered%obs_npos)) deallocate(obs_ordered%obs_npos)
     if (allocated(obs_ordered%lat)) deallocate(obs_ordered%lat)

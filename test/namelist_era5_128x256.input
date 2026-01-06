@@ -28,6 +28,8 @@
    lev_phs                   = 5000, 10000, 15000, 20000, 25000, 30000, 40000, 50000, 60000, 70000, 85000, 92500, 100000
    da_asynchronous           = 0
    da_mode                   = 0
+   ai_use_python             = .true.
+   ai_share_process          = .false.
    atm_group                 = 0
    atm_group_num             = 0
    atm_stride                = 512
@@ -36,6 +38,7 @@
    da_group_num              = 1
    da_stride                 = 512
    da_root                   = 0
+   da_output_on              = 1
    vert_coord_template       = 'wrf_l32'
    vert_coord_scheme         = 'hybrid'
 /

@@ -2,8 +2,9 @@ import argparse
 import os
 import torch
 import sys
-sys.path.append('../exptest/fengwu-lite')
-sys.path.append('../../')
+
+sys.path.append("../exptest/fengwu-lite")
+sys.path.append("../../")
 from utils.builder import ConfigBuilder
 import utils.misc as utils
 from collections import OrderedDict
@@ -20,44 +21,49 @@ from python_mct.PyRouter import RouterInit
 from python_mct.PyAttrVect import AttrVectInit
 from python_mct.PyTransfer import PyMCTRecv, PyMCTSend
 import gc
+import time
 
-model_checkpoint = os.path.join('../exptest/fengwu-lite', 'configs', 'checkpoint_withoutreplaybuff_1inp.pth')
-mean_npy_path = '../exptest/fengwu-lite/configs/fengwu_mean.npy'
-std_npy_path = '../exptest/fengwu-lite/configs/fengwu_std.npy'
+model_checkpoint = os.path.join(
+    "../exptest/fengwu-lite", "configs", "checkpoint_withoutreplaybuff_1inp.pth"
+)
+mean_npy_path = "../exptest/fengwu-lite/configs/fengwu_mean.npy"
+std_npy_path = "../exptest/fengwu-lite/configs/fengwu_std.npy"
 # model = None
-model = LGUnet_all(img_size=[721, 1440],
-                    patch_size=[3, 2],
-                    stride=[2, 2],
-                    in_chans=69,
-                    out_chans=138,
-                    enc_depths=[2, 2, 2],
-                    enc_heads=[3, 6, 6],
-                    lg_depths=[4, 4, 4],
-                    lg_heads=[6, 6, 6],
-                    inchans_list=[4, 13, 13, 13, 13, 13],
-                    outchans_list=[8, 26, 26, 26, 26, 26],
-                    enc_dim=96,
-                    embed_dim=1152,
-                    window_size=[6, 12],
-                    Weather_T=1,
-                    drop_path=0.,
-                    use_checkpoint=True,
-                    inp_length=1,
-                    use_mlp=False,)
+model = LGUnet_all(
+    img_size=[721, 1440],
+    patch_size=[3, 2],
+    stride=[2, 2],
+    in_chans=69,
+    out_chans=138,
+    enc_depths=[2, 2, 2],
+    enc_heads=[3, 6, 6],
+    lg_depths=[4, 4, 4],
+    lg_heads=[6, 6, 6],
+    inchans_list=[4, 13, 13, 13, 13, 13],
+    outchans_list=[8, 26, 26, 26, 26, 26],
+    enc_dim=96,
+    embed_dim=1152,
+    window_size=[6, 12],
+    Weather_T=1,
+    drop_path=0.0,
+    use_checkpoint=True,
+    inp_length=1,
+    use_mlp=False,
+)
 mean = np.load(mean_npy_path)
 std = np.load(std_npy_path)
 
-inter_num = 1 # 同化周期数
-total_num = 16 # 总member数
+inter_num = 4  # 同化周期数
+total_num = 16  # 总member数
 group_num = 16  # 组数
 
 lev_num = 69
 lat_num = 721
 lon_num = 1440
 
-mct_rank = 2 # 别动
-member_per_group = int(total_num / group_num) # 每组member数
-process_per_group = 1 # 每组进程数
+mct_rank = 2  # 别动
+member_per_group = int(total_num / group_num)  # 每组member数
+process_per_group = 1  # 每组进程数
 data_sz = []
 bias_rank = int(sys.argv[1])
 gourp_root_rank = bias_rank
@@ -73,13 +79,21 @@ group_rank = int(new_comm_rank / process_per_group)
 
 gather_cyc = 1
 inf_mem = 0
-if (group_rank % gather_cyc == 0):
+if group_rank % gather_cyc == 0:
     inf_mem = gather_cyc
-    if (total_num - group_rank < gather_cyc):
+    if total_num - group_rank < gather_cyc:
         inf_mem = total_num - group_rank
 
+
 def mct_init():
-    print("[fengwu] begin mct init ", bias_rank, comm_rank, new_comm_rank, inf_mem, flush=True)
+    print(
+        "[fengwu] begin mct init ",
+        bias_rank,
+        comm_rank,
+        new_comm_rank,
+        inf_mem,
+        flush=True,
+    )
     py_root = bias_rank
     # py_comm = new_comm
     # (mem, lev, lat, lon)  -> (mem, lat, lon, lev)
@@ -91,13 +105,15 @@ def mct_init():
     recv_st = [group_rank * member_per_group * lev_num * lat_num * lon_num + 1]
     recv_ln = [inf_mem * lev_num * lat_num * lon_num]
 
-    py_map_recv = MapInit(recv_st, recv_ln, new_comm, total_num*lev_num*lat_num*lon_num, mct_rank)
+    py_map_recv = MapInit(
+        recv_st, recv_ln, new_comm, total_num * lev_num * lat_num * lon_num, mct_rank
+    )
     # print("done recv map init", comm_rank, flush=True)
-    router_recv = RouterInit(mct_rank-1, py_map_recv, new_comm)
+    router_recv = RouterInit(mct_rank - 1, py_map_recv, new_comm)
     # print("done recv router init", comm_rank, flush=True)
     vector_size_recv = py_map_recv.Getlsize(new_comm_rank)
     # print("done recv vector init", comm_rank, flush=True)
-    vec_recv = AttrVectInit(avsize=vector_size_recv, rList='val')
+    vec_recv = AttrVectInit(avsize=vector_size_recv, rList="val")
 
     bias_pos = group_rank * member_per_group * lev_num * lat_num * lon_num
     send_st = [bias_pos + 1]
@@ -114,25 +130,30 @@ def mct_init():
 
     return router_recv, vec_recv, router_recv, vec_recv
 
+
 def normalization(field, mean, std):
     return (field - mean) / std
+
 
 def denormalization(field, mean, std):
     return field * std + mean
 
+
 def run(recv_router, recv_vec, send_router, send_vec, iternum):
     if iternum == 0:
-        if (group_rank % gather_cyc == 0):
+        if group_rank % gather_cyc == 0:
             print(model_checkpoint, flush=True)
             if os.path.exists(model_checkpoint):
-                checkpoint_dict = torch.load(model_checkpoint, map_location=torch.device('cpu'))
+                checkpoint_dict = torch.load(
+                    model_checkpoint, map_location=torch.device("cpu")
+                )
             else:
                 # self.logger.info("checkpoint is not exist")
                 print("checkpoint is not exist")
                 checkpoint_dict = None
             checkpoint_model = checkpoint_dict
-            #del checkpoint_dict['model']['max_logvar']
-            #del checkpoint_dict['model']['min_logvar']
+            # del checkpoint_dict['model']['max_logvar']
+            # del checkpoint_dict['model']['min_logvar']
             new_state_dict = OrderedDict()
             for k, v in checkpoint_model.items():
                 if "module" == k[:6]:
@@ -142,58 +163,67 @@ def run(recv_router, recv_vec, send_router, send_vec, iternum):
                 new_state_dict[name] = v
             # print(new_state_dict)
             model.load_state_dict(new_state_dict)
-            device = 'cpu'
+            device = "cpu"
             model.to(device)
             model.eval()
-            #mean = np.load(mean_npy_path)
-            #std = np.load(std_npy_path)
+            # mean = np.load(mean_npy_path)
+            # std = np.load(std_npy_path)
     new_comm.barrier()
-    print('iternum', iternum, 'begin', flush=True)
+    print("iternum", iternum, "begin", flush=True)
 
     print("wait for da", flush=True)
     PyMCTRecv(recv_router, recv_vec)
     print("recv from da", flush=True)
 
-    rsv = recv_vec.exportRAttr('val')
+    rsv = recv_vec.exportRAttr("val")
 
-    if (group_rank % gather_cyc == 0):
-        #(mem, lat, lon, lev) (0,1,2,3) -> (mem, lev, lat, lon) (0,3,1,2)
+    if group_rank % gather_cyc == 0:
+        # (mem, lat, lon, lev) (0,1,2,3) -> (mem, lev, lat, lon) (0,3,1,2)
         rsv = rsv.reshape(inf_mem, lat_num, lon_num, lev_num)
-        rsv = np.transpose(rsv,(0,3,1,2))
+        rsv = np.transpose(rsv, (0, 3, 1, 2))
 
         result = np.empty([inf_mem, lev_num, lat_num, lon_num])
 
         for mem_i in range(inf_mem):
 
-            tmp_rsv = rsv[mem_i:mem_i+1]
+            tmp_rsv = rsv[mem_i : mem_i + 1]
             tmp_rsv = normalization(mean=mean, std=std, field=tmp_rsv)
 
             # print(rsv.shape, rsv.dtype)
 
-            tmp_rsv = tmp_rsv.astype('float32')
-            device = 'cpu'
+            tmp_rsv = tmp_rsv.astype("float32")
+            device = "cpu"
             ipt = torch.tensor(tmp_rsv).to(device)
+
+            # Record the start time
+            start_time = time.perf_counter()
             with torch.no_grad():
                 opt = model(ipt)
-            tmp_result = opt[:, :69].detach().numpy()
+            # Record the end time
+            end_time = time.perf_counter()
+            print(
+                f"[fengwu] rank {comm_rank}: elapsed {end_time - start_time:.6f} s",
+                flush=True,
+            )
 
+            tmp_result = opt[:, :69].detach().numpy()
             tmp_result = denormalization(mean=mean, std=std, field=tmp_result)
 
             has_nan = np.isnan(tmp_result).any()
             print(new_comm_rank, "数组中有NaN值:", has_nan, flush=True)
 
-            result[mem_i:mem_i+1] = tmp_result
+            result[mem_i : mem_i + 1] = tmp_result
             del tmp_rsv, tmp_result
             gc.collect()
 
-        #(mem, lev, lat, lon) (0,1,2,3) -> (mem, lat, lon, lev)  (0,2,3,1)
+        # (mem, lev, lat, lon) (0,1,2,3) -> (mem, lat, lon, lev)  (0,2,3,1)
         result = result.reshape(inf_mem, lev_num, lat_num, lon_num)
-        result = np.transpose(result,(0,2,3,1))
+        result = np.transpose(result, (0, 2, 3, 1))
 
         print("send to da", flush=True)
-        result = result.reshape(inf_mem * lev_num * lat_num * lon_num).astype('float64')
+        result = result.reshape(inf_mem * lev_num * lat_num * lon_num).astype("float64")
         # print(result.dtype, flush=True)
-        send_vec.importRAttr('val', result)
+        send_vec.importRAttr("val", result)
     PyMCTSend(send_router, send_vec)
     # for test
     # ipt_npy = np.load("/ddnstor/xuewei/jiaqilong/era5/13level/2018-01-01-00:00:00.npy").astype(np.float32)
@@ -209,17 +239,19 @@ def run(recv_router, recv_vec, send_router, send_vec, iternum):
     # print(opt.shape)
     # np.save('output.npy', opt)
 
-    
+
 def main():
     recv_router, recv_vec, send_router, send_vec = mct_init()
     for x in range(inter_num):
-        run(iternum = x,
-            recv_router=recv_router, 
-            recv_vec=recv_vec, 
-            send_router=send_router, 
-            send_vec=send_vec)
+        run(
+            iternum=x,
+            recv_router=recv_router,
+            recv_vec=recv_vec,
+            send_router=send_router,
+            send_vec=send_vec,
+        )
 
-    
+
 if __name__ == "__main__":
     # parser = argparse.ArgumentParser()
     # parser.add_argument('--seed',           type = int,     default = 0,                                            help = 'seed')
@@ -233,7 +265,6 @@ if __name__ == "__main__":
     # # parser.add_argument('--world_size',     type = int,     default = -1,                                           help = 'number of distributed processes')
     # parser.add_argument('--init_method',    type = str,     default = 'tcp://127.0.0.1:23456',                      help = 'multi process init method')
     # parser.add_argument('--cfgdir',         type = str,     default = '/mnt/petrelfs/chenkang/code/game/output',  help = 'Where to save the results')
-
 
     # args = parser.parse_args()
 

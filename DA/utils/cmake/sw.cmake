@@ -20,6 +20,7 @@ set(utils_files
 
 set(letkf_core_file
   ../LETKF/src/letkf_core.F90
+  ../LETKF/src/letkf_core_batch.F90
   ../LETKF/src/letkf_core_mpal.F90)
 
 set(letkf_files

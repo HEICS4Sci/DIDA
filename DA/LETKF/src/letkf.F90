@@ -92,7 +92,7 @@ module letkf_mod
 ! da_var_level(n_var): da variable level
    integer :: da_var_start(20)
    integer :: da_var_lev(20)
-   real(8) :: da_lev_phs(40)
+   ayb_type :: da_lev_phs(40)
 
 ! cube_n : letkf horizonal cube size
    integer :: cube_n
@@ -168,7 +168,7 @@ module letkf_mod
 
 contains
 
-#define MAX_OBS 81920
+#define MAX_OBS 8192
 
    subroutine letkf_run(ntimes, xb, axb, xa, axa)
 
@@ -193,10 +193,9 @@ contains
 
       integer :: i, j, k, indx
       yb_type :: debug_sum
-      integer :: ierr
 
 #if (DEBUG_BARRIER == 1)
-
+      integer :: ierr
       call mpi_barrier(comm_letkf, ierr)
 #endif
 
@@ -235,7 +234,6 @@ contains
 #endif
 
 #if (DEBUG_PRINT == 1)
-      call mpi_barrier(comm_letkf, ierr)
       call log_notice("Obslist generation & communication done!")
 #endif
 

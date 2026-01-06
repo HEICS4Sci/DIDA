@@ -15,7 +15,7 @@
     atm_phase_diff = 1800
     da_endnn_in_seconds = 30
     da_start_time = 2018, 1, 1, 0, 0
-    end_time = 2018, 1, 1, 6, 0
+    end_time = 2018, 1, 2, 0, 0
     da_in_seconds = 21600
     atm_ensemble_total = 16
     atm_ensemble_group = 0
@@ -29,6 +29,8 @@
               70000, 85000, 92500, 100000
     da_asynchronous = 0
     da_mode = 0
+    ai_use_python             = .true.
+    ai_share_process          = .false.
     atm_group = 0
     atm_group_num = 0
     atm_stride = 128
@@ -37,6 +39,7 @@
     da_group_num = 1
     da_stride = 128
     da_root = 0
+    da_output_on = 1
     vert_coord_template = 'wrf_l32'
     vert_coord_scheme = 'hybrid'
 /

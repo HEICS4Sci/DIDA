@@ -91,6 +91,8 @@ module coupler_config
   real(8) :: lev_phs(20)
   integer :: da_asynchronous
   integer :: da_mode
+  logical :: ai_use_python
+  logical :: ai_share_process
   integer :: atm_group
   integer :: atm_group_num
   integer :: atm_stride
@@ -99,6 +101,7 @@ module coupler_config
   integer :: da_group_num
   integer :: da_stride
   integer :: da_root
+  integer :: da_output_on = 1
 
   !statements that specify the namelists
   namelist /namelist_total/ &
@@ -136,6 +139,8 @@ module coupler_config
     lev_phs               , &
     da_asynchronous       , &
     da_mode               , &
+    ai_use_python         , &
+    ai_share_process      , &
     atm_group             , &
     atm_group_num         , &
     atm_stride            , &
@@ -143,6 +148,7 @@ module coupler_config
     da_group              , &
     da_group_num          , &
     da_stride             , &
-    da_root               
+    da_root               , &
+    da_output_on
 
 end module coupler_config 

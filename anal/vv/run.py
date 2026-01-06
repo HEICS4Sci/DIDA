@@ -35,7 +35,7 @@ if __name__ == "__main__":
     cases = ["25km_long"]
     cases = ["member_jxt_64p"]
     cases = ["DIDA_25km_10"]
-    cases = ["zyx_16mem_2"]
+    cases = ["zyx_16mem_1"]
     # please modify cases and pwdcase
     for case in cases:
         pwdcase = f"/home/export/online1/mdt00/shisuan/swthhpca/jxt/dida_2024_merge/test/{case}/"
@@ -43,7 +43,7 @@ if __name__ == "__main__":
         pwdcase = f"/home/thdida_group/thdida/data/zzz/DIDA_TEST/25/{case}/"
         pwdcase = f"/home/thdida_group/thdida/data/jxt/dida-code/test/{case}/"
         pwdcase = f"/home/thdida_group/thdida/data/zyx/dida/test/{case}/"
-        obsstat_end_time = "2018,01,01,06,00"
+        obsstat_end_time = "2018,01,01,18,00"
 
         ini = "./namelist/initial_for_obstat.input"
         nl = f90nml.read(f"{pwdcase}namelists.input")

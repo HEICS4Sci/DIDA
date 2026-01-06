@@ -1,56 +1,3 @@
-subroutine get_yb_nobsl_batch(batch, sj_array, si_array, ej_array, ei_array, nobsl)
-   use string
-
-   integer, intent(in)  :: batch
-   integer, dimension(batch), intent(in) :: sj_array, si_array, ej_array, ei_array
-
-   integer, intent(out) :: nobsl(batch)
-
-   real(8) :: center_lat, center_lon
-   real(8) :: obs_dist
-   real(8) :: gc
-
-   integer :: i, j, k, l, m, n, batch_i
-   integer :: oi, oj, ok, ol
-
-   do batch_i = 1, batch
-      nobsl(batch_i) = 0
-   end do
-
-#define current obs_ordered
-
-   do l = 1, current%obs_num
-
-      if (abs(current%lat(l)) <= obs_polar) then
-
-         do batch_i = 1, batch
-
-            center_lat = grid_lat((sj_array(batch_i) + ej_array(batch_i))/2)
-            center_lon = grid_lon((si_array(batch_i) + ei_array(batch_i))/2)
-
-            obs_dist = latlon_dist(current%lat(l), current%lon(l), &
-                                    center_lat, center_lon)
-
-            if (gc_filter .eqv. .true.) then
-               gc = schr2(obs_dist*1d0/local_dist)
-            else
-               gc = schr(obs_dist*1d0/local_dist)
-            end if
-
-            if (gc > 0) then
-               nobsl(batch_i) = nobsl(batch_i) + current%obs_nz * current%obs_nvar
-            end if
-10       end do
-      end if
-   end do
-
-#undef current
-
-   return
-
-end subroutine
-
-
 ! generate yb & ayb matrix
 
 subroutine gen_yb_dis_batch(batch, sj_array, si_array, ej_array, ei_array, nobsl, yb, dis, rdiaginv, rloc, olon, olat, nnobs)
@@ -62,7 +9,7 @@ subroutine gen_yb_dis_batch(batch, sj_array, si_array, ej_array, ei_array, nobsl
    integer, intent(out) :: nobsl(batch)
    yb_type, intent(out) :: yb(ens, MAX_OBS, batch)
    ayb_type, intent(out) :: dis(MAX_OBS, batch)
-   real(8), intent(out) :: rdiaginv(MAX_OBS, batch)
+   yb_type, intent(out) :: rdiaginv(MAX_OBS, batch)
    yb_type, intent(out) :: rloc(MAX_OBS, batch)
    yb_type, intent(out) :: olon(MAX_OBS, batch)
    yb_type, intent(out) :: olat(MAX_OBS, batch)
@@ -214,7 +161,7 @@ subroutine gen_yb_dis(sj, si, ej, ei, nobsl, yb, dis, rdiaginv, rloc)
 
    yb_type, intent(out) :: yb(ens, MAX_OBS)
    ayb_type, intent(out) :: dis(MAX_OBS)
-   real(8), intent(out) :: rdiaginv(MAX_OBS)
+   yb_type, intent(out) :: rdiaginv(MAX_OBS)
    yb_type, intent(out) :: rloc(MAX_OBS)
 
    real(8) :: center_lat, center_lon
@@ -313,7 +260,7 @@ subroutine gen_yb_dis_vertical(sj, si, ej, ei, nobsl, yb, dis, rdiaginv, rloc, l
 
    yb_type, intent(out) :: yb(ens, nobsl)
    ayb_type, intent(out) :: dis(nobsl)
-   real(8), intent(out) :: rdiaginv(nobsl)
+   yb_type, intent(out) :: rdiaginv(nobsl)
    yb_type, intent(out) :: rloc(nobsl)
    yb_type, intent(out) :: lnp(nobsl)
    

@@ -5,12 +5,8 @@ source ../check.sh
 
 work_dir=$1
 namelist=$2
-proc_num_f=$3
-proc_num_p=$4
-
-proc_num=`expr $proc_num_f + $proc_num_p`
-
-if (( $# > 2)); then
+ 
+if (( $# == 2)); then
   if [[ -d $work_dir ]]; then
     rm -r $work_dir
   fi
@@ -19,37 +15,88 @@ if (( $# > 2)); then
     echo '[Error]: namelist.input missing!'
     exit 1
   fi
-  cp $namelist $work_dir/namelists.input
+  nl_file="$work_dir/namelists.input"
+  cp $namelist $nl_file
   cp ../build/dida.exe $work_dir/
+  
+  # 读取 atm_ensemble_total
+  atm_ensemble_total=$(grep -i '^[[:space:]]*atm_ensemble_total' "$nl_file" \
+    | sed 's/!.*//' \
+    | awk -F= '{print $2}' \
+    | tr -d '[:space:]')
+
+  # 读取 ai_use_python
+  ai_use_python=$(grep -i '^[[:space:]]*ai_use_python' "$nl_file" \
+    | sed 's/!.*//' \
+    | awk -F= '{print tolower($2)}' \
+    | tr -d '[:space:].')
+
+  # 读取 ai_share_process
+  ai_share_process=$(grep -i '^[[:space:]]*ai_share_process' "$nl_file" \
+    | sed 's/!.*//' \
+    | awk -F= '{print tolower($2)}' \
+    | tr -d '[:space:].')
+
+  # 读取 da_stride
+  da_stride=$(grep -i '^[[:space:]]*da_stride' "$nl_file" \
+    | sed 's/!.*//' \
+    | awk -F= '{print $2}' \
+    | tr -d '[:space:]')
+
+  # 打印确认
+  num_proc_ai=$atm_ensemble_total
+  num_proc_da=$da_stride
+  echo "[INFO] atm_ensemble_total = $atm_ensemble_total"
+  echo "[INFO] num_proc_ai = $num_proc_ai"
+  echo "[INFO] num_proc_da = $num_proc_da"
+  echo "[INFO] ai_use_python     = $ai_use_python"
+  echo "[INFO] ai_share_process  = $ai_share_process"
+
+  if [[ "$ai_use_python" == "true" ]]; then
+    num_proc=`expr $num_proc_ai + $num_proc_da`
+  else
+    if [[ "$ai_share_process" == "true" ]]; then
+      num_proc=$num_proc_da
+    else
+      num_proc=`expr $num_proc_ai + $num_proc_da`
+    fi
+  fi
   
   if [[ "$DIDA_PLATFORM" == "x86" ]]; then
     #export I_MPI_PMI_LIBRARY=/rmprog/slurm/v21.08.5/lib/libpmi.so
     py_script=my_test.py
     cp $py_script $work_dir/
     cd $work_dir
+
     ntasks_per_node=16
-    mo_num=`expr $proc_num % $ntasks_per_node`
+    mo_num=`expr $num_proc % $ntasks_per_node`
     if [ $mo_num -gt "0" ]; then
         mo_num=1
     fi
-    node_num=`expr $proc_num / $ntasks_per_node + $mo_num`
+    node_num=`expr $num_proc / $ntasks_per_node + $mo_num`
+
     ulimit -s unlimited
     ulimit -c unlimited
-    salloc --exclusive -J $work_dir -N $node_num -n $proc_num  -p intel --ntasks-per-node=$ntasks_per_node  mpirun -n $proc_num_f  ./dida.exe ./namelists.input : -n $proc_num_p  ~/data/jxt/fengwu-env/bin/python3.10 ./$py_script $proc_num_f | tee -a log.out
+    if [[ "$ai_use_python" == "true" ]]; then
+      salloc --exclusive -J $work_dir -N $node_num -n $num_proc  -p intel --ntasks-per-node=$ntasks_per_node  mpirun -n $num_proc_da  ./dida.exe ./namelists.input : -n $num_proc_ai  ~/data/jxt/fengwu-env/bin/python3.10 ./$py_script $num_proc_da 2>&1 | tee -a log.out
+    else
+      salloc --exclusive -J $work_dir -N $node_num -n $num_proc  -p intel --ntasks-per-node=$ntasks_per_node  mpirun -n $num_proc  ./dida.exe ./namelists.input 2>&1 | tee -a log.out
+    fi
   elif [[ "$DIDA_PLATFORM" == "sw" ]]; then
     cd $work_dir
-    bsub -J $work_dir -p -o $work_dir.log -q q_share -share_size 15000 -host_stack 4096 -cache_size 0 -cgsp 64 -mpecg 1 -b -n $proc_num -exclu ./dida.exe namelists.input
-    cd ..
-    #bsub -I -q q_test_ss -share_size 15000 -host_stack 1024 -n $3 -cgsp 64 -b ../../build/dida.exe $namelist
-    #bsub -J $1 -p -o $1.log -q q_swthhpca -share_size 15000 -host_stack 4096 -cache_size 0 -cgsp 64 -mpecg 1 -b -n $3 -exclu ../../build/dida.exe namelists.input
-    #bsub -J $1 -p -o $1.log -q q_swthhpca -share_size 15000 -host_stack 4096 -cache_size 0 -cgsp 64 -mpecg 1 -b -n $3 -exclu ../../build/dida.exe namelists.input
-    #bsub -I -J $1 -p -o -q q_test_thhpca -share_size 15000 -host_stack 1024 -cgsp 64 -b -n $3 -exclu ../../build/dida.exe $namelist
+    if [[ "$ai_use_python" == "true" ]]; then
+      echo '[Error]: SW has no support for ai_use_python. Please change ai_use_python to .false.!'
+      exit 1
+    else
+      bsub -J $work_dir -p -o $work_dir.log -q q_share -share_size 15000 -host_stack 4096 -cache_size 0 -cgsp 64 -mpecg 1 -b -n $num_proc -exclu ./dida.exe namelists.input
+      cd ..
+    fi
   else
     echo "Unknown DIDA_PLATFORM: $DIDA_PLATFORM"
     exit 1
   fi
 else
   echo '[Error]: Input missing!'
-  echo '[Usage]: ./run.sh <work_dir> <process_fortran> <process_python>'
+  echo '[Usage]: ./run.sh <work_dir> <namelist>'
   exit 1
 fi

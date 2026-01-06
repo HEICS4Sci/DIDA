@@ -78,7 +78,11 @@ contains
   subroutine log_init_file()
     character(128) :: filename
 
+#ifdef DIDA_SW
+    mytime = ' '
+#else
     call time(mytime)
+#endif
     call date_and_time(mydate)
 
     if(atm_groupmember%atm_subgid .eq. (DA_Color + 1)) then
@@ -96,7 +100,11 @@ contains
   subroutine log_close_file()
     character(128) :: filename
 
+#ifdef DIDA_SW
+    mytime = ' '
+#else
     call time(mytime)
+#endif
     call date_and_time(mydate)
 
     if(atm_groupmember%atm_subgid .eq. (DA_Color + 1)) then
@@ -114,7 +122,11 @@ contains
     character(*), intent(in), optional :: file
     integer, intent(in), optional :: line
 
+#ifdef DIDA_SW
+    mytime = ' '
+#else
     call time(mytime)
+#endif
     call date_and_time(mydate)
 
     if (present(file) .and. present(line)) then
@@ -141,7 +153,11 @@ contains
     character(*), intent(in), optional :: file
     integer, intent(in), optional :: line
 
+#ifdef DIDA_SW
+    mytime = ' '
+#else
     call time(mytime)
+#endif
     call date_and_time(mydate)
 
     if (present(file) .and. present(line)) then
@@ -168,7 +184,11 @@ contains
     character(*), intent(in), optional :: file
     integer, intent(in), optional :: line
 
+#ifdef DIDA_SW
+    mytime = ' '
+#else
     call time(mytime)
+#endif
     call date_and_time(mydate)
 
     if (present(file) .and. present(line)) then
@@ -194,7 +214,11 @@ contains
 
     character(*), intent(in) :: message
 
+#ifdef DIDA_SW
+    mytime = ' '
+#else
     call time(mytime)
+#endif
     call date_and_time(mydate)
 
 #ifdef LOG_MINFO
