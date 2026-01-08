@@ -246,14 +246,15 @@ contains
 #endif
       if (overlap == 0) then
          if (vert_dist <= 0d0) then
+            print *, "use letkf_compute_nooverlap"
             call letkf_compute_nooverlap(xb, axb, xa, axa)
          else
             !call log_error("currently letkf_compute_nooverlap_vertical is not batched")
             call letkf_compute_nooverlap_vertical(xb, axb, xa, axa, ntimes)
          end if
       else
-         call log_error("currently letkf_compute is not batched")
-         call letkf_compute(xb, axb, xa, axa)
+         call log_error("currently letkf_compute is not supported")
+         ! call letkf_compute(xb, axb, xa, axa)
       end if
 #if (DEBUG == 1)
       call GPTLstop("Letkf compute")

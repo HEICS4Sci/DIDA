@@ -11,6 +11,7 @@
 
 #include "../../../prec_config.inc"
 #define DEBUG 1
+! x86 batch version might cause nan!!!!!!
 
 #ifdef DIDA_SW
 subroutine letkf_core_batch(batch, batch_large_matrix, MAX_OBS, nanals, nobsl, hxens, rdiaginv, dep, rloc, trans, &

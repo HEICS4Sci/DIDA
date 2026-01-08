@@ -35,7 +35,8 @@ if __name__ == "__main__":
     cases = ["25km_long"]
     cases = ["member_jxt_64p"]
     cases = ["DIDA_25km_10"]
-    cases = ["zyx_16mem_3"]
+    # cases = ["zyx_16mem_3"]
+    cases = ["zyx_16mem-no-vert"]
     # please modify cases and pwdcase
     for case in cases:
         pwdcase = f"/home/export/online1/mdt00/shisuan/swthhpca/jxt/dida_2024_merge/test/{case}/"
