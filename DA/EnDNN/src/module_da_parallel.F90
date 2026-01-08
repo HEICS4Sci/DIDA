@@ -7,7 +7,8 @@ module da_parallel
   !use coupler_mod
   use letkf_mod, only:letkf_init, letkf_run
 #ifdef HALF_PRECISION
-  use rp_emulator
+#warning "RPE disabled by hand!!!"
+  ! use rp_emulator
 #endif
   !use toy_model
   use pro_info
@@ -26,6 +27,7 @@ module da_parallel
   ! da_block_interval, da_block_overlap
 
   implicit none
+
   integer :: rank, lrank, lsize
   integer :: comm_cart
   integer :: dims(2), coords(2)
@@ -73,7 +75,8 @@ module da_parallel
     call MPI_Comm_rank(MPI_DA_GROUP, rank, ierrs)
     call MPI_Comm_size(MPI_DA_GROUP, lsize, ierrs)
     call MPI_Dims_create(lsize, 2, dims,ierrs)
-    call MPI_Cart_create(MPI_DA_GROUP, 2, dims, periods, 0, comm_cart, ierrs)
+    ! TODO:!!!!!
+    ! call MPI_Cart_create(MPI_DA_GROUP, 2, dims, periods, 0, comm_cart, ierrs)
     call MPI_Comm_rank(comm_cart, lrank, ierrs)
     call MPI_Cart_coords(comm_cart, lrank, 2, coords, ierrs)
 

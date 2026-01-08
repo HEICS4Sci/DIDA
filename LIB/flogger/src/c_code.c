@@ -2,6 +2,7 @@
 //by Shishupeng
 //shupengshi@outlook.com
 //---------------------------
+#include <unistd.h>  // for dup2, close
 #include <stdio.h>
 #include <fcntl.h>
 

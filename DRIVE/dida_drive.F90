@@ -5,7 +5,7 @@ program dida
     use coupler_mod
     use flogger
 
-    use gmcore_mod
+    ! use gmcore_mod
 
     use da_mod
     use da_parallel
@@ -41,9 +41,10 @@ program dida
     do i = 0, atm_ensemble_group - 1
         if (atm_gcolor(myglobalrank) .eq. i) then
             call log_print_root("ATM MODEL BEGIN!")
-            call atm_init(namelist_path_dida, atm_groupmember%atm_subcomm, group_id=i)
-            call atm_run(atm_groupmember%atm_subcomm, group_id=i)
-            call atm_final()
+            print *,'ATM disabled!!!'
+            ! call atm_init(namelist_path_dida, atm_groupmember%atm_subcomm, group_id=i)
+            ! call atm_run(atm_groupmember%atm_subcomm, group_id=i)
+            ! call atm_final()
             call log_print_root("ATM MODEL END!")
         end if
     end do

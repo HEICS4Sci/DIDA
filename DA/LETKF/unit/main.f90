@@ -5,10 +5,11 @@
 
 program main
 
-    use mpi
     use toy_model
     use letkf_mod
     use pro_info
+    use mpi
+
     implicit none 
 
     integer :: pn, sqrtpn

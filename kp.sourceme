@@ -1,0 +1,7 @@
+export DIDA_PLATFORM=kp
+module use /work_ssd/software/modulefile
+module use /work_ssd/software/HPCKit/latest/modulefiles
+module load bisheng/compiler4.2.0.2/ bisheng/hmpi25.1.0.SPC001/ bisheng/kml25.1.0.SPC001/kml
+module load tool/cmake/3.28.2
+module load lib/netcdf-clang/4.7.0-hpckit25.1.0.SPC001-bisheng4.2.0.2.B002-hmpi25.1.0.SPC001-hdf51.10.1-pnetcdf1.11.2
+export NETCDF=$NETCDF_CLANG_PATH

@@ -13,7 +13,6 @@
 #define DEBUG 1
 
 subroutine letkf_core(nanals, nobsl, hxens_in, rdiaginv, dep, rloc, trans, overline_w, inflation_factor, pflag, works_out)
-    use mpi
     USE omp_lib
 
     implicit none

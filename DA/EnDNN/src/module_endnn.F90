@@ -13,7 +13,7 @@ module endnn
     use da_namelist_mod, only:obs_hrz_interval_lon, &
     obs_hrz_interval_lat, obs_vtc_interval, parse_namelist, &
     da_halo
-    
+
     integer, dimension(:), allocatable      :: color
     integer :: local_color
     integer :: new_comm

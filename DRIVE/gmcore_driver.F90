@@ -1,11 +1,11 @@
 program gmcore_driver
   use mpi
   use log_mod
-  use namelist_mod
-  use block_mod
-  use parallel_mod
-  use restart_mod
-  use gmcore_mod
+  ! use namelist_mod
+  ! use block_mod
+  ! use parallel_mod
+  ! use restart_mod
+  ! use gmcore_mod
 
   implicit none
 
@@ -20,10 +20,11 @@ program gmcore_driver
   
   call MPI_INIT(ierr)
   comm = MPI_COMM_WORLD
-  call atm_init(namelist_path , comm)
+  print *, 'ATM disabled !!!'
+  ! call atm_init(namelist_path , comm)
 
-  call atm_run(comm)
+  ! call atm_run(comm)
 
-  call atm_final()
+  ! call atm_final()
 
 end program gmcore_driver

@@ -9,6 +9,7 @@
 #include "flogging.h"
 module flogging
   use :: vt100 ! For color output
+  use iso_c_binding, only: c_int
 
 #if defined __INTEL_COMPILER
   use ifport
@@ -23,6 +24,14 @@ module flogging
 #endif
 
   implicit none
+
+  ! 声明 C 函数 isatty 接口
+  interface
+    integer function isatty(fd) bind(C, name="isatty")
+      import :: C_INT
+      integer(C_INT), value :: fd
+    end function isatty
+  end interface
 
   ! Log levels
   integer, public, parameter :: NUM_LOG_LEVELS = 6 !< 1 through 6 (fatal through trace)
