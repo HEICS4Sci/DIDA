@@ -162,7 +162,7 @@ module letkf_mod
    integer :: comm_letkf
 
 ! redis rc
-   type(c_ptr) :: letkf_rc
+   ! type(c_ptr) :: letkf_rc
 
    public letkf_init, letkf_run
 

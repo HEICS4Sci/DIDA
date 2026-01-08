@@ -26,7 +26,6 @@ option(SW "application run on sw machine" OFF)
 
 option(ATM_COUPLING "atm coupling on" OFF)
 option(DA_COUPLING "atm coupling on" ON)
-option(DAOUT_NC "da output netcdf" ON)
 option(LON_SLICE "redis use slice lon" ON)
 
 
@@ -60,10 +59,6 @@ endif()
 
 if(DA_COUPLING)
   add_definitions(-DDA_COUPLING=1)
-endif()
-
-if(DAOUT_NC)
-  add_definitions(-DDAOUT_NC=1)
 endif()
 
 if(LON_SLICE)
@@ -237,7 +232,7 @@ endif()
 ####################################################################################
 include_directories(build/)
 include_directories(build/LIB/MCT)
-include_directories(build/LIB/REDIS)
+#include_directories(build/LIB/REDIS)
 include_directories(build/LIB/container)
 include_directories(build/LIB/fortran_datetime)
 include_directories(build/LIB/fiona)
@@ -249,6 +244,7 @@ include_directories(build/DA/LETKF)
 include_directories(build/ATM)
 include_directories(build/OBS)
 include_directories(LIB/mpal-x86/include)
+include_directories(DA/LLM/c_model-x86/include)
 
 ####################################################################################
 # 8. Subdirectories
@@ -257,9 +253,10 @@ include_directories(LIB/gptl/include)
 link_directories(LIB/gptl/lib)
 #link_directories("DA/rpe/lib")
 link_directories(LIB/mpal-x86/lib)
+link_directories(DA/LLM/c_model-x86/libs)
 
 add_subdirectory(LIB/MCT)
-add_subdirectory(LIB/REDIS)
+#add_subdirectory(LIB/REDIS)
 add_subdirectory(LIB/flogger/)
 add_subdirectory(LIB/container)
 add_subdirectory(LIB/string)
@@ -276,7 +273,7 @@ add_subdirectory(DA/utils)
 # 9. Target_link
 ####################################################################################
 add_executable(dida.exe DRIVE/dida_drive.F90)
-target_link_libraries(dida.exe da atm coupler gptl redis mct flogger fortran_datetime fiona fortran_string librpe.a)
+target_link_libraries(dida.exe da atm coupler gptl mct flogger fortran_datetime fiona fortran_string librpe.a)
 
 
 ####################################################################################

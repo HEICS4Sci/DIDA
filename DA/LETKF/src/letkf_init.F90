@@ -1,7 +1,7 @@
 ! letkf initialization
 subroutine letkf_init(nx_in, ny_in, n_in, pid_in, &
    global_bx_in, global_by_in, global_nx_in, global_ny_in, global_xst_in, global_yst_in, &
-   comm_letkf_in, letkf_rc_in, pos2id)
+   comm_letkf_in, pos2id)
 
    !use namelist_mod
    use da_namelist_mod
@@ -15,7 +15,7 @@ subroutine letkf_init(nx_in, ny_in, n_in, pid_in, &
    integer, intent(in) :: global_nx_in, global_ny_in
    integer, intent(in) :: global_xst_in, global_yst_in
    integer, intent(in) :: comm_letkf_in
-   type(c_ptr), intent(in) :: letkf_rc_in
+   ! type(c_ptr), intent(in) :: letkf_rc_in
 
    external pos2id
 
@@ -102,7 +102,7 @@ subroutine letkf_init(nx_in, ny_in, n_in, pid_in, &
    precision = computing_precision
 
    comm_letkf = comm_letkf_in
-   letkf_rc = letkf_rc_in
+   ! letkf_rc = letkf_rc_in
 
    call MPI_Comm_rank(comm_letkf, letkf_rk, ierr)
 

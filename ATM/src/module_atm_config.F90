@@ -14,7 +14,7 @@ module atm_config
 contains
   subroutine init_config_atm()
     use coupler_config
-    use redis_mod
+    !use redis_mod
 
     implicit none
 

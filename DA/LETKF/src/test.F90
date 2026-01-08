@@ -1,5 +1,5 @@
 program unit_test
-  use redis_mod
+  !use redis_mod
   use da_namelist_mod
   use read_obs_mod
 

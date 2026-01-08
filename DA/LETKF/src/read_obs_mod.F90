@@ -5,7 +5,7 @@ module read_obs_mod
 
   use coupler_config, da_start_time_array => da_start_time
   use da_namelist_mod
-  use redis_mod
+  !use redis_mod
   use datetime
   use randn_mod
   use flogger
@@ -166,8 +166,8 @@ contains
 
   end subroutine obs_init
 
-  subroutine allocate_obslist(rc, lats_grid, late_grid, lons_grid, lone_grid, ntimes, obstypename, obsinfo)
-    type(c_ptr), intent(in)        :: rc
+  subroutine allocate_obslist(lats_grid, late_grid, lons_grid, lone_grid, ntimes, obstypename, obsinfo)
+    ! type(c_ptr), intent(in)        :: rc
     real(4)    , intent(in)        :: lats_grid, late_grid, lons_grid, lone_grid
     integer, intent(in)            :: ntimes
     character(*), intent(in)       :: obstypename
@@ -178,90 +178,90 @@ contains
     type(datetime_type)              da_start_time
     type(datetime_type)              curr_time
 
-    obsinfo%obs_type = obstypename
+    ! obsinfo%obs_type = obstypename
 
-    ! calculate date
-    da_start_time = create_datetime(year=da_start_time_array(1),  &
-                                   month=da_start_time_array(2), &
-                                   day=da_start_time_array(3),   &
-                                   hour=da_start_time_array(4),  &
-                                   minute=da_start_time_array(5))
-    curr_time = da_start_time+create_timedelta(seconds=da_in_seconds*ntimes)
+    ! ! calculate date
+    ! da_start_time = create_datetime(year=da_start_time_array(1),  &
+    !                                month=da_start_time_array(2), &
+    !                                day=da_start_time_array(3),   &
+    !                                hour=da_start_time_array(4),  &
+    !                                minute=da_start_time_array(5))
+    ! curr_time = da_start_time+create_timedelta(seconds=da_in_seconds*ntimes)
 
-    date_char   = curr_time%format('%Y%m%d%H%M')
+    ! date_char   = curr_time%format('%Y%m%d%H%M')
 
-    if (trim(adjustl(obstypename)) == 'AIRCAR') then
-      obsinfo%obs_nz   = 1
-      obsinfo%obs_nvar = 3
-      allocate(obsinfo%obs_varname(obsinfo%obs_nvar))
-      obsinfo%obs_varname(1) = 'u'
-      obsinfo%obs_varname(2) = 'v'
-      obsinfo%obs_varname(3) = 'pt'
-    elseif (trim(adjustl(obstypename)) == 'AIRCFT') then
-      obsinfo%obs_nz   = 1
-      obsinfo%obs_nvar = 3
-      allocate(obsinfo%obs_varname(obsinfo%obs_nvar))
-      obsinfo%obs_varname(1) = 'u'
-      obsinfo%obs_varname(2) = 'v'
-      obsinfo%obs_varname(3) = 'pt'
-    elseif (trim(adjustl(obstypename)) == 'SATWND') then
-      obsinfo%obs_nz   = 1
-      obsinfo%obs_nvar = 2
-      allocate(obsinfo%obs_varname(obsinfo%obs_nvar))
-      obsinfo%obs_varname(1) = 'u'
-      obsinfo%obs_varname(2) = 'v'
-    elseif (trim(adjustl(obstypename)) == 'ADPUPA') then
-      obsinfo%obs_nz   = adpupa_num_lev
-      obsinfo%obs_nvar = 3
-      allocate(obsinfo%obs_varname(obsinfo%obs_nvar))
-      obsinfo%obs_varname(1) = 'u'
-      obsinfo%obs_varname(2) = 'v'
-      obsinfo%obs_varname(3) = 'pt'
-    elseif (trim(adjustl(obstypename)) == 'GPSRO') then
-      obsinfo%obs_nz   = gpsro_num_lev
-      obsinfo%obs_nvar = 1
-      allocate(obsinfo%obs_varname(obsinfo%obs_nvar))
-      obsinfo%obs_varname(1) = 'pt'
-    elseif (trim(adjustl(obstypename)) == 'SFCSHP') then
-      obsinfo%obs_nz   = 1
-      obsinfo%obs_nvar = 3
-      allocate(obsinfo%obs_varname(obsinfo%obs_nvar))
-      obsinfo%obs_varname(1) = 'u'
-      obsinfo%obs_varname(2) = 'v'
-      obsinfo%obs_varname(3) = 'pt'
-    elseif (trim(adjustl(obstypename)) == 'ADPSFC') then
-      obsinfo%obs_nz   = 1
-      obsinfo%obs_nvar = 3
-      allocate(obsinfo%obs_varname(obsinfo%obs_nvar))
-      obsinfo%obs_varname(1) = 'u'
-      obsinfo%obs_varname(2) = 'v'
-      obsinfo%obs_varname(3) = 'pt'
-    endif
+    ! if (trim(adjustl(obstypename)) == 'AIRCAR') then
+    !   obsinfo%obs_nz   = 1
+    !   obsinfo%obs_nvar = 3
+    !   allocate(obsinfo%obs_varname(obsinfo%obs_nvar))
+    !   obsinfo%obs_varname(1) = 'u'
+    !   obsinfo%obs_varname(2) = 'v'
+    !   obsinfo%obs_varname(3) = 'pt'
+    ! elseif (trim(adjustl(obstypename)) == 'AIRCFT') then
+    !   obsinfo%obs_nz   = 1
+    !   obsinfo%obs_nvar = 3
+    !   allocate(obsinfo%obs_varname(obsinfo%obs_nvar))
+    !   obsinfo%obs_varname(1) = 'u'
+    !   obsinfo%obs_varname(2) = 'v'
+    !   obsinfo%obs_varname(3) = 'pt'
+    ! elseif (trim(adjustl(obstypename)) == 'SATWND') then
+    !   obsinfo%obs_nz   = 1
+    !   obsinfo%obs_nvar = 2
+    !   allocate(obsinfo%obs_varname(obsinfo%obs_nvar))
+    !   obsinfo%obs_varname(1) = 'u'
+    !   obsinfo%obs_varname(2) = 'v'
+    ! elseif (trim(adjustl(obstypename)) == 'ADPUPA') then
+    !   obsinfo%obs_nz   = adpupa_num_lev
+    !   obsinfo%obs_nvar = 3
+    !   allocate(obsinfo%obs_varname(obsinfo%obs_nvar))
+    !   obsinfo%obs_varname(1) = 'u'
+    !   obsinfo%obs_varname(2) = 'v'
+    !   obsinfo%obs_varname(3) = 'pt'
+    ! elseif (trim(adjustl(obstypename)) == 'GPSRO') then
+    !   obsinfo%obs_nz   = gpsro_num_lev
+    !   obsinfo%obs_nvar = 1
+    !   allocate(obsinfo%obs_varname(obsinfo%obs_nvar))
+    !   obsinfo%obs_varname(1) = 'pt'
+    ! elseif (trim(adjustl(obstypename)) == 'SFCSHP') then
+    !   obsinfo%obs_nz   = 1
+    !   obsinfo%obs_nvar = 3
+    !   allocate(obsinfo%obs_varname(obsinfo%obs_nvar))
+    !   obsinfo%obs_varname(1) = 'u'
+    !   obsinfo%obs_varname(2) = 'v'
+    !   obsinfo%obs_varname(3) = 'pt'
+    ! elseif (trim(adjustl(obstypename)) == 'ADPSFC') then
+    !   obsinfo%obs_nz   = 1
+    !   obsinfo%obs_nvar = 3
+    !   allocate(obsinfo%obs_varname(obsinfo%obs_nvar))
+    !   obsinfo%obs_varname(1) = 'u'
+    !   obsinfo%obs_varname(2) = 'v'
+    !   obsinfo%obs_varname(3) = 'pt'
+    ! endif
 
 
-    ! get number of obs in the block
-    hkey = "obs:" // trim(adjustl(obs_sceneid)) // ":" // trim(adjustl(obstypename)) //":" // trim(adjustl(date_char))
-    call RedisObscount(rc, trim(hkey), lons_grid, lone_grid, lats_grid, late_grid, obs_num)
-    if (trim(adjustl(obstypename)) == 'ADPUPA') then
-      obsinfo%obs_num = obs_num/adpupa_num_lev
-    elseif (trim(adjustl(obstypename)) == 'GPSRO') then
-      obsinfo%obs_num = obs_num/gpsro_num_lev
-    else
-      obsinfo%obs_num = obs_num
-    endif
+    ! ! get number of obs in the block
+    ! hkey = "obs:" // trim(adjustl(obs_sceneid)) // ":" // trim(adjustl(obstypename)) //":" // trim(adjustl(date_char))
+    ! call RedisObscount(rc, trim(hkey), lons_grid, lone_grid, lats_grid, late_grid, obs_num)
+    ! if (trim(adjustl(obstypename)) == 'ADPUPA') then
+    !   obsinfo%obs_num = obs_num/adpupa_num_lev
+    ! elseif (trim(adjustl(obstypename)) == 'GPSRO') then
+    !   obsinfo%obs_num = obs_num/gpsro_num_lev
+    ! else
+    !   obsinfo%obs_num = obs_num
+    ! endif
 
-    allocate(obsinfo%obs_npos(obsinfo%obs_nvar))
-    allocate(obsinfo%lat(obsinfo%obs_num))
-    allocate(obsinfo%lon(obsinfo%obs_num))
-    allocate(obsinfo%ph(obsinfo%obs_nz, obsinfo%obs_num))
-    allocate(obsinfo%dis_yo(obsinfo%obs_nvar, obsinfo%obs_nz, obsinfo%obs_num))
-    allocate(obsinfo%pro_yb(ens, obsinfo%obs_nvar, obsinfo%obs_nz, obsinfo%obs_num))
-    allocate(obsinfo%obs_rinv(obsinfo%obs_nvar, obsinfo%obs_nz, obsinfo%obs_num))
+    ! allocate(obsinfo%obs_npos(obsinfo%obs_nvar))
+    ! allocate(obsinfo%lat(obsinfo%obs_num))
+    ! allocate(obsinfo%lon(obsinfo%obs_num))
+    ! allocate(obsinfo%ph(obsinfo%obs_nz, obsinfo%obs_num))
+    ! allocate(obsinfo%dis_yo(obsinfo%obs_nvar, obsinfo%obs_nz, obsinfo%obs_num))
+    ! allocate(obsinfo%pro_yb(ens, obsinfo%obs_nvar, obsinfo%obs_nz, obsinfo%obs_num))
+    ! allocate(obsinfo%obs_rinv(obsinfo%obs_nvar, obsinfo%obs_nz, obsinfo%obs_num))
 
   end subroutine allocate_obslist
 
-  subroutine allocate_obslist_regular(rc, lats, late, lons, lone, ntimes, obstypename, obsinfo)
-    type(c_ptr), intent(in)        :: rc
+  subroutine allocate_obslist_regular(lats, late, lons, lone, ntimes, obstypename, obsinfo)
+    ! type(c_ptr), intent(in)        :: rc
     integer    , intent(in)        :: lats, late, lons, lone
     integer, intent(in)            :: ntimes
     character(*), intent(in)       :: obstypename
@@ -429,9 +429,9 @@ contains
 
   end subroutine
 
-  subroutine read_obs(rc, ntimes, lats_grid, late_grid, lons_grid, lone_grid, obsinfo)
+  subroutine read_obs(ntimes, lats_grid, late_grid, lons_grid, lone_grid, obsinfo)
     implicit none
-    type(c_ptr), intent(in)       :: rc                      ! redis connection
+    ! type(c_ptr), intent(in)       :: rc                      ! redis connection
     integer, intent(in)           :: ntimes                  ! time of data assimilation cycle
     real(4), intent(in)           :: lats_grid, late_grid    ! latitude of first model grid and last grid in the block
     real(4), intent(in)           :: lons_grid, lone_grid    ! longitude of first model grid and last grid in the block
@@ -446,108 +446,108 @@ contains
     character(12)                 :: date_char
     integer                       :: obs_num
 
-    if (obsinfo%obs_num == 0) return
+    ! if (obsinfo%obs_num == 0) return
 
-    obstypename = obsinfo%obs_type
+    ! obstypename = obsinfo%obs_type
 
-    ! calculate date
-    da_start_time = create_datetime(year=da_start_time_array(1),  &
-                                   month=da_start_time_array(2), &
-                                   day=da_start_time_array(3),   &
-                                   hour=da_start_time_array(4),  &
-                                   minute=da_start_time_array(5))
-    curr_time = da_start_time+create_timedelta(seconds=da_in_seconds*ntimes)
-    date_char   = curr_time%format('%Y%m%d%H%M')
+    ! ! calculate date
+    ! da_start_time = create_datetime(year=da_start_time_array(1),  &
+    !                                month=da_start_time_array(2), &
+    !                                day=da_start_time_array(3),   &
+    !                                hour=da_start_time_array(4),  &
+    !                                minute=da_start_time_array(5))
+    ! curr_time = da_start_time+create_timedelta(seconds=da_in_seconds*ntimes)
+    ! date_char   = curr_time%format('%Y%m%d%H%M')
 
-    ! read variable value from redis
-    hkey = "obs:" // trim(adjustl(obs_sceneid)) // ":" // trim(adjustl(obstypename)) //":" // trim(adjustl(date_char))
+    ! ! read variable value from redis
+    ! hkey = "obs:" // trim(adjustl(obs_sceneid)) // ":" // trim(adjustl(obstypename)) //":" // trim(adjustl(date_char))
 
-    do n = 1, obsinfo%obs_nvar
-      if (n == 1) then
-        vkey = trim(obsinfo%obs_varname(n))
-      else
-        vkey = trim(vkey) // ":" // trim(obsinfo%obs_varname(n))
-      endif
-        vkey = trim(vkey) // ":" // trim(obsinfo%obs_varname(n)) // "oe"
-    enddo
+    ! do n = 1, obsinfo%obs_nvar
+    !   if (n == 1) then
+    !     vkey = trim(obsinfo%obs_varname(n))
+    !   else
+    !     vkey = trim(vkey) // ":" // trim(obsinfo%obs_varname(n))
+    !   endif
+    !     vkey = trim(vkey) // ":" // trim(obsinfo%obs_varname(n)) // "oe"
+    ! enddo
 
-    if (trim(adjustl(obstypename)) == 'ADPUPA') then
-      obs_num = obsinfo%obs_num*adpupa_num_lev
-    elseif (trim(adjustl(obstypename)) == 'GPSRO') then
-      obs_num = obsinfo%obs_num*gpsro_num_lev
-    else
-      obs_num = obsinfo%obs_num
-    endif
+    ! if (trim(adjustl(obstypename)) == 'ADPUPA') then
+    !   obs_num = obsinfo%obs_num*adpupa_num_lev
+    ! elseif (trim(adjustl(obstypename)) == 'GPSRO') then
+    !   obs_num = obsinfo%obs_num*gpsro_num_lev
+    ! else
+    !   obs_num = obsinfo%obs_num
+    ! endif
 
-    allocate(lon_buf(obs_num), lat_buf(obs_num), lev_buf(obs_num), &
-             val_buf(obsinfo%obs_nvar*2+1, obs_num), randn_1d(obs_num))
+    ! allocate(lon_buf(obs_num), lat_buf(obs_num), lev_buf(obs_num), &
+    !          val_buf(obsinfo%obs_nvar*2+1, obs_num), randn_1d(obs_num))
     
     
-    !call log_notice("read from redis " // trim(hkey) // " " // trim(vkey))
+    ! !call log_notice("read from redis " // trim(hkey) // " " // trim(vkey))
 
-    call RedisGetobserveF(rc, trim(hkey), trim(vkey)//':p', lons_grid, lone_grid, lats_grid, late_grid, &
-                          lon_buf, lat_buf, lev_buf, val_buf, obsinfo%obs_nvar*2+1)
+    ! call RedisGetobserveF(rc, trim(hkey), trim(vkey)//':p', lons_grid, lone_grid, lats_grid, late_grid, &
+    !                       lon_buf, lat_buf, lev_buf, val_buf, obsinfo%obs_nvar*2+1)
 
-    ! add perturbation: dis_yo_real + std*N(0,1)
-    allocate(val(obsinfo%obs_nvar, obs_num))
-    do i = 1, obsinfo%obs_nvar
-      randn_1d = randn(obs_num)
-      do j = 1, obs_num
-        val(i, j) = val_buf(i*2-1, j) + randn_1d(j) * val_buf(i*2, j)
-      enddo
-    enddo
+    ! ! add perturbation: dis_yo_real + std*N(0,1)
+    ! allocate(val(obsinfo%obs_nvar, obs_num))
+    ! do i = 1, obsinfo%obs_nvar
+    !   randn_1d = randn(obs_num)
+    !   do j = 1, obs_num
+    !     val(i, j) = val_buf(i*2-1, j) + randn_1d(j) * val_buf(i*2, j)
+    !   enddo
+    ! enddo
 
-    ! assign and reshape data
-    indx = 0
-    if (trim(adjustl(obstypename)) == 'GPSRO' ) then
-      do i = 1, obs_num
-        if (lev_buf(i) == 1) then
-          indx = indx + 1
-          obsinfo%lat(indx) = lat_buf(i)
-          obsinfo%lon(indx) = lon_buf(i)
-        endif
-        obsinfo%ph(lev_buf(i), indx) = val_buf(obsinfo%obs_nvar*2+1, i)
-        do n = 1, obsinfo%obs_nvar
-          obsinfo%dis_yo(n,lev_buf(i), indx) = val(n, i)
-          obsinfo%obs_rinv(n,lev_buf(i), indx) = 1.0 / (val_buf(n*2, i)**2)
-        enddo
-      enddo
-    elseif (trim(adjustl(obstypename)) == 'ADPUPA') then
-      do i = 1, obs_num
-        if (lev_buf(i) == 1) then
-          indx = indx + 1
-          obsinfo%lat(indx) = lat_buf(i)
-          obsinfo%lon(indx) = lon_buf(i)
-        endif
-        obsinfo%ph(lev_buf(i), indx) = val_buf(obsinfo%obs_nvar*2+1, i)
-        do n = 1, obsinfo%obs_nvar
-          obsinfo%dis_yo(n,lev_buf(i), indx) = val(n, i)
-          obsinfo%obs_rinv(n,lev_buf(i), indx) = 1.0 / (val_buf(n*2, i)**2)
-        enddo
-      enddo
-    else
-      do i = 1, obs_num     
-        obsinfo%lat(i) = lat_buf(i)
-        obsinfo%lon(i) = lon_buf(i)
-        obsinfo%ph(1,i)  = val_buf(obsinfo%obs_nvar*2+1, i)
-        do n = 1, obsinfo%obs_nvar
-          obsinfo%dis_yo(n,1,i) = val(n, i)
-          obsinfo%obs_rinv(n,1,i) = 1.0 / (val_buf(n*2, i)**2)
-        enddo
-      enddo
-    endif
+    ! ! assign and reshape data
+    ! indx = 0
+    ! if (trim(adjustl(obstypename)) == 'GPSRO' ) then
+    !   do i = 1, obs_num
+    !     if (lev_buf(i) == 1) then
+    !       indx = indx + 1
+    !       obsinfo%lat(indx) = lat_buf(i)
+    !       obsinfo%lon(indx) = lon_buf(i)
+    !     endif
+    !     obsinfo%ph(lev_buf(i), indx) = val_buf(obsinfo%obs_nvar*2+1, i)
+    !     do n = 1, obsinfo%obs_nvar
+    !       obsinfo%dis_yo(n,lev_buf(i), indx) = val(n, i)
+    !       obsinfo%obs_rinv(n,lev_buf(i), indx) = 1.0 / (val_buf(n*2, i)**2)
+    !     enddo
+    !   enddo
+    ! elseif (trim(adjustl(obstypename)) == 'ADPUPA') then
+    !   do i = 1, obs_num
+    !     if (lev_buf(i) == 1) then
+    !       indx = indx + 1
+    !       obsinfo%lat(indx) = lat_buf(i)
+    !       obsinfo%lon(indx) = lon_buf(i)
+    !     endif
+    !     obsinfo%ph(lev_buf(i), indx) = val_buf(obsinfo%obs_nvar*2+1, i)
+    !     do n = 1, obsinfo%obs_nvar
+    !       obsinfo%dis_yo(n,lev_buf(i), indx) = val(n, i)
+    !       obsinfo%obs_rinv(n,lev_buf(i), indx) = 1.0 / (val_buf(n*2, i)**2)
+    !     enddo
+    !   enddo
+    ! else
+    !   do i = 1, obs_num     
+    !     obsinfo%lat(i) = lat_buf(i)
+    !     obsinfo%lon(i) = lon_buf(i)
+    !     obsinfo%ph(1,i)  = val_buf(obsinfo%obs_nvar*2+1, i)
+    !     do n = 1, obsinfo%obs_nvar
+    !       obsinfo%dis_yo(n,1,i) = val(n, i)
+    !       obsinfo%obs_rinv(n,1,i) = 1.0 / (val_buf(n*2, i)**2)
+    !     enddo
+    !   enddo
+    ! endif
 
-    deallocate(lon_buf)
-    deallocate(lat_buf)
-    deallocate(lev_buf)
-    deallocate(val_buf)
-    deallocate(randn_1d)
-    deallocate(val)
+    ! deallocate(lon_buf)
+    ! deallocate(lat_buf)
+    ! deallocate(lev_buf)
+    ! deallocate(val_buf)
+    ! deallocate(randn_1d)
+    ! deallocate(val)
   end subroutine read_obs
 
-  subroutine read_obs_regular(rc, ntimes, lats, late, lons, lone, obscomm, obsinfo)
+  subroutine read_obs_regular(ntimes, lats, late, lons, lone, obscomm, obsinfo)
     implicit none
-    type(c_ptr), intent(in)       :: rc                      ! redis connection
+    ! type(c_ptr), intent(in)       :: rc                      ! redis connection
     integer, intent(in)           :: ntimes                  ! time of data assimilation cycle
     integer, intent(in)           :: lats, late              ! latitude of first model grid and last grid in the block
     integer, intent(in)           :: lons, lone              ! longitude of first model grid and last grid in the block

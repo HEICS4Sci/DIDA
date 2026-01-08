@@ -48,7 +48,7 @@ subroutine gen_obs_struct(ntimes, xb, axb)
       if (if_regular) then
          call pro_info_get_indx(global_bx, global_by, lats, late, lons, lone)
          if (ntimes == 0) then
-            call allocate_obslist_regular(letkf_rc, lats, late, lons, lone, &
+            call allocate_obslist_regular(lats, late, lons, lone, &
                ntimes, obs_type_list(i), self)
          end if
       else
@@ -56,7 +56,7 @@ subroutine gen_obs_struct(ntimes, xb, axb)
          call GPTLstart("Obslist get count")
 #endif
          if (ntimes == 0) then
-            call allocate_obslist(letkf_rc, grid_lat(1), grid_lat(nx+1), &
+            call allocate_obslist(grid_lat(1), grid_lat(nx+1), &
                grid_lon(1), grid_lon(ny+1), ntimes, obs_type_list(i), self)
          end if
 #if (DEBUG == 1)
@@ -73,7 +73,7 @@ subroutine gen_obs_struct(ntimes, xb, axb)
 #endif
    
       if (if_regular) then
-         call read_obs_regular(letkf_rc, ntimes, lats, late, lons, lone, comm_letkf, &
+         call read_obs_regular(ntimes, lats, late, lons, lone, comm_letkf, &
             self)
 !print *, "qsm", lats, late, lons, lone, self%obs_type, self%obs_num, self%obs_nz, self%obs_nvar,&
 !         self%obs_varname, self%lat(1), self%lon(1), self%ph(:,1), "yo", self%dis_yo(:,:,1), "rinv", self%obs_rinv(:,:,1)
@@ -81,7 +81,7 @@ subroutine gen_obs_struct(ntimes, xb, axb)
 #if (DEBUG == 1)
          call GPTLstart("Obslist get data")
 #endif
-         call read_obs(letkf_rc, ntimes, grid_lat(1), grid_lat(nx+1), &
+         call read_obs(ntimes, grid_lat(1), grid_lat(nx+1), &
             grid_lon(1), grid_lon(ny+1), self)
 #if (DEBUG == 1)
          call GPTLstop("Obslist get data")

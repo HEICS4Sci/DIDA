@@ -45,7 +45,7 @@ module da_parallel
   xb_type, allocatable, dimension(:,:,:,:) :: xa
   axb_type, allocatable, dimension(:,:,:) :: axa
 
-  type(c_ptr) :: da_rc
+  ! type(c_ptr) :: da_rc
 
   contains
 
@@ -123,7 +123,7 @@ module da_parallel
     ! print *, "da_parallel_nmax", n_max
 
     ! call obs_init(ens)
-    call pro_info_init(da_rc, ny, nx, coords(2)+1, coords(1)+1, y_sec, y_res, x_sec, x_res)
+    call pro_info_init(ny, nx, coords(2)+1, coords(1)+1, y_sec, y_res, x_sec, x_res)
     ! call pro_info_show()
 
     ! TODO:
@@ -136,7 +136,7 @@ module da_parallel
     ! da_block_interval, da_block_overlap, da_gc_enable, .true., &
     ! da_loc_distance, da_obs_dense, pos2id, MPI_DA_GROUP, da_rc)
     call letkf_init(ny, nx, n_max, rank, coords(2)+1, coords(1)+1, dims(2), dims(1), xst, yst, &
-    MPI_DA_GROUP, da_rc, pos2id)
+    MPI_DA_GROUP, pos2id)
  
     !print *,'lekf init sucess'   
     !allocate(xb(ens, n*num_lev, 1-da_halo:ny+da_halo, 1-da_halo:nx+da_halo))

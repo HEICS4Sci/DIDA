@@ -33,8 +33,6 @@ option(DA_COUPLING "atm coupling on" ON)
 
 option(ATM_TEST "atm unittest on" ON)
 
-option(DAOUT_NC "da output nctcdf" OFF)
-
 option(LON_SLICE "redis use slice lon" ON)
 option(REDIS_PIPE_W "redis use slice lon" OFF)
 option(REDIS_PIPE_R "redis use slice lon" OFF)
@@ -70,10 +68,6 @@ endif()
 
 if(DA_COUPLING)
   add_definitions(-DDA_COUPLING=1)
-endif()
-
-if(DAOUT_NC)
-  add_definitions(-DDAOUT_NC=1)
 endif()
 
 if(LON_SLICE)
@@ -269,7 +263,7 @@ endif()
 ####################################################################################
 include_directories(build/)
 include_directories(build/LIB/MCT)
-include_directories(build/LIB/REDIS)
+#include_directories(build/LIB/REDIS)
 include_directories(build/LIB/container)
 include_directories(build/LIB/fortran_datetime)
 include_directories(build/LIB/fiona)
@@ -281,7 +275,7 @@ include_directories(build/DA/LETKF)
 include_directories(build/ATM)
 include_directories(build/OBS)
 include_directories(LIB/mpal-sw/include)
-include_directories(DA/LLM/c_model/include)
+include_directories(DA/LLM/c_model-sw/include)
 
 ####################################################################################
 # 8. Subdirectories
@@ -303,11 +297,11 @@ link_directories(LIB/mpal-sw/lib)
 #link_directories(DA/LETKF/src/letkf_half)
 #link_directories(DA/LETKF/src/letkf_yb)
 link_directories(/usr/sw/yyzlib/hgemm)
-link_directories(DA/LLM/c_model/libs)
+link_directories(DA/LLM/c_model-sw/libs)
 link_directories(LIB/sw_evd)
 
 add_subdirectory(LIB/MCT)
-add_subdirectory(LIB/REDIS)
+#add_subdirectory(LIB/REDIS)
 add_subdirectory(LIB/flogger/)
 add_subdirectory(LIB/container)
 add_subdirectory(LIB/string)
@@ -326,12 +320,12 @@ add_subdirectory(DA/utils)
 add_executable(dida.exe DRIVE/dida_drive.F90)
 if(_is_sw_platform)
     if(_is_sw_master)
-        target_link_libraries(dida.exe da atm coupler redis mct flogger fortran_datetime fiona fortran_string rt m z gfortran gptl unwind unwind-ptrace unwind-setjmp unwind-generic )
+        target_link_libraries(dida.exe da atm coupler mct flogger fortran_datetime fiona fortran_string rt m z gfortran gptl unwind unwind-ptrace unwind-setjmp unwind-generic )
     else()
-        target_link_libraries(dida.exe da atm coupler redis mct flogger fortran_datetime fiona fortran_string rt m_slave z gfortran gptl unwind unwind-ptrace unwind-setjmp unwind-generic )
+        target_link_libraries(dida.exe da atm coupler mct flogger fortran_datetime fiona fortran_string rt m_slave z gfortran gptl unwind unwind-ptrace unwind-setjmp unwind-generic )
     endif()
 else()
-  target_link_libraries(dida.exe da atm coupler gptl redis mct flogger fortran_datetime fiona fortran_string librpe.a)
+  target_link_libraries(dida.exe da atm coupler gptl mct flogger fortran_datetime fiona fortran_string librpe.a)
 endif()
 
 

@@ -34,17 +34,18 @@ set (dnn_files
   ../EnDNN/src/module_da_config.F90
   ../EnDNN/src/module_da_coupler.F90
   ../EnDNN/src/module_da_parallel.F90
-  ../LLM/c_model/main.c
-  ../LLM/c_model/model/layers.c
-  ../LLM/c_model/model/utils.c
+  ../LLM/c_model-sw/main.c
+  ../LLM/c_model-sw/model/layers.c
+  ../LLM/c_model-sw/model/utils.c
+  ../LLM/src/module_cnn_coupler.F90
 )
 
 add_library(utils ${utils_files})
 if(_is_sw_platform)
-  target_link_libraries(utils atm coupler redis fiona flogger fortran_string netcdff netcdf hdf5_hl hdf5 z ${MPI_Fortran_LIBRARIES} )
-  #target_link_libraries(utils atm coupler redis fiona flogger fortran_string ${MPI_Fortran_LIBRARIES} )
+  target_link_libraries(utils atm coupler  fiona flogger fortran_string netcdff netcdf hdf5_hl hdf5 z ${MPI_Fortran_LIBRARIES} )
+  #target_link_libraries(utils atm coupler  fiona flogger fortran_string ${MPI_Fortran_LIBRARIES} )
 else()
-  target_link_libraries(utils atm coupler redis fiona flogger fortran_string ${MPI_Fortran_LIBRARIES} )
+  target_link_libraries(utils atm coupler  fiona flogger fortran_string ${MPI_Fortran_LIBRARIES} )
 endif()
 
 add_library(letkf_core ${letkf_core_file})
@@ -63,20 +64,20 @@ endif()
 add_library(letkf ${letkf_files})
 if(_is_sw_platform)
   if (_is_sw_master)
-    target_link_libraries(letkf letkf_core atm utils atm flogger coupler redis mpal rpe m ${MPI_Fortran_LIBRARIES})
+    target_link_libraries(letkf letkf_core atm utils atm flogger coupler  mpal rpe m ${MPI_Fortran_LIBRARIES})
   else()
-    target_link_libraries(letkf letkf_core atm utils atm flogger coupler redis mpal rpe m_slave ${MPI_Fortran_LIBRARIES})
+    target_link_libraries(letkf letkf_core atm utils atm flogger coupler  mpal rpe m_slave ${MPI_Fortran_LIBRARIES})
   endif()
 else()
   #add_library(letkf ${letkf_files} ${utils_files})
-  target_link_libraries(letkf letkf_core atm utils atm flogger coupler redis mpal rpe ${MPI_Fortran_LIBRARIES})
+  target_link_libraries(letkf letkf_core atm utils atm flogger coupler  mpal rpe ${MPI_Fortran_LIBRARIES})
 endif()
 
 add_library(da ${dnn_files})
-#target_link_libraries(letkf atm utils coupler redis ${MPI_Fortran_LIBRARIES} )
+#target_link_libraries(letkf atm utils coupler  ${MPI_Fortran_LIBRARIES} )
 if(_is_sw_platform)
-    target_link_libraries(da letkf utils atm coupler redis m_slave swdnn swblas2 ${MPI_Fortran_LIBRARIES})
-    #target_link_libraries(da letkf utils atm coupler redis lapack refblas tmglib ${MPI_Fortran_LIBRARIES})
+    target_link_libraries(da letkf utils atm coupler  m_slave swdnn swblas2 ${MPI_Fortran_LIBRARIES})
+    #target_link_libraries(da letkf utils atm coupler  lapack refblas tmglib ${MPI_Fortran_LIBRARIES})
 else()
-    target_link_libraries(da letkf utils atm coupler redis ${MPI_Fortran_LIBRARIES})
+    target_link_libraries(da letkf utils atm coupler  ${MPI_Fortran_LIBRARIES})
 endif()

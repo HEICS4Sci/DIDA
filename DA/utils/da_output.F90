@@ -4,7 +4,7 @@ module da_output_mod
     use coupler_config, only:case_name, atm_mpas_sceneid, num_lon, num_lat, num_lev, lev_phs
     use da_namelist_mod, only:lonstep=>obs_stat_interval_lon, latstep=>obs_stat_interval_lat, &
                          zstep=>obs_stat_interval_vertical, mpas_num_lev_start, mpas_num_lev, ps_pos
-    use redis_mod
+    !use redis_mod
     use flogger
     use string
     use fiona
@@ -14,346 +14,346 @@ module da_output_mod
 
 contains
 
-    subroutine da_output_redis(pid, MPI_DA_GROUP,rc, latids, latide, lonids, lonide, &
-               da_2d_num, da_3d_num, da_var_name_list, date_char, axb, axa, spread_b, spread_a)
-        integer, intent(in) :: pid
-        integer, intent(in) :: MPI_DA_GROUP
-        type(c_ptr), intent(in) :: rc !redis connect
-        integer, intent(in) :: latids, latide, lonids, lonide
-!进程起止经纬度id号
-        integer, intent(in) :: da_2d_num, da_3d_num
-        character(len = 20), dimension(da_2d_num+da_3d_num), intent(in) :: da_var_name_list ! var sort of axb and axa
-        character(12), intent(in) :: date_char ! time %y%m%d%hh%mm
-        axb_type, intent(in) :: axb(da_2d_num+da_3d_num*num_lev, latide-latids+1, lonide-lonids+1) ! mean bg field
-        axb_type, intent(in) :: axa(da_2d_num+da_3d_num*num_lev, latide-latids+1, lonide-lonids+1) ! mean an field
-        real(8), intent(in) :: spread_b(da_2d_num+da_3d_num*num_lev, latide-latids+1, lonide-lonids+1)
-        real(8), intent(in) :: spread_a(da_2d_num+da_3d_num*num_lev, latide-latids+1, lonide-lonids+1)
+!     subroutine da_output_redis(pid, MPI_DA_GROUP,rc, latids, latide, lonids, lonide, &
+!                da_2d_num, da_3d_num, da_var_name_list, date_char, axb, axa, spread_b, spread_a)
+!         integer, intent(in) :: pid
+!         integer, intent(in) :: MPI_DA_GROUP
+!         type(c_ptr), intent(in) :: rc !redis connect
+!         integer, intent(in) :: latids, latide, lonids, lonide
+! !进程起止经纬度id号
+!         integer, intent(in) :: da_2d_num, da_3d_num
+!         character(len = 20), dimension(da_2d_num+da_3d_num), intent(in) :: da_var_name_list ! var sort of axb and axa
+!         character(12), intent(in) :: date_char ! time %y%m%d%hh%mm
+!         axb_type, intent(in) :: axb(da_2d_num+da_3d_num*num_lev, latide-latids+1, lonide-lonids+1) ! mean bg field
+!         axb_type, intent(in) :: axa(da_2d_num+da_3d_num*num_lev, latide-latids+1, lonide-lonids+1) ! mean an field
+!         real(8), intent(in) :: spread_b(da_2d_num+da_3d_num*num_lev, latide-latids+1, lonide-lonids+1)
+!         real(8), intent(in) :: spread_a(da_2d_num+da_3d_num*num_lev, latide-latids+1, lonide-lonids+1)
 
-        axb_type :: axb_tmp(da_2d_num+da_3d_num*num_lev)
-        axb_type :: axa_tmp(da_2d_num+da_3d_num*num_lev)
+!         axb_type :: axb_tmp(da_2d_num+da_3d_num*num_lev)
+!         axb_type :: axa_tmp(da_2d_num+da_3d_num*num_lev)
 
-        integer :: i,j,k,m,n,var,tl,tk,ik
-        real(8) :: t3
-        character(5) :: num_lon_str, num_lat_str
-        axb_type, allocatable, dimension(:,:,:) :: axa_4d, axb_4d
-        real(4), allocatable, dimension(:,:,:) :: ph_ref
-        axb_type :: ph_lev_axb(num_lev+1), ph_lev_axa(num_lev+1), ph_axb(num_lev), ph_axa(num_lev)
-        integer :: ph_pos_axb((mpas_num_lev - mpas_num_lev_start)/zstep+1), &
-                   ph_pos_axa((mpas_num_lev - mpas_num_lev_start)/zstep+1)
-        character(256) :: hash_key, hash_key_amb, hash_key_axb, hash_key_spread_b, hash_key_spread_a, var_key
-        integer :: latids_out, latide_out, lonids_out, lonide_out
-        integer :: latids_out_loc, latide_out_loc, lonids_out_loc, lonide_out_loc
+!         integer :: i,j,k,m,n,var,tl,tk,ik
+!         real(8) :: t3
+!         character(5) :: num_lon_str, num_lat_str
+!         axb_type, allocatable, dimension(:,:,:) :: axa_4d, axb_4d
+!         real(4), allocatable, dimension(:,:,:) :: ph_ref
+!         axb_type :: ph_lev_axb(num_lev+1), ph_lev_axa(num_lev+1), ph_axb(num_lev), ph_axa(num_lev)
+!         integer :: ph_pos_axb((mpas_num_lev - mpas_num_lev_start)/zstep+1), &
+!                    ph_pos_axa((mpas_num_lev - mpas_num_lev_start)/zstep+1)
+!         character(256) :: hash_key, hash_key_amb, hash_key_axb, hash_key_spread_b, hash_key_spread_a, var_key
+!         integer :: latids_out, latide_out, lonids_out, lonide_out
+!         integer :: latids_out_loc, latide_out_loc, lonids_out_loc, lonide_out_loc
 
-!!!!!!!debug
-! if ( pid==339 ) print *, "latids, latide, lonids, lonide", latids, latide, lonids, lonide      
-!!!!!!!!!!!!
-        do i = 1, da_2d_num+da_3d_num*num_lev
-            do j = 1, latide-latids+1
-                do k = 1, lonide-lonids+1
-                     if (isnan(axb(i,j,k))) print *,"pid=", pid, 'bg nan'
-                     if (isnan(axa(i,j,k))) print *,"pid=", pid, 'an nan'
-                enddo
-            enddo
-        enddo
-        lonids_out = int(ceiling((float(lonids)-1.0)/float(lonstep))) + 1
-        lonids_out_loc = (lonids_out-1)*lonstep+1-lonids+1
-        if (lonide == num_lon .and. (mod((float(num_lon)-1.0),float(lonstep)) .ne. 0)) then
-            lonide_out = int(floor((float(lonide)-1.0)/float(lonstep))) + 2
-            lonide_out_loc = num_lon-lonids+1
-        else
-            lonide_out = int(floor((float(lonide)-1.0)/float(lonstep))) + 1
-            lonide_out_loc = (lonide_out-1)*lonstep+1-lonids+1
-        endif
+! !!!!!!!debug
+! ! if ( pid==339 ) print *, "latids, latide, lonids, lonide", latids, latide, lonids, lonide      
+! !!!!!!!!!!!!
+!         do i = 1, da_2d_num+da_3d_num*num_lev
+!             do j = 1, latide-latids+1
+!                 do k = 1, lonide-lonids+1
+!                      if (isnan(axb(i,j,k))) print *,"pid=", pid, 'bg nan'
+!                      if (isnan(axa(i,j,k))) print *,"pid=", pid, 'an nan'
+!                 enddo
+!             enddo
+!         enddo
+!         lonids_out = int(ceiling((float(lonids)-1.0)/float(lonstep))) + 1
+!         lonids_out_loc = (lonids_out-1)*lonstep+1-lonids+1
+!         if (lonide == num_lon .and. (mod((float(num_lon)-1.0),float(lonstep)) .ne. 0)) then
+!             lonide_out = int(floor((float(lonide)-1.0)/float(lonstep))) + 2
+!             lonide_out_loc = num_lon-lonids+1
+!         else
+!             lonide_out = int(floor((float(lonide)-1.0)/float(lonstep))) + 1
+!             lonide_out_loc = (lonide_out-1)*lonstep+1-lonids+1
+!         endif
 
-        latids_out = int(ceiling((float(latids)-1.0)/float(latstep))) + 1
-        latids_out_loc = (latids_out-1)*latstep+1-latids+1
-        if (latide ==num_lat .and. (mod((float(num_lat)-1.0),float(latstep)) .ne. 0)) then
-            latide_out = int(floor((float(latide)-1.0)/float(latstep))) + 2
-            latide_out_loc = num_lat-latids+1
-        else
-            latide_out = int(floor((float(latide)-1.0)/float(latstep))) + 1
-            latide_out_loc = (latide_out-1)*latstep+1-latids+1
-        endif
+!         latids_out = int(ceiling((float(latids)-1.0)/float(latstep))) + 1
+!         latids_out_loc = (latids_out-1)*latstep+1-latids+1
+!         if (latide ==num_lat .and. (mod((float(num_lat)-1.0),float(latstep)) .ne. 0)) then
+!             latide_out = int(floor((float(latide)-1.0)/float(latstep))) + 2
+!             latide_out_loc = num_lat-latids+1
+!         else
+!             latide_out = int(floor((float(latide)-1.0)/float(latstep))) + 1
+!             latide_out_loc = (latide_out-1)*latstep+1-latids+1
+!         endif
 
-        write(num_lon_str, "(i5)") num_lon
-        write(num_lat_str, "(i5)") num_lat
+!         write(num_lon_str, "(i5)") num_lon
+!         write(num_lat_str, "(i5)") num_lat
         
-        hash_key_amb = "ambfield:" //trim(adjustl(case_name)) //":" // &
-                       trim(adjustl(atm_mpas_sceneid)) // ':' //&
-                       trim(adjustl(num_lon_str)) // "x"// trim(adjustl(num_lat_str)) // &
-                       ":" //trim(adjustl(date_char))
-        hash_key_axb = "axbfield:" //trim(adjustl(case_name)) //":" // &
-                       trim(adjustl(atm_mpas_sceneid)) // ':' //&
-                       trim(adjustl(num_lon_str)) // "x"// trim(adjustl(num_lat_str)) // &
-                       ":" //trim(adjustl(date_char))
-        hash_key_spread_b = "spreadb:" //trim(adjustl(case_name)) //":" // &
-                       trim(adjustl(atm_mpas_sceneid)) // ':' //&
-                       trim(adjustl(num_lon_str)) // "x"// trim(adjustl(num_lat_str)) // &
-                       ":" //trim(adjustl(date_char))
-        hash_key_spread_a = "spreada:" //trim(adjustl(case_name)) //":" // &
-                       trim(adjustl(atm_mpas_sceneid)) // ':' //&
-                       trim(adjustl(num_lon_str)) // "x"// trim(adjustl(num_lat_str)) // &
-                       ":" //trim(adjustl(date_char))
+!         hash_key_amb = "ambfield:" //trim(adjustl(case_name)) //":" // &
+!                        trim(adjustl(atm_mpas_sceneid)) // ':' //&
+!                        trim(adjustl(num_lon_str)) // "x"// trim(adjustl(num_lat_str)) // &
+!                        ":" //trim(adjustl(date_char))
+!         hash_key_axb = "axbfield:" //trim(adjustl(case_name)) //":" // &
+!                        trim(adjustl(atm_mpas_sceneid)) // ':' //&
+!                        trim(adjustl(num_lon_str)) // "x"// trim(adjustl(num_lat_str)) // &
+!                        ":" //trim(adjustl(date_char))
+!         hash_key_spread_b = "spreadb:" //trim(adjustl(case_name)) //":" // &
+!                        trim(adjustl(atm_mpas_sceneid)) // ':' //&
+!                        trim(adjustl(num_lon_str)) // "x"// trim(adjustl(num_lat_str)) // &
+!                        ":" //trim(adjustl(date_char))
+!         hash_key_spread_a = "spreada:" //trim(adjustl(case_name)) //":" // &
+!                        trim(adjustl(atm_mpas_sceneid)) // ':' //&
+!                        trim(adjustl(num_lon_str)) // "x"// trim(adjustl(num_lat_str)) // &
+!                        ":" //trim(adjustl(date_char))
 
-        var_key = trim(adjustl(da_var_name_list(1)))
-        do i=2, da_2d_num+da_3d_num
-            var_key = trim(adjustl(var_key)) // ':' // trim(adjustl(da_var_name_list(i)))
-        end do
+!         var_key = trim(adjustl(da_var_name_list(1)))
+!         do i=2, da_2d_num+da_3d_num
+!             var_key = trim(adjustl(var_key)) // ':' // trim(adjustl(da_var_name_list(i)))
+!         end do
 
-        call log_print_root("varlist: " // var_key)
-        call log_print_root("da_2d_num: " // to_str(da_2d_num))
-        call log_print_root("da_3d_num: " // to_str(da_3d_num))
-        call log_print_root("date_char: " // date_char)
-        call log_print_root("lonstep: " // to_str(lonstep))
-        call log_print_root("latstep: " // to_str(latstep))
-        call log_print_root("ztep: " //    to_str(zstep))
+!         call log_print_root("varlist: " // var_key)
+!         call log_print_root("da_2d_num: " // to_str(da_2d_num))
+!         call log_print_root("da_3d_num: " // to_str(da_3d_num))
+!         call log_print_root("date_char: " // date_char)
+!         call log_print_root("lonstep: " // to_str(lonstep))
+!         call log_print_root("latstep: " // to_str(latstep))
+!         call log_print_root("ztep: " //    to_str(zstep))
 
-        allocate(axa_4d(da_2d_num+da_3d_num*mpas_num_lev, latide_out-latids_out+1, lonide_out-lonids_out+1))
-        allocate(axb_4d(da_2d_num+da_3d_num*mpas_num_lev, latide_out-latids_out+1, lonide_out-lonids_out+1))
-        allocate(ph_ref((mpas_num_lev - mpas_num_lev_start)/zstep+1, latide_out-latids_out+1, lonide_out-lonids_out+1))
+!         allocate(axa_4d(da_2d_num+da_3d_num*mpas_num_lev, latide_out-latids_out+1, lonide_out-lonids_out+1))
+!         allocate(axb_4d(da_2d_num+da_3d_num*mpas_num_lev, latide_out-latids_out+1, lonide_out-lonids_out+1))
+!         allocate(ph_ref((mpas_num_lev - mpas_num_lev_start)/zstep+1, latide_out-latids_out+1, lonide_out-lonids_out+1))
 
-        axa_4d = 0
-        axb_4d = 0
-        if (ps_pos == 0) then            
-            axa_4d = axa
-            axb_4d = axb
-        else
-            if (mod(num_lon-1, lonstep)==0 .and. mod(num_lat-1, latstep)==0) then
-                axa_4d(1:da_2d_num, :, :) = axa(1:da_2d_num, &
-                latids_out_loc:latide_out_loc:latstep, &
-                lonids_out_loc:lonide_out_loc:lonstep)
-                axb_4d(1:da_2d_num, :, :) = axb(1:da_2d_num, &
-                latids_out_loc:latide_out_loc:latstep, &
-                lonids_out_loc:lonide_out_loc:lonstep)
-            else
-                if ((latide /= num_lat) .and. (lonide /= num_lon)) then
-                    axa_4d(1:da_2d_num, :, :) = axa(1:da_2d_num, &
-                    latids_out_loc:latide_out_loc:latstep, &
-                    lonids_out_loc:lonide_out_loc:lonstep)
-                    axb_4d(1:da_2d_num, :, :) = axb(1:da_2d_num, &
-                    latids_out_loc:latide_out_loc:latstep, &
-                    lonids_out_loc:lonide_out_loc:lonstep)
-                elseif ((latide /= num_lat) .and. (lonide == num_lon)) then
-                    axa_4d(1:da_2d_num, :, 1:lonide_out-lonids_out) = axa(1:da_2d_num, &
-                    latids_out_loc:latide_out_loc:latstep, &
-                    lonids_out_loc:lonide_out_loc:lonstep)
-                    axa_4d(1:da_2d_num, :, lonide_out-lonids_out+1) = axa(1:da_2d_num, &
-                    latids_out_loc:latide_out_loc:latstep, lonide_out_loc)
+!         axa_4d = 0
+!         axb_4d = 0
+!         if (ps_pos == 0) then            
+!             axa_4d = axa
+!             axb_4d = axb
+!         else
+!             if (mod(num_lon-1, lonstep)==0 .and. mod(num_lat-1, latstep)==0) then
+!                 axa_4d(1:da_2d_num, :, :) = axa(1:da_2d_num, &
+!                 latids_out_loc:latide_out_loc:latstep, &
+!                 lonids_out_loc:lonide_out_loc:lonstep)
+!                 axb_4d(1:da_2d_num, :, :) = axb(1:da_2d_num, &
+!                 latids_out_loc:latide_out_loc:latstep, &
+!                 lonids_out_loc:lonide_out_loc:lonstep)
+!             else
+!                 if ((latide /= num_lat) .and. (lonide /= num_lon)) then
+!                     axa_4d(1:da_2d_num, :, :) = axa(1:da_2d_num, &
+!                     latids_out_loc:latide_out_loc:latstep, &
+!                     lonids_out_loc:lonide_out_loc:lonstep)
+!                     axb_4d(1:da_2d_num, :, :) = axb(1:da_2d_num, &
+!                     latids_out_loc:latide_out_loc:latstep, &
+!                     lonids_out_loc:lonide_out_loc:lonstep)
+!                 elseif ((latide /= num_lat) .and. (lonide == num_lon)) then
+!                     axa_4d(1:da_2d_num, :, 1:lonide_out-lonids_out) = axa(1:da_2d_num, &
+!                     latids_out_loc:latide_out_loc:latstep, &
+!                     lonids_out_loc:lonide_out_loc:lonstep)
+!                     axa_4d(1:da_2d_num, :, lonide_out-lonids_out+1) = axa(1:da_2d_num, &
+!                     latids_out_loc:latide_out_loc:latstep, lonide_out_loc)
 
-                    axb_4d(1:da_2d_num, :, 1:lonide_out-lonids_out) = axb(1:da_2d_num, &
-                    latids_out_loc:latide_out_loc:latstep, &
-                    lonids_out_loc:lonide_out_loc:lonstep)
-                    axb_4d(1:da_2d_num, :, lonide_out-lonids_out+1) = axb(1:da_2d_num, &
-                    latids_out_loc:latide_out_loc:latstep, lonide_out_loc)
-                elseif ((latide == num_lat) .and. (lonide /= num_lon)) then
-                    axa_4d(1:da_2d_num, 1:latide_out-latids_out, :) = axa(1:da_2d_num, &
-                    latids_out_loc:latide_out_loc:latstep, &
-                    lonids_out_loc:lonide_out_loc:lonstep)
-                    axa_4d(1:da_2d_num, latide_out-latids_out+1, :) = axa(1:da_2d_num, &
-                    latide_out_loc, lonids_out_loc:lonide_out_loc:lonstep)
+!                     axb_4d(1:da_2d_num, :, 1:lonide_out-lonids_out) = axb(1:da_2d_num, &
+!                     latids_out_loc:latide_out_loc:latstep, &
+!                     lonids_out_loc:lonide_out_loc:lonstep)
+!                     axb_4d(1:da_2d_num, :, lonide_out-lonids_out+1) = axb(1:da_2d_num, &
+!                     latids_out_loc:latide_out_loc:latstep, lonide_out_loc)
+!                 elseif ((latide == num_lat) .and. (lonide /= num_lon)) then
+!                     axa_4d(1:da_2d_num, 1:latide_out-latids_out, :) = axa(1:da_2d_num, &
+!                     latids_out_loc:latide_out_loc:latstep, &
+!                     lonids_out_loc:lonide_out_loc:lonstep)
+!                     axa_4d(1:da_2d_num, latide_out-latids_out+1, :) = axa(1:da_2d_num, &
+!                     latide_out_loc, lonids_out_loc:lonide_out_loc:lonstep)
 
-                    axb_4d(1:da_2d_num, 1:latide_out-latids_out, :) = axb(1:da_2d_num, &
-                    latids_out_loc:latide_out_loc:latstep, &
-                    lonids_out_loc:lonide_out_loc:lonstep)
-                    axb_4d(1:da_2d_num, latide_out-latids_out+1, :) = axb(1:da_2d_num, &
-                    latide_out_loc, lonids_out_loc:lonide_out_loc:lonstep)
-                elseif ((latide == num_lat) .and. (lonide == num_lon)) then
-                    axa_4d(1:da_2d_num, 1:latide_out-latids_out, 1:lonide_out-lonids_out)&
-                    = axa(1:da_2d_num, latids_out_loc:latide_out_loc:latstep, &
-                    lonids_out_loc:lonide_out_loc:lonstep)
-                    axa_4d(1:da_2d_num, latide_out-latids_out+1, 1:lonide_out-lonids_out)&
-                    = axa(1:da_2d_num, latide_out_loc, lonids_out_loc:lonide_out_loc:lonstep)
-                    axa_4d(1:da_2d_num, 1:latide_out-latids_out, lonide_out-lonids_out+1)&
-                    = axa(1:da_2d_num, latids_out_loc:latide_out_loc:latstep, lonide_out_loc)
-                    axa_4d(1:da_2d_num, latide_out-latids_out+1, lonide_out-lonids_out+1)&
-                    = axa(1:da_2d_num, latide_out_loc, lonide_out_loc)
+!                     axb_4d(1:da_2d_num, 1:latide_out-latids_out, :) = axb(1:da_2d_num, &
+!                     latids_out_loc:latide_out_loc:latstep, &
+!                     lonids_out_loc:lonide_out_loc:lonstep)
+!                     axb_4d(1:da_2d_num, latide_out-latids_out+1, :) = axb(1:da_2d_num, &
+!                     latide_out_loc, lonids_out_loc:lonide_out_loc:lonstep)
+!                 elseif ((latide == num_lat) .and. (lonide == num_lon)) then
+!                     axa_4d(1:da_2d_num, 1:latide_out-latids_out, 1:lonide_out-lonids_out)&
+!                     = axa(1:da_2d_num, latids_out_loc:latide_out_loc:latstep, &
+!                     lonids_out_loc:lonide_out_loc:lonstep)
+!                     axa_4d(1:da_2d_num, latide_out-latids_out+1, 1:lonide_out-lonids_out)&
+!                     = axa(1:da_2d_num, latide_out_loc, lonids_out_loc:lonide_out_loc:lonstep)
+!                     axa_4d(1:da_2d_num, 1:latide_out-latids_out, lonide_out-lonids_out+1)&
+!                     = axa(1:da_2d_num, latids_out_loc:latide_out_loc:latstep, lonide_out_loc)
+!                     axa_4d(1:da_2d_num, latide_out-latids_out+1, lonide_out-lonids_out+1)&
+!                     = axa(1:da_2d_num, latide_out_loc, lonide_out_loc)
 
-                    axb_4d(1:da_2d_num, 1:latide_out-latids_out, 1:lonide_out-lonids_out)&
-                    = axb(1:da_2d_num, latids_out_loc:latide_out_loc:latstep, &
-                    lonids_out_loc:lonide_out_loc:lonstep)
-                    axb_4d(1:da_2d_num, latide_out-latids_out+1, 1:lonide_out-lonids_out)&
-                    = axb(1:da_2d_num, latide_out_loc, lonids_out_loc:lonide_out_loc:lonstep)
-                    axb_4d(1:da_2d_num, 1:latide_out-latids_out, lonide_out-lonids_out+1)&
-                    = axb(1:da_2d_num, latids_out_loc:latide_out_loc:latstep, lonide_out_loc)
-                    axb_4d(1:da_2d_num, latide_out-latids_out+1, lonide_out-lonids_out+1)&
-                    = axb(1:da_2d_num, latide_out_loc, lonide_out_loc)
-                endif
-            endif
+!                     axb_4d(1:da_2d_num, 1:latide_out-latids_out, 1:lonide_out-lonids_out)&
+!                     = axb(1:da_2d_num, latids_out_loc:latide_out_loc:latstep, &
+!                     lonids_out_loc:lonide_out_loc:lonstep)
+!                     axb_4d(1:da_2d_num, latide_out-latids_out+1, 1:lonide_out-lonids_out)&
+!                     = axb(1:da_2d_num, latide_out_loc, lonids_out_loc:lonide_out_loc:lonstep)
+!                     axb_4d(1:da_2d_num, 1:latide_out-latids_out, lonide_out-lonids_out+1)&
+!                     = axb(1:da_2d_num, latids_out_loc:latide_out_loc:latstep, lonide_out_loc)
+!                     axb_4d(1:da_2d_num, latide_out-latids_out+1, lonide_out-lonids_out+1)&
+!                     = axb(1:da_2d_num, latide_out_loc, lonide_out_loc)
+!                 endif
+!             endif
             
-!            print*, "ps_pos",ps_pos, "pid",pid
-            hash_key = "realfield:" // trim(adjustl(atm_mpas_sceneid)) //":" //&
-               trim(adjustl(num_lon_str)) // "x"// trim(adjustl(num_lat_str)) &
-               // ":" //trim(adjustl(date_char))
-            if ((lonstep .ne. 1) .and. (latstep .ne. 1)) then
-                call RedisHmgetf3d(rc, hash_key, 'p', lonids_out, lonide_out,&
-                    1, latids_out, latide_out, 1, &
-                    mpas_num_lev_start, mpas_num_lev, zstep, 1, ph_ref)
-            elseif((lonstep == 1) .and. (latstep == 1)) then
-                call RedisHmgetf3d(rc, hash_key, 'p', lonids, lonide, &
-                     lonstep, latids, latide, latstep, &
-                     mpas_num_lev_start, mpas_num_lev, zstep, 1, ph_ref)
-            else
-                call log_error("obs_stat_interval_lon and obs_stat_interval_lat are wrong" ,__FILE__, __LINE__)
-            endif
+! !            print*, "ps_pos",ps_pos, "pid",pid
+!             hash_key = "realfield:" // trim(adjustl(atm_mpas_sceneid)) //":" //&
+!                trim(adjustl(num_lon_str)) // "x"// trim(adjustl(num_lat_str)) &
+!                // ":" //trim(adjustl(date_char))
+!             if ((lonstep .ne. 1) .and. (latstep .ne. 1)) then
+!                 call RedisHmgetf3d(rc, hash_key, 'p', lonids_out, lonide_out,&
+!                     1, latids_out, latide_out, 1, &
+!                     mpas_num_lev_start, mpas_num_lev, zstep, 1, ph_ref)
+!             elseif((lonstep == 1) .and. (latstep == 1)) then
+!                 call RedisHmgetf3d(rc, hash_key, 'p', lonids, lonide, &
+!                      lonstep, latids, latide, latstep, &
+!                      mpas_num_lev_start, mpas_num_lev, zstep, 1, ph_ref)
+!             else
+!                 call log_error("obs_stat_interval_lon and obs_stat_interval_lat are wrong" ,__FILE__, __LINE__)
+!             endif
 
-            do i = 1, latide_out-latids_out+1
-                do j = 1, lonide_out-lonids_out+1
-                    ! calculate gmcore ph
-                    if ((latids_out_loc+(i-1)*latstep+latids-1)<num_lat .and. &
-                        (lonids_out_loc+(j-1)*lonstep+lonids-1)<num_lon) then
-                        axb_tmp = axb(:, latids_out_loc+(i-1)*latstep, lonids_out_loc+(j-1)*lonstep)
-                        axa_tmp = axa(:, latids_out_loc+(i-1)*latstep, lonids_out_loc+(j-1)*lonstep)
-                    elseif ((latids_out_loc+(i-1)*latstep+latids-1)>=num_lat .and. &
-                        (lonids_out_loc+(j-1)*lonstep+lonids-1)<num_lon) then
-                        axb_tmp = axb(:, latide_out_loc, lonids_out_loc+(j-1)*lonstep)
-                        axa_tmp = axa(:, latide_out_loc, lonids_out_loc+(j-1)*lonstep)
-                    elseif ((latids_out_loc+(i-1)*latstep+latids-1)<num_lat .and. &
-                        (lonids_out_loc+(j-1)*lonstep+lonids-1)>=num_lon) then
-                        axb_tmp = axb(:, latids_out_loc+(i-1)*latstep, lonide_out_loc)
-                        axa_tmp = axa(:, latids_out_loc+(i-1)*latstep, lonide_out_loc)
-                    elseif ((latids_out_loc+(i-1)*latstep+latids-1)>=num_lat .and. &
-                        (lonids_out_loc+(j-1)*lonstep+lonids-1)>=num_lon) then
-                        axb_tmp = axb(:, latide_out_loc, lonide_out_loc)
-                        axa_tmp = axa(:, latide_out_loc, lonide_out_loc)
-                    endif
+!             do i = 1, latide_out-latids_out+1
+!                 do j = 1, lonide_out-lonids_out+1
+!                     ! calculate gmcore ph
+!                     if ((latids_out_loc+(i-1)*latstep+latids-1)<num_lat .and. &
+!                         (lonids_out_loc+(j-1)*lonstep+lonids-1)<num_lon) then
+!                         axb_tmp = axb(:, latids_out_loc+(i-1)*latstep, lonids_out_loc+(j-1)*lonstep)
+!                         axa_tmp = axa(:, latids_out_loc+(i-1)*latstep, lonids_out_loc+(j-1)*lonstep)
+!                     elseif ((latids_out_loc+(i-1)*latstep+latids-1)>=num_lat .and. &
+!                         (lonids_out_loc+(j-1)*lonstep+lonids-1)<num_lon) then
+!                         axb_tmp = axb(:, latide_out_loc, lonids_out_loc+(j-1)*lonstep)
+!                         axa_tmp = axa(:, latide_out_loc, lonids_out_loc+(j-1)*lonstep)
+!                     elseif ((latids_out_loc+(i-1)*latstep+latids-1)<num_lat .and. &
+!                         (lonids_out_loc+(j-1)*lonstep+lonids-1)>=num_lon) then
+!                         axb_tmp = axb(:, latids_out_loc+(i-1)*latstep, lonide_out_loc)
+!                         axa_tmp = axa(:, latids_out_loc+(i-1)*latstep, lonide_out_loc)
+!                     elseif ((latids_out_loc+(i-1)*latstep+latids-1)>=num_lat .and. &
+!                         (lonids_out_loc+(j-1)*lonstep+lonids-1)>=num_lon) then
+!                         axb_tmp = axb(:, latide_out_loc, lonide_out_loc)
+!                         axa_tmp = axa(:, latide_out_loc, lonide_out_loc)
+!                     endif
 
-                    do k = 1, num_lev+1
-                        ph_lev_axb(k) = da_vert_coord_calc_ph_lev(k, axb_tmp(ps_pos))
-                        ph_lev_axa(k) = da_vert_coord_calc_ph_lev(k, axa_tmp(ps_pos))
-                    enddo
+!                     do k = 1, num_lev+1
+!                         ph_lev_axb(k) = da_vert_coord_calc_ph_lev(k, axb_tmp(ps_pos))
+!                         ph_lev_axa(k) = da_vert_coord_calc_ph_lev(k, axa_tmp(ps_pos))
+!                     enddo
 
-                    do k = 1, num_lev
-                        ph_axb(k) = 0.5d0 * (ph_lev_axb(k) + ph_lev_axb(k+1))
-                        ph_axa(k) = 0.5d0 * (ph_lev_axa(k) + ph_lev_axa(k+1))
-                    enddo
-!!!!!!!!debug
-!    if (pid == 339 .and. i == 4 .and. j == 96) then
-!        print *, "ph_axb", ph_axb, "ph_axa", ph_axa
-!        print *, "ph_ref", ph_ref(:, i, j)
-!    endif
-!!!!!!!!!!!!
-                    ! interp
-!                    m = 1
-!                    n = 1
-                    do k = 1, (mpas_num_lev - mpas_num_lev_start)/zstep+1
-                        do ik = 1, num_lev
-                            if (ph_ref(k, i, j) - ph_axb(ik) > 0.00001d0) m = ik+1
-                        end do
-!                        do while (m <= num_lev .and. ph_ref(k, i, j) - ph_axb(m) > 0.00001d0)
-!                            m = m + 1
-!                            if (m > num_lev) exit
-!                        end do
-                        ph_pos_axb(k) = m - 1
-                        do ik = 1, num_lev
-                            if (ph_ref(k, i, j) - ph_axa(ik) > 0.00001d0) n = ik+1
-                        end do
-!                        do while (n <= num_lev .and. ph_ref(k, i, j) - ph_axa(n) > 0.00001d0)
-!                            n = n + 1
-!                            if (n > num_lev) exit
-!                        end do
-                        ph_pos_axa(k) = n - 1
-                    enddo
-!!!!!!!!debug
-!    if (pid == 339 .and. i == 4 .and. j == 96) then
-!        print *, "ph_pos_axb", ph_pos_axb, "ph_pos_axa", ph_pos_axa
-!    endif
-!!!!!!!!!!!!
-                    do k = 1, (mpas_num_lev - mpas_num_lev_start)/zstep+1
-                        if (ph_pos_axb(k) >= 1 .and. ph_pos_axb(k) < num_lev) then
-                            do var = 1, da_3d_num
-                                tl = da_2d_num + num_lev*(var-1)+ph_pos_axb(k)
-                                tk = da_2d_num + mpas_num_lev*(var-1)+mpas_num_lev_start+(k-1)*zstep
-                                t3 = (log(ph_axb(ph_pos_axb(k)+1)) - log(ph_ref(k, i, j))) / &
-                                     (log(ph_axb(ph_pos_axb(k)+1)) - log(ph_axb(ph_pos_axb(k))))
-                                axb_4d(tk, i, j) = axb_tmp(tl) * t3 + axb_tmp(tl+1) * (1 - t3)
-                            enddo
-                        elseif (ph_pos_axb(k) == 0) then
-                            do var = 1, da_3d_num
-                                tl = da_2d_num + num_lev*(var-1)+1
-                                tk = da_2d_num + mpas_num_lev*(var-1)+mpas_num_lev_start+(k-1)*zstep
-                                axb_4d(tk, i, j) = axb_tmp(tl)
-                            enddo
-                        elseif (ph_pos_axb(k) >= num_lev) then
-                            do var = 1, da_3d_num
-                                tl = da_2d_num + num_lev*var
-                                tk = da_2d_num + mpas_num_lev*(var-1)+mpas_num_lev_start+(k-1)*zstep
-                                axb_4d(tk, i, j) = axb_tmp(tl)
-                            enddo
-                        endif
+!                     do k = 1, num_lev
+!                         ph_axb(k) = 0.5d0 * (ph_lev_axb(k) + ph_lev_axb(k+1))
+!                         ph_axa(k) = 0.5d0 * (ph_lev_axa(k) + ph_lev_axa(k+1))
+!                     enddo
+! !!!!!!!!debug
+! !    if (pid == 339 .and. i == 4 .and. j == 96) then
+! !        print *, "ph_axb", ph_axb, "ph_axa", ph_axa
+! !        print *, "ph_ref", ph_ref(:, i, j)
+! !    endif
+! !!!!!!!!!!!!
+!                     ! interp
+! !                    m = 1
+! !                    n = 1
+!                     do k = 1, (mpas_num_lev - mpas_num_lev_start)/zstep+1
+!                         do ik = 1, num_lev
+!                             if (ph_ref(k, i, j) - ph_axb(ik) > 0.00001d0) m = ik+1
+!                         end do
+! !                        do while (m <= num_lev .and. ph_ref(k, i, j) - ph_axb(m) > 0.00001d0)
+! !                            m = m + 1
+! !                            if (m > num_lev) exit
+! !                        end do
+!                         ph_pos_axb(k) = m - 1
+!                         do ik = 1, num_lev
+!                             if (ph_ref(k, i, j) - ph_axa(ik) > 0.00001d0) n = ik+1
+!                         end do
+! !                        do while (n <= num_lev .and. ph_ref(k, i, j) - ph_axa(n) > 0.00001d0)
+! !                            n = n + 1
+! !                            if (n > num_lev) exit
+! !                        end do
+!                         ph_pos_axa(k) = n - 1
+!                     enddo
+! !!!!!!!!debug
+! !    if (pid == 339 .and. i == 4 .and. j == 96) then
+! !        print *, "ph_pos_axb", ph_pos_axb, "ph_pos_axa", ph_pos_axa
+! !    endif
+! !!!!!!!!!!!!
+!                     do k = 1, (mpas_num_lev - mpas_num_lev_start)/zstep+1
+!                         if (ph_pos_axb(k) >= 1 .and. ph_pos_axb(k) < num_lev) then
+!                             do var = 1, da_3d_num
+!                                 tl = da_2d_num + num_lev*(var-1)+ph_pos_axb(k)
+!                                 tk = da_2d_num + mpas_num_lev*(var-1)+mpas_num_lev_start+(k-1)*zstep
+!                                 t3 = (log(ph_axb(ph_pos_axb(k)+1)) - log(ph_ref(k, i, j))) / &
+!                                      (log(ph_axb(ph_pos_axb(k)+1)) - log(ph_axb(ph_pos_axb(k))))
+!                                 axb_4d(tk, i, j) = axb_tmp(tl) * t3 + axb_tmp(tl+1) * (1 - t3)
+!                             enddo
+!                         elseif (ph_pos_axb(k) == 0) then
+!                             do var = 1, da_3d_num
+!                                 tl = da_2d_num + num_lev*(var-1)+1
+!                                 tk = da_2d_num + mpas_num_lev*(var-1)+mpas_num_lev_start+(k-1)*zstep
+!                                 axb_4d(tk, i, j) = axb_tmp(tl)
+!                             enddo
+!                         elseif (ph_pos_axb(k) >= num_lev) then
+!                             do var = 1, da_3d_num
+!                                 tl = da_2d_num + num_lev*var
+!                                 tk = da_2d_num + mpas_num_lev*(var-1)+mpas_num_lev_start+(k-1)*zstep
+!                                 axb_4d(tk, i, j) = axb_tmp(tl)
+!                             enddo
+!                         endif
 
-                        if (ph_pos_axa(k) >= 1 .and. ph_pos_axa(k) < num_lev) then
-                            do var = 1, da_3d_num
-                                tl = da_2d_num + num_lev*(var-1)+ph_pos_axa(k)
-                                tk = da_2d_num + mpas_num_lev*(var-1)+mpas_num_lev_start+(k-1)*zstep
-                                t3 = (log(ph_axa(ph_pos_axa(k)+1)) - log(ph_ref(k, i, j))) / &
-                                     (log(ph_axa(ph_pos_axa(k)+1)) - log(ph_axa(ph_pos_axa(k))))
-                                axa_4d(tk, i, j) = axa_tmp(tl) * t3 + axa_tmp(tl+1) * (1 - t3)
-                            enddo
-                        elseif (ph_pos_axa(k) == 0) then
-                            do var = 1, da_3d_num
-                                tl = da_2d_num + num_lev*(var-1)+1
-                                tk = da_2d_num + mpas_num_lev*(var-1)+mpas_num_lev_start+(k-1)*zstep
-                                axa_4d(tk, i, j) = axa_tmp(tl)
-                            enddo
-                        elseif (ph_pos_axa(k) >= num_lev) then
-                            do var = 1, da_3d_num
-                                tl = da_2d_num + num_lev*var
-                                tk = da_2d_num + mpas_num_lev*(var-1)+mpas_num_lev_start+(k-1)*zstep
-                                axa_4d(tk, i, j) = axa_tmp(tl)
-                            enddo
-                        endif
-                    enddo
-!!!!!!!!!!debug
-!    if (pid == 339 .and. i == 4 .and. j == 96) then
-!        print *, "tl,tk,t3",tl,tk,t3
-!        print *, "axb_4d", axb_4d(:,i,j), "axa_4d", axa_4d(:,i,j)
-!        print *, "axb", axb(:,i,j), "axa", axa(:,i,j)
-!    endif
-!!!!!!!!!!!!!
-                enddo
-            enddo
-        endif
+!                         if (ph_pos_axa(k) >= 1 .and. ph_pos_axa(k) < num_lev) then
+!                             do var = 1, da_3d_num
+!                                 tl = da_2d_num + num_lev*(var-1)+ph_pos_axa(k)
+!                                 tk = da_2d_num + mpas_num_lev*(var-1)+mpas_num_lev_start+(k-1)*zstep
+!                                 t3 = (log(ph_axa(ph_pos_axa(k)+1)) - log(ph_ref(k, i, j))) / &
+!                                      (log(ph_axa(ph_pos_axa(k)+1)) - log(ph_axa(ph_pos_axa(k))))
+!                                 axa_4d(tk, i, j) = axa_tmp(tl) * t3 + axa_tmp(tl+1) * (1 - t3)
+!                             enddo
+!                         elseif (ph_pos_axa(k) == 0) then
+!                             do var = 1, da_3d_num
+!                                 tl = da_2d_num + num_lev*(var-1)+1
+!                                 tk = da_2d_num + mpas_num_lev*(var-1)+mpas_num_lev_start+(k-1)*zstep
+!                                 axa_4d(tk, i, j) = axa_tmp(tl)
+!                             enddo
+!                         elseif (ph_pos_axa(k) >= num_lev) then
+!                             do var = 1, da_3d_num
+!                                 tl = da_2d_num + num_lev*var
+!                                 tk = da_2d_num + mpas_num_lev*(var-1)+mpas_num_lev_start+(k-1)*zstep
+!                                 axa_4d(tk, i, j) = axa_tmp(tl)
+!                             enddo
+!                         endif
+!                     enddo
+! !!!!!!!!!!debug
+! !    if (pid == 339 .and. i == 4 .and. j == 96) then
+! !        print *, "tl,tk,t3",tl,tk,t3
+! !        print *, "axb_4d", axb_4d(:,i,j), "axa_4d", axa_4d(:,i,j)
+! !        print *, "axb", axb(:,i,j), "axa", axa(:,i,j)
+! !    endif
+! !!!!!!!!!!!!!
+!                 enddo
+!             enddo
+!         endif
 
-        if ((lonstep .ne. 1) .and. (latstep .ne. 1)) then
-            call redis_da_outputd(rc, hash_key_amb, var_key, lonids_out, lonide_out, &
-                1, latids_out, latide_out, 1, mpas_num_lev_start, mpas_num_lev, zstep, &
-                da_2d_num, da_3d_num, axa_4d-axb_4d)
-            call redis_da_outputd(rc, hash_key_axb, var_key, lonids_out, lonide_out, &
-                1, latids_out, latide_out, 1, mpas_num_lev_start, mpas_num_lev, zstep, &
-                da_2d_num, da_3d_num, axb_4d)
-            call redis_da_outputd(rc, hash_key_spread_b, var_key, lonids_out, lonide_out, &
-                1, latids_out, latide_out, 1, mpas_num_lev_start, mpas_num_lev, zstep, &
-                da_2d_num, da_3d_num, spread_b)
-            call redis_da_outputd(rc, hash_key_spread_a, var_key, lonids_out, lonide_out, &
-                1, latids_out, latide_out, 1, mpas_num_lev_start, mpas_num_lev, zstep, &
-                da_2d_num, da_3d_num, spread_a)
+!         if ((lonstep .ne. 1) .and. (latstep .ne. 1)) then
+!             call redis_da_outputd(rc, hash_key_amb, var_key, lonids_out, lonide_out, &
+!                 1, latids_out, latide_out, 1, mpas_num_lev_start, mpas_num_lev, zstep, &
+!                 da_2d_num, da_3d_num, axa_4d-axb_4d)
+!             call redis_da_outputd(rc, hash_key_axb, var_key, lonids_out, lonide_out, &
+!                 1, latids_out, latide_out, 1, mpas_num_lev_start, mpas_num_lev, zstep, &
+!                 da_2d_num, da_3d_num, axb_4d)
+!             call redis_da_outputd(rc, hash_key_spread_b, var_key, lonids_out, lonide_out, &
+!                 1, latids_out, latide_out, 1, mpas_num_lev_start, mpas_num_lev, zstep, &
+!                 da_2d_num, da_3d_num, spread_b)
+!             call redis_da_outputd(rc, hash_key_spread_a, var_key, lonids_out, lonide_out, &
+!                 1, latids_out, latide_out, 1, mpas_num_lev_start, mpas_num_lev, zstep, &
+!                 da_2d_num, da_3d_num, spread_a)
 
-        elseif ((lonstep == 1) .and. (latstep == 1)) then
-            call redis_da_outputd(rc, hash_key_amb, var_key, lonids, lonide, &
-                lonstep, latids, latide, latstep, mpas_num_lev_start, &
-                mpas_num_lev, zstep, da_2d_num, da_3d_num, axa_4d-axb_4d)
-            call redis_da_outputd(rc, hash_key_axb, var_key, lonids, lonide, &
-                lonstep, latids, latide, latstep, mpas_num_lev_start, &
-                mpas_num_lev, zstep, da_2d_num, da_3d_num, axb_4d)
-            call redis_da_outputd(rc, hash_key_spread_b, var_key, lonids, lonide, &
-                lonstep, latids, latide, latstep, mpas_num_lev_start, &
-                mpas_num_lev, zstep, da_2d_num, da_3d_num, spread_b)
-            call redis_da_outputd(rc, hash_key_spread_a, var_key, lonids, lonide, &
-                lonstep, latids, latide, latstep, mpas_num_lev_start, &
-                mpas_num_lev, zstep, da_2d_num, da_3d_num, spread_a)
-        else
-            call log_error("obs_stat_interval_lon and obs_stat_interval_lat are wrong" ,__FILE__, __LINE__)
-        endif
+!         elseif ((lonstep == 1) .and. (latstep == 1)) then
+!             call redis_da_outputd(rc, hash_key_amb, var_key, lonids, lonide, &
+!                 lonstep, latids, latide, latstep, mpas_num_lev_start, &
+!                 mpas_num_lev, zstep, da_2d_num, da_3d_num, axa_4d-axb_4d)
+!             call redis_da_outputd(rc, hash_key_axb, var_key, lonids, lonide, &
+!                 lonstep, latids, latide, latstep, mpas_num_lev_start, &
+!                 mpas_num_lev, zstep, da_2d_num, da_3d_num, axb_4d)
+!             call redis_da_outputd(rc, hash_key_spread_b, var_key, lonids, lonide, &
+!                 lonstep, latids, latide, latstep, mpas_num_lev_start, &
+!                 mpas_num_lev, zstep, da_2d_num, da_3d_num, spread_b)
+!             call redis_da_outputd(rc, hash_key_spread_a, var_key, lonids, lonide, &
+!                 lonstep, latids, latide, latstep, mpas_num_lev_start, &
+!                 mpas_num_lev, zstep, da_2d_num, da_3d_num, spread_a)
+!         else
+!             call log_error("obs_stat_interval_lon and obs_stat_interval_lat are wrong" ,__FILE__, __LINE__)
+!         endif
 
-        deallocate(axa_4d)
-        deallocate(axb_4d)
-        deallocate(ph_ref)
-  end subroutine da_output_redis
+!         deallocate(axa_4d)
+!         deallocate(axb_4d)
+!         deallocate(ph_ref)
+!   end subroutine da_output_redis
 
-    subroutine da_output_nc(pid, MPI_DA_GROUP, rc, latids, latide, lonids, lonide, &
+    subroutine da_output_nc(pid, MPI_DA_GROUP, latids, latide, lonids, lonide, &
             da_2d_num, da_3d_num, da_var_name_list, date_char, axb, axa, spread_b, spread_a)
 
-        type(c_ptr), intent(in) :: rc !redis connect
+        ! type(c_ptr), intent(in) :: rc !redis connect
         integer, intent(in) :: pid
         integer, intent(in) :: latids, latide, lonids, lonide !进程起止经纬度id号
         integer, intent(in) :: da_2d_num, da_3d_num
@@ -693,15 +693,15 @@ contains
             hash_key = "realfield:" // trim(adjustl(atm_mpas_sceneid)) //":" //&
                trim(adjustl(num_lon_str)) // "x"// trim(adjustl(num_lat_str)) &
                // ":" //trim(adjustl(date_char))
-            if ((lonstep .ne. 1) .and. (latstep .ne. 1)) then
-                call RedisHmgetf3d(rc, hash_key, 'p', lonids_out, lonide_out, 1, latids_out, latide_out, 1, &
-                     mpas_num_lev_start, mpas_num_lev, zstep, 1, ph_ref)
-            elseif((lonstep == 1) .and. (latstep == 1)) then
-                call RedisHmgetf3d(rc, hash_key, 'p', lonids, lonide, lonstep, latids, latide, latstep, &
-                     mpas_num_lev_start, mpas_num_lev, zstep, 1, ph_ref)
-            else
-                call log_error("obs_stat_interval_lon and obs_stat_interval_lat are wrong" ,__FILE__, __LINE__)
-            endif
+            ! if ((lonstep .ne. 1) .and. (latstep .ne. 1)) then
+            !     call RedisHmgetf3d(rc, hash_key, 'p', lonids_out, lonide_out, 1, latids_out, latide_out, 1, &
+            !          mpas_num_lev_start, mpas_num_lev, zstep, 1, ph_ref)
+            ! elseif((lonstep == 1) .and. (latstep == 1)) then
+            !     call RedisHmgetf3d(rc, hash_key, 'p', lonids, lonide, lonstep, latids, latide, latstep, &
+            !          mpas_num_lev_start, mpas_num_lev, zstep, 1, ph_ref)
+            ! else
+            !     call log_error("obs_stat_interval_lon and obs_stat_interval_lat are wrong" ,__FILE__, __LINE__)
+            ! endif
             
             !for era5
             !do k = 1, (mpas_num_lev - mpas_num_lev_start)/zstep+1

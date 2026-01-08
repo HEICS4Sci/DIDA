@@ -2,7 +2,7 @@
 
 module pro_info
    use coupler_config, only:num_lat, num_lon, atm_mpas_sceneid
-   use redis_mod
+   !use redis_mod
    implicit none
 
    ! number of grid points in current process
@@ -23,11 +23,11 @@ module pro_info
    private x_sec, x_res, y_sec, y_res
 
 contains
-   subroutine pro_info_init(rc, nx_in, ny_in, global_bx_in, global_by_in, &
+   subroutine pro_info_init(nx_in, ny_in, global_bx_in, global_by_in, &
       x_sec_in, x_res_in, y_sec_in, y_res_in)
 
-      use redis_mod
-      type(c_ptr), intent(in) :: rc
+      !use redis_mod
+      ! type(c_ptr), intent(in) :: rc
       integer, intent(in) :: nx_in, ny_in
       integer, intent(in) :: global_bx_in, global_by_in
       integer, intent(in) :: x_sec_in, x_res_in, y_sec_in, y_res_in
@@ -72,12 +72,12 @@ contains
       allocate(grid_lat_global(1: num_lat+1))
       allocate(grid_lon_global(1: num_lon+1))
 
-      call read_model_grid(rc, s_lat, te_lat, s_lon, te_lon, grid_lat, grid_lon)
+      call read_model_grid(s_lat, te_lat, s_lon, te_lon, grid_lat, grid_lon)
 
       if (e_lat .eq. num_lat) grid_lat(nx+1) = -90
       if (e_lon .eq. num_lon) grid_lon(ny+1) = 360
 
-      call read_model_grid(rc, 1, num_lat, 1, num_lon, grid_lat_global, grid_lon_global)
+      call read_model_grid(1, num_lat, 1, num_lon, grid_lat_global, grid_lon_global)
 
       grid_lat_global(num_lat+1) = -90
       grid_lon_global(num_lon+1) = 360
@@ -85,9 +85,9 @@ contains
       ! hash_key_lat = "lat:" // trim(adjustl(num_lon_str)) // "x"// trim(adjustl(num_lat_str))
       ! hash_key_lon = "lon:" // trim(adjustl(num_lon_str)) // "x"// trim(adjustl(num_lat_str))
 
-      ! call RedisHmgetd1d(rc, trim(adjustl(hash_key_lat)), "lat", s_lat, &
+      ! call RedisHmgetd1d(trim(adjustl(hash_key_lat)), "lat", s_lat, &
       !      te_lat, 1, 1, grid_lat)
-      ! call RedisHmgetd1d(rc, trim(adjustl(hash_key_lon)), "lon", s_lon, &
+      ! call RedisHmgetd1d(trim(adjustl(hash_key_lon)), "lon", s_lon, &
       !      te_lon, 1, 1, grid_lon)
 
    end subroutine
@@ -124,9 +124,9 @@ contains
       ! if (ty_e .lt. num_lon) ty_e = ty_e + 1
    end subroutine
 
-   subroutine read_model_grid(rc, lats, late, lons, lone, lat_grid, lon_grid)
+   subroutine read_model_grid(lats, late, lons, lone, lat_grid, lon_grid)
       implicit none
-      type(c_ptr), intent(in)       :: rc
+      ! type(c_ptr), intent(in)       :: rc
       integer, intent(in)           :: lats, late, lons, lone
       real(4), intent(out)          :: lat_grid(late-lats+1)
       real(4), intent(out)          :: lon_grid(lone-lons+1)
@@ -140,7 +140,7 @@ contains
       write(num_lat_str, "(i5)") num_lat
 
       hkey = "lat:" // trim(adjustl(num_lon_str)) // "x"// trim(adjustl(num_lat_str))
-      !call RedisHmgetf1d(rc, hkey, "lat", lats, late, 1, 1, lat_grid)
+      !call RedisHmgetf1d(hkey, "lat", lats, late, 1, 1, lat_grid)
       avg_lat = 180.0 / (num_lat - 1) ! pole
       avg_lon = 360.0 / num_lon
 
@@ -150,7 +150,7 @@ contains
 
 
       hkey = "lon:" // trim(adjustl(num_lon_str)) // "x"// trim(adjustl(num_lat_str))
-      !call RedisHmgetf1d(rc, hkey, "lon", lons, lone, 1, 1, lon_grid)
+      !call RedisHmgetf1d(hkey, "lon", lons, lone, 1, 1, lon_grid)
       do i = lons, lone
          lon_grid(i-lons+1) = 0.0 + (i-1)*avg_lon
       end do

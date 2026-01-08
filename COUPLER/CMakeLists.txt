@@ -9,4 +9,4 @@ set (source_files
     )
 
 add_library(coupler ${source_files})
-target_link_libraries(coupler redis mct fortran_string)
+target_link_libraries(coupler mct fortran_string)
