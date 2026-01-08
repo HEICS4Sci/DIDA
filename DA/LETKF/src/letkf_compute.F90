@@ -96,7 +96,7 @@ subroutine letkf_compute_nooverlap(xb, axb, xa, axa)
                 call letkf_core(ens, nobsl, yb(1:ens, 1:nobsl), rdiaginv(1:nobsl), &
                                 dis(1:nobsl), rloc(1:nobsl), trans, overline_w, inflation_factor, pflag, works_tmp)
             else
-                print "calling letkf_core_mpal is unsupported"
+                print *, "calling letkf_core_mpal is unsupported"
                 ! do batch_i = 1, batch_cnt
                 !    nobsl_tmp = nobsl(batch_i)
                 !    call letkf_core_mpal(ens, nobsl_tmp, yb(1: ens, 1: nobsl_tmp, batch_i), rdiaginv(1: nobsl_tmp, batch_i), &
@@ -618,7 +618,7 @@ subroutine letkf_compute_nooverlap_vertical(xb, axb, xa, axa, ntimes)
                     !   works_total(:,:,j,i) = works_tmp(:,:)
                     !end if
                 else
-                    print "calling letkf_core_mpal is unsupported"
+                    print *, "calling letkf_core_mpal is unsupported"
                     !call letkf_core_mpal(ens, nobsl, yb(1: ens, 1: nobsl), rdiaginv(1: nobsl), &
                     !dis(1: nobsl), rloc(1: nobsl), trans, overline_w, inflation_factor, pflag)
                 end if

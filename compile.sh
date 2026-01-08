@@ -21,7 +21,9 @@ elif [[ "$DIDA_PLATFORM" == "kp" ]]; then
   export CC=mpicc
   export CXX=mpicxx
   export FC=mpifort
+  # export FC=mpifort
   export FFLAGS="-fopenmp"
+  # export FFLAGS="-v -fopenmp"
 elif [[ "$DIDA_PLATFORM" == "sw" ]]; then
   export CC=mpicc
   export CXX=mpicxx
