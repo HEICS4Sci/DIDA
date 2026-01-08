@@ -1,11 +1,9 @@
 #!/bin/bash
 
-# 检查DIDA_PLATFORM是否定义且非空
-source ../../check.sh
-
+pic_path=$1
+USE_NC=$2
 #######################分层图 ############################################
 namepath='./namelist/initial_for_obstat.input'
-
 
 hashkey_get=`grep -i case_name $namepath | awk '{print $3}' | sed $'s/\'//g'`
 
@@ -83,14 +81,11 @@ echo "length_surf_vari="$length_surf_vari
 
 length_norm_vari=`expr $length_vari - $length_surf_vari`
 
-if [[ ! -d $1  ]]
+if [[ ! -d $pic_path  ]]
 then
-    mkdir -p $1
+    mkdir -p $pic_path
 fi
 
-#pic_path=$(cd $1 && pwd)
-
-pic_path=$1
 #echo "$pic_path"
 
 cd ./main/
@@ -115,13 +110,12 @@ then
    #mpirun -n $p python consumer-level-nc-update-corun.py ../$pic_path ../namelist/initial_for_obstat.input 1234
    
    # sw
-   if [[ "$DIDA_PLATFORM" == "x86" ]]; then
+   if [[ "$USE_NC" == 1 ]]; then
+      echo "Use netcdf files for verification."
       salloc -J dida-vv -n $p -p intel mpirun -n $p python consumer-level-nc-update-corun.py ../$pic_path ../namelist/initial_for_obstat.input 1234
-   elif [[ "$DIDA_PLATFORM" == "sw" ]]; then
-      python cal_rmse.py ../$pic_path ../namelist/initial_for_obstat.input 1234
    else
-      echo "Unknown DIDA_PLATFORM: $DIDA_PLATFORM"
-      exit 1
+      echo "Use binary files for verification."
+      python cal_rmse.py ../$pic_path ../namelist/initial_for_obstat.input 1234
    fi
 
    echo "output to path: "$pic_path
