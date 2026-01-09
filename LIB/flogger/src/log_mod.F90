@@ -13,6 +13,7 @@ module log_mod
 
   implicit none
   
+#ifdef DIDA_KP
   ! 声明 C 函数 isatty 接口
   interface
     integer function isatty(fd) bind(C, name="isatty")
@@ -20,6 +21,7 @@ module log_mod
       integer(C_INT), value :: fd
     end function isatty
   end interface
+#endif
 
   integer :: fid=6
   character*8, mytime, mydate
