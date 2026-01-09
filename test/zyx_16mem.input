@@ -39,7 +39,8 @@
     da_group_num = 1
     da_stride = 128
     da_root = 0
-    da_nc_enabled = .false.
+    da_nc_enabled = .true.
+    da_nc_use_fp32 = .true.
     da_output_on = 1
     vert_coord_template = 'wrf_l32'
     vert_coord_scheme = 'hybrid'
