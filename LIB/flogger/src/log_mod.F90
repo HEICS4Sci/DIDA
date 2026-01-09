@@ -140,6 +140,10 @@ contains
           write(fid, '("[", A7, "]","[", A17, "]",  A, ":", I0, A)') 'Notice', mydate // "/"//mytime, trim(file), line, &
               "[M: DA"// "][RANK: " // to_str(atm_groupmember%atm_subrank) // &
               "/" // to_str(atm_groupmember%atm_subsize) //"] "// trim(message)
+        else if(atm_groupmember%atm_subgid .eq. (CNN_Color + 1)) then
+          write(fid, '("[", A7, "]","[", A17, "]",  A, ":", I0, A)') 'Notice', mydate // "/"//mytime, trim(file), line, &
+              "[M: LLM"// "][RANK: " // to_str(atm_groupmember%atm_subrank) // &
+              "/" // to_str(atm_groupmember%atm_subsize) //"] "// trim(message)
         else
           write(fid, '("[", A7, "]","[", A17, "]",  A, ":", I0, A)') 'Notice', mydate // "/"//mytime, trim(file), line, &
               "[M: ATMGROUP"// " " //to_str(atm_groupmember%atm_subgid) // &
@@ -159,6 +163,10 @@ contains
         if(atm_groupmember%atm_subgid .eq. (DA_Color + 1)) then
           write(fid, '("[", A7, "]","[", A17, "]",  A)') 'Notice', mydate // "/"//mytime,&
               "[M: DA"// "][RANK: " // to_str(atm_groupmember%atm_subrank) // &
+                          "/" // to_str(atm_groupmember%atm_subsize) //"] "// trim(message)
+        else if(atm_groupmember%atm_subgid .eq. (CNN_Color + 1)) then
+          write(fid, '("[", A7, "]","[", A17, "]",  A)') 'Notice', mydate // "/"//mytime,&
+              "[M: LLM"// "][RANK: " // to_str(atm_groupmember%atm_subrank) // &
                           "/" // to_str(atm_groupmember%atm_subsize) //"] "// trim(message)
         else
           write(fid, '("[", A7, "]","[", A17, "]",  A)') 'Notice', mydate // "/"//mytime, &

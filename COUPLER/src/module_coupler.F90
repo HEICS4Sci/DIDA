@@ -105,6 +105,9 @@ module coupler_mod
     end do
 
     DA_Id = atm_ensemble_group + 1
+    if (.not. ai_use_python .and. .not. ai_share_process) then
+      CNN_Id = DA_Id + 1
+    end if
     DEFAULT_Id = DA_Id + 1
 
     if((cinfo%atm_np + cinfo%da_np) .lt. cinfo%globalsize) then
@@ -144,10 +147,10 @@ module coupler_mod
   
     if (.not. ai_use_python .and. .not. ai_share_process) then
       do i = 0, svr_ensemble
-        color(da_stride + i) = Default_Color
+        color(da_stride + i) = CNN_Color
         snode_color(da_stride + i) = 0
-        atm_gcolor(da_stride + i) = Default_Color
-        snode_atmgcolor(da_stride + i) = Default_Color
+        atm_gcolor(da_stride + i) = CNN_Color
+        snode_atmgcolor(da_stride + i) = CNN_Color
       end do
     end if
 
