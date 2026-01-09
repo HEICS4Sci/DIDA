@@ -40,7 +40,7 @@ subroutine letkf_compute_nooverlap(xb, axb, xa, axa)
     yb_type :: trans(ens, ens)
     yb_type  :: overline_w(ens)
 
-   ! number of observations of current cube
+    ! number of observations of current cube
     integer :: nobsl
 
     ! number of observations of current horizonal position
@@ -59,10 +59,12 @@ subroutine letkf_compute_nooverlap(xb, axb, xa, axa)
     real(8) :: debug_sum
     integer :: pflag
 #endif
+    logical :: debug_print
 
     yb_type :: works_tmp(ens, ens)
-    
+
     pflag = 0
+    debug_print = .true.
     ! call MPI_COMM_RANK(comm_letkf, rk, ierr)
 
     do i = 1, ny, cube_n
@@ -82,7 +84,7 @@ subroutine letkf_compute_nooverlap(xb, axb, xa, axa)
 #if (DEBUG == 1)
             call GPTLstart("Generate Yb matrix")
 #endif
-            call gen_yb_dis(sj, si, ej, ei, nobsl, yb, dis, rdiaginv, rloc)
+            call gen_yb_dis(sj, si, ej, ei, nobsl, yb, dis, rdiaginv, rloc, debug_print)
 
 #if (DEBUG == 1)
             call GPTLstop("Generate Yb matrix")
@@ -145,108 +147,108 @@ subroutine letkf_compute_nooverlap(xb, axb, xa, axa)
     end do
 end subroutine
 
-subroutine letkf_compute(xb, axb, xa, axa)
+! subroutine letkf_compute(xb, axb, xa, axa)
 
-    ! background
-    xb_type, intent(in) :: xb(ens, n, 1 - halo:nx + halo, 1 - halo:ny + halo)
-    axb_type, intent(in) :: axb(n, 1 - halo:nx + halo, 1 - halo:ny + halo)
-    ! analysis
-    xb_type, intent(out) :: xa(ens, n, 1 - halo:nx + halo, 1 - halo:ny + halo)
-    axb_type, intent(out) :: axa(n, 1 - halo:nx + halo, 1 - halo:ny + halo)
+!     ! background
+!     xb_type, intent(in) :: xb(ens, n, 1 - halo:nx + halo, 1 - halo:ny + halo)
+!     axb_type, intent(in) :: axb(n, 1 - halo:nx + halo, 1 - halo:ny + halo)
+!     ! analysis
+!     xb_type, intent(out) :: xa(ens, n, 1 - halo:nx + halo, 1 - halo:ny + halo)
+!     axb_type, intent(out) :: axa(n, 1 - halo:nx + halo, 1 - halo:ny + halo)
 
-    ! halo region for overlapped cubes
-    integer :: halo_s
+!     ! halo region for overlapped cubes
+!     integer :: halo_s
 
-    ! yb       : objected observation variation
-    ! ayb      : average objected observation
-    ! dis      : y_o - ayb
-    ! rloc     : localization function
-    ! rdiaginv : observation error
-    yb_type  :: yb(ens, MAX_OBS)
-    ayb_type :: ayb(MAX_OBS)
-    ayb_type :: dis(MAX_OBS)
-    yb_type  :: rloc(MAX_OBS)
-    yb_type  :: rdiaginv(MAX_OBS)
+!     ! yb       : objected observation variation
+!     ! ayb      : average objected observation
+!     ! dis      : y_o - ayb
+!     ! rloc     : localization function
+!     ! rdiaginv : observation error
+!     yb_type  :: yb(ens, MAX_OBS)
+!     ayb_type :: ayb(MAX_OBS)
+!     ayb_type :: dis(MAX_OBS)
+!     yb_type  :: rloc(MAX_OBS)
+!     yb_type  :: rdiaginv(MAX_OBS)
 
-    ! result of letkf_core
-    yb_type :: trans(ens, ens)
-    yb_type :: overline_w(ens)
-    yb_type :: works_tmp(ens, ens)
+!     ! result of letkf_core
+!     yb_type :: trans(ens, ens)
+!     yb_type :: overline_w(ens)
+!     yb_type :: works_tmp(ens, ens)
 
-    ! number of observations of current cube
-    integer :: nobsl
+!     ! number of observations of current cube
+!     integer :: nobsl
 
-    ! number of observations of current horizonal position
-    integer :: nobsl_h
+!     ! number of observations of current horizonal position
+!     integer :: nobsl_h
 
-    integer :: i, j, k
+!     integer :: i, j, k
 
-    ! loop for a single cube
-    integer :: ii, jj
-    ! cube start index and end index
-    integer :: si, sj, ei, ej
+!     ! loop for a single cube
+!     integer :: ii, jj
+!     ! cube start index and end index
+!     integer :: si, sj, ei, ej
 
-    ! handle overlap of cubes
-    yb_type :: cube_count(1 - overlap/2:nx + overlap/2, 1 - overlap/2:ny + overlap/2)
+!     ! handle overlap of cubes
+!     yb_type :: cube_count(1 - overlap/2:nx + overlap/2, 1 - overlap/2:ny + overlap/2)
 
-    halo_s = overlap/2
+!     halo_s = overlap/2
 
-    xa(:, :, :, :) = 0
-    axa(:, :, :) = 0
-    cube_count(:, :) = 0
+!     xa(:, :, :, :) = 0
+!     axa(:, :, :) = 0
+!     cube_count(:, :) = 0
 
-    do i = 1, ny, cube_n - overlap
+!     do i = 1, ny, cube_n - overlap
 
-        si = i
-        ei = i + cube_n - 1
-        if (si < 1) si = 1
-        if (ei > ny) ei = ny
+!         si = i
+!         ei = i + cube_n - 1
+!         if (si < 1) si = 1
+!         if (ei > ny) ei = ny
 
-        do j = 1, nx, cube_n - overlap
+!         do j = 1, nx, cube_n - overlap
 
-            sj = j
-            ej = j + cube_n - 1
-            if (sj < 1) sj = 1
-            if (ej > nx) ej = nx
+!             sj = j
+!             ej = j + cube_n - 1
+!             if (sj < 1) sj = 1
+!             if (ej > nx) ej = nx
 
-            ! sk = 1
-            ! ek = nz
+!             ! sk = 1
+!             ! ek = nz
 
-            call gen_yb_dis(sj, si, ej, ei, nobsl, yb, dis, rdiaginv, rloc)
+!             call gen_yb_dis(sj, si, ej, ei, nobsl, yb, dis, rdiaginv, rloc)
 
-            call letkf_core(ens, nobsl, yb(1:ens, 1:nobsl), rdiaginv(1:nobsl), &
-                            dis(1:nobsl), rloc(1:nobsl), trans, overline_w, inflation_factor, works_tmp)
+!             call letkf_core(ens, nobsl, yb(1:ens, 1:nobsl), rdiaginv(1:nobsl), &
+!                             dis(1:nobsl), rloc(1:nobsl), trans, overline_w, inflation_factor, works_tmp)
 
-            ! call xb_2_xa(ej-sj+1, ei-si+1, &
-            ! xb(:, :, sj:ej, si:ei), &
-            ! axb(:, sj:ej, si:ei), &
-            ! xa(:, :, sj:ej, si:ei), &
-            ! axa(:, sj:ej, si:ei), &
-            ! trans, overline_w)
+!             ! call xb_2_xa(ej-sj+1, ei-si+1, &
+!             ! xb(:, :, sj:ej, si:ei), &
+!             ! axb(:, sj:ej, si:ei), &
+!             ! xa(:, :, sj:ej, si:ei), &
+!             ! axa(:, sj:ej, si:ei), &
+!             ! trans, overline_w)
 
-            call xb_add2_xa(ej - sj + 1, ei - si + 1, ej, ei, &
-                            xb(:, :, sj:ej, si:ei), &
-                            axb(:, sj:ej, si:ei), &
-                            xa(:, :, sj:ej, si:ei), &
-                            axa(:, sj:ej, si:ei), &
-                            trans, overline_w)
+!             call xb_add2_xa(ej - sj + 1, ei - si + 1, ej, ei, &
+!                             xb(:, :, sj:ej, si:ei), &
+!                             axb(:, sj:ej, si:ei), &
+!                             xa(:, :, sj:ej, si:ei), &
+!                             axa(:, sj:ej, si:ei), &
+!                             trans, overline_w)
 
-            do ii = si, ei
-                do jj = sj, ej
-                    cube_count(jj, ii) = cube_count(jj, ii) + 1
-                end do
-            end do
-        end do
-    end do
+!             do ii = si, ei
+!                 do jj = sj, ej
+!                     cube_count(jj, ii) = cube_count(jj, ii) + 1
+!                 end do
+!             end do
+!         end do
+!     end do
 
-    do i = 1, ny
-        do j = 1, nx
-            xa(:, :, j, i) = xa(:, :, j, i)/cube_count(j, i)
-            axa(:, j, i) = axa(:, j, i)/cube_count(j, i)
-            !if (pid == 0 .and. mod(j, 10) == 0 .and. mod(i, 10) == 0) print *, pid, axa(1, j, i), j, i
-        end do
-    end do
-end subroutine
+!     do i = 1, ny
+!         do j = 1, nx
+!             xa(:, :, j, i) = xa(:, :, j, i)/cube_count(j, i)
+!             axa(:, j, i) = axa(:, j, i)/cube_count(j, i)
+!             !if (pid == 0 .and. mod(j, 10) == 0 .and. mod(i, 10) == 0) print *, pid, axa(1, j, i), j, i
+!         end do
+!     end do
+! end subroutine
 
 subroutine xb_2_xa_batch(batch, si_array, ei_array, sj_array, ej_array, xb, axb, xa, axa, trans, overline_w)
 

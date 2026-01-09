@@ -1279,7 +1279,7 @@ contains
                 call GPTLstart("NC Output")
 
                 call da_output_nc(myrank, MPI_DA_GROUP, yst, yed, xst, xed, obs_num_2d, obs_num_3d, d_var_name, &
-                                curr_time_str, da_data_mean, result_data_mean, spread_b, spread_a)
+                                  curr_time_str, da_data_mean, result_data_mean, spread_b, spread_a)
 
                 call mpi_barrier(MPI_DA_GROUP, ierr)
                 call GPTLstop("NC Output")
@@ -1295,15 +1295,15 @@ contains
                 !     curr_time_str, da_data_mean, result_data_mean, spread_b, spread_a)
                 !   end if
                 ! end if
-            else 
+            else
                 !output to binary file
                 debug_int = 0
                 do j = 1, ny
                     do i = 1, nx
                         do k = 1, dnn_max
                             debug_int = debug_int + 1
-                            if (k <= da_nmax) then
-                                bin_data(debug_int) = da_data_mean(k, j, i)
+                            if (k > (dnn_max - da_nmax)) then
+                                bin_data(debug_int) = da_data_mean(k - (dnn_max - da_nmax), j, i)
                             end if
                         end do
                     end do
@@ -1333,8 +1333,8 @@ contains
                     do i = 1, nx
                         do k = 1, dnn_max
                             debug_int = debug_int + 1
-                            if (k <= da_nmax) then
-                                bin_data(debug_int) = result_data_mean(k, j, i)
+                            if (k > (dnn_max - da_nmax)) then
+                                bin_data(debug_int) = result_data_mean(k - (dnn_max - da_nmax), j, i)
                             end if
                         end do
                     end do
@@ -1362,7 +1362,7 @@ contains
                 !call da_output_redis(myrank, MPI_DA_GROUP,yst, yed, xst, xed, obs_num_2d, obs_num_3d, var_name_ordered, &
                 ! curr_time_str, da_data_mean, result_data_mean, spread_b, spread_a)
             end if
-            
+
             !print *, myid, "redis done!"
 
             ! open(51, FILE='test_da_'//to_str(myrank)//'.txt')

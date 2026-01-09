@@ -11,6 +11,7 @@
 
 #include "../../../prec_config.inc"
 #define DEBUG 1
+! x86 batch version might cause nan!!!!!!
 
 ! batch version of letkf_compute_nooverlap
 ! subroutine letkf_compute_nooverlap(xb, axb, xa, axa)
