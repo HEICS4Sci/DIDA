@@ -11,7 +11,7 @@ program dida
     use da_parallel
     use da_coupler
 
-    ! use cnn_coupler
+    use cnn_coupler
 
     implicit none
 
@@ -66,11 +66,10 @@ program dida
 #endif
 
     if (.not. ai_use_python) then
-      if (atm_gcolor(cinfo%globalrank) .eq. DEFAULT_Color .and. .not. ai_share_process) then
-        !   call cnn_init(atm_groupmember%atm_subcomm)
-        !   call cnn_run(atm_groupmember%atm_subcomm)
-        !   call cnn_final()
-        !   call clean_default_coupler()
+      if (atm_gcolor(cinfo%globalrank) .eq. CNN_Color .and. .not. ai_share_process) then
+        call cnn_init(atm_groupmember%atm_subcomm)
+        call cnn_run(atm_groupmember%atm_subcomm)
+        call cnn_final()
       end if
     else
       if (atm_gcolor(cinfo%globalrank) .eq. DEFAULT_Color) then

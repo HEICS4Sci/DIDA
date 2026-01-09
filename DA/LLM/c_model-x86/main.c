@@ -1,5 +1,5 @@
-#include "include/layers.h"
-#include "include/utils.h"
+//#include "include/layers.h"
+//#include "include/utils.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -64,27 +64,31 @@ void ModuleCnnInit(char *input_dir, int *st, int *Len, int *ens, int *lev, int *
 		tot++;
 	}
 
-	init_data(my_dir, (*ens),(*lev),(*lat),(*lon));
+	//init_data(my_dir, (*ens),(*lev),(*lat),(*lon));
 }
 
 void ModuleCnnPredict(int *ens, int *lev, int *lat, int *lon, int *inx, float *in_val, float *out_val, int *rk)
 {
-	dnn4DTensor tensor_in, tensor_out;
+	int N,C,H,W;
 	int indx = (*inx);
-	tensor_in.N = (*ens); //1
-	tensor_in.C = (*lev); //97
-	tensor_in.H = (*lat); //106
-	tensor_in.W = (*lon); //196
-	tensor_in.data = in_val;
-	tensor_out.data = out_val;
-	CNN_predict(in_val, tensor_in.N, tensor_in.C, tensor_in.H, tensor_in.W, out_val, indx);
+	N = (*ens); //1
+	C = (*lev); //97
+	H = (*lat); //106
+	W = (*lon); //196
+	int i, lim;
+	lim = N*C*H*W;
+	for (i = 0; i < lim; i++) {
+		out_val[i] = in_val[i];
+	}
+	/*
+	CNN_predict(in_val, N, C, H, W, out_val, indx);
 	FILE *op;
 	char out_path[11] = "ino_";
 	out_path[4] = ((*rk)/10) + '0';
 	out_path[5] = ((*rk)%10) + '0';
 	strcpy(out_path + 6, ".txt");
 	out_path[10] = 0;
-	/*
+	
 	if (indx == 2) {
 	op = fopen(out_path, "w");
 	for (int ti = 0; ti < (*ens)*(*lat)*(*lon); ti++) {
@@ -97,7 +101,7 @@ void ModuleCnnPredict(int *ens, int *lev, int *lat, int *lon, int *inx, float *i
 
 void ModuleCnnDestroy()
 {
-	free_data();
+	//free_data();
 }
 
 

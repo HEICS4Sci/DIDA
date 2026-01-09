@@ -257,7 +257,7 @@ contains
         end do
 
         !nc2da
-        ! lev,mem,lat,lon -> mem,lat,lon,lev
+        !lev,lon,lat,mem
         call log_notice("start ncinit")
         nc_sec = svr_ensemble/da_group
         nc_res = mod(svr_ensemble, da_group)
@@ -282,7 +282,7 @@ contains
 
         call log_notice("start_init_f2py "//to_str(nc_mem)//" "//to_str(n_max))
 
-        ![lon,lat,lev,mem]  ->  need to switch to [lev,lon,lat,mem]
+        !lev,lon,lat,mem
         allocate (py_start(mem_num*(yed - yst + 1)))
         allocate (length_n(mem_num*(yed - yst + 1)))
         ij = 0
@@ -319,6 +319,8 @@ contains
             !in this case only one router
             !call Router_init_py(DA_Id+1,DA_PY_MAP,MPI_DA_GROUP,R_PY2DA)
             call log_notice("DA2CNN router init "//to_str(R_DA2PY%locsize(1)))
+        else if (.not. ai_share_process) then
+            call Router_init_py(CNN_Id, DA_PY_MAP, MPI_DA_GROUP, R_DA2PY)
         end if
 
         allocate (bin_start(yed - yst + 1))
@@ -732,7 +734,7 @@ contains
             n_start = n_start + da_var_lev(i)
         end do
 
-        call GPTLstop("Init_Distribute_time")
+        !call GPTLstop("Init_Distribute_time")
 
         do ix = 1, nx
             do iy = 1, ny
@@ -1030,7 +1032,7 @@ contains
             end do
 
             debug_int = 0
-            if (ai_use_python) then
+            if (ai_use_python .or. .not. ai_share_process) then
                 do mem_i = 1, svr_ensemble
                     do iy = 1, ny
                         do ix = 1, nx
@@ -1057,7 +1059,7 @@ contains
 
                 call AttrVect_exportRAttr(DA_AV_PY, "val", py_data, ls)
 
-                !(lat,lon,mem,lev)
+                !(lev,lon,lat,mem)
                 debug_int = 0
                 do mem_i = 1, svr_ensemble
                     do iy = 1, ny
