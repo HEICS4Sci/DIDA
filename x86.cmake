@@ -249,8 +249,8 @@ include_directories(DA/LLM/c_model-x86/include)
 ####################################################################################
 # 8. Subdirectories
 ####################################################################################
-include_directories(LIB/gptl/include)
-link_directories(LIB/gptl/lib)
+include_directories(LIB/gptl-x86/include)
+link_directories(LIB/gptl-x86/lib)
 #link_directories("DA/rpe/lib")
 link_directories(LIB/mpal-x86/lib)
 link_directories(DA/LLM/c_model-x86/libs)

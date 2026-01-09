@@ -93,11 +93,18 @@ if (( $# == 2)); then
     cp $py_script $work_dir/
     cd $work_dir
 
-    export OMP_NUM_THREADS=4
-    export I_MPI_DEBUG=5
-    export I_MPI_PIN_DOMAIN=omp:compact
-    export KMP_AFFINITY=granularity=fine,compact,1,0
-    ntasks_per_node=`expr 64 / $OMP_NUM_THREADS`
+    export OMP_DISPLAY_AFFINITY=FALSE
+    export OMP_NUM_THREADS=38  # 根据需要设置
+    export OMP_PROC_BIND=close
+    export OMP_PLACES=cores
+    export OMP_MAX_ACTIVE_LEVELS=1
+    export OMP_DYNAMIC=false
+    export OMPI_MCA_rmaps_base_mapping_policy=numa      # 映射策略按 NUMA 节点
+    export OMPI_MCA_rmaps_base_ppr=1                    # 每个 NUMA 节点一个进程
+    export OMPI_MCA_hwloc_base_binding_policy=numa      # 绑定到 NUMA 节点
+    export OMPI_MCA_rmaps_base_display_map=1            # 打印绑定信息
+
+    ntasks_per_node=`expr 608 / $OMP_NUM_THREADS`
     mo_num=`expr $num_proc % $ntasks_per_node`
     if [ $mo_num -gt "0" ]; then
         mo_num=1
@@ -108,9 +115,9 @@ if (( $# == 2)); then
     ulimit -s unlimited
     ulimit -c unlimited
     if [[ "$ai_use_python" == "true" ]]; then
-      salloc --exclusive -J $work_dir -N $node_num -n $num_proc  -p intel --ntasks-per-node=$ntasks_per_node  mpirun -n $num_proc_da  ./dida.exe ./namelists.input : -n $num_proc_ai  ~/data/jxt/fengwu-env/bin/python3.10 ./$py_script $num_proc_da 2>&1 | tee -a log.out
+      echo "dsub -q q_genuser -nn $node_num -rpn $ntasks_per_node -n $work_dir -x job -o log.out mpirun -n $num_proc_da  ./dida.exe ./namelists.input : -n $num_proc_ai  ~/data/jxt/fengwu-env/bin/python3.10 ./$py_script $num_proc_da 2>&1 | tee -a log.out"
     else
-      salloc --exclusive -J $work_dir -N $node_num -n $num_proc  -p intel --ntasks-per-node=$ntasks_per_node  mpirun -n $num_proc  ./dida.exe ./namelists.input 2>&1 | tee -a log.out
+      echo "dsub -q q_genuser -nn $node_num -rpn $ntasks_per_node -n $work_dir -x job -o log.out mpirun -n $num_proc  ./dida.exe ./namelists.input"
     fi
   elif [[ "$DIDA_PLATFORM" == "sw" ]]; then
     cd $work_dir
