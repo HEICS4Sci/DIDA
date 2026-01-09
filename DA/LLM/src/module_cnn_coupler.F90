@@ -26,7 +26,6 @@ module cnn_coupler
     use m_Transfer, only: MCT_Send => send
     use m_Transfer, only: MCT_Recv => recv
 
-    use mpi
     use da_parallel
     use da_coupler
     use coupler_config
@@ -36,7 +35,7 @@ module cnn_coupler
     use splitchar
     use var_info_mod
     use flogger
-
+    use mpi
     implicit none
 
     integer :: rk, cnn_group, cnn_halo, CNN_Id

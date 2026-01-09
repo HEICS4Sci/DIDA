@@ -195,104 +195,104 @@ add_custom_command(
 
 set(source_files
   utils/const_mod.F90
-  utils/formula_mod.F90
+  # utils/formula_mod.F90
   utils/namelist_mod.F90
-  utils/member_mod.F90
-  utils/math_mod.F90
-  utils/diag_state_mod.F90
-  utils/performance_analysis_mod.F90
-  utils/history_mod.F90
-  utils/initial_mod.F90
-  utils/restart_mod.F90
+  # utils/member_mod.F90
+  # utils/math_mod.F90
+  # utils/diag_state_mod.F90
+  # utils/performance_analysis_mod.F90
+  # utils/history_mod.F90
+  # utils/initial_mod.F90
+  # utils/restart_mod.F90
   utils/time_mod.F90
-  utils/sphere_geometry_mod.F90
+  # utils/sphere_geometry_mod.F90
 
-  utils/block_mod.F90
-  utils/process_mod.F90
-  utils/halo_mod.F90
-  utils/allocator_mod.F90
-  utils/parallel_types_mod.F90
-  utils/parallel_mod.F90
-  utils/parallel_zonal_mod.F90
-  utils/debug_mod.F90
-  # utils/tridiag_mkl_mod.F90
-  # utils/tridiag_spk_mod.F90
-  # utils/tridiag_mod.F90
-  core/time_schemes_mod.F90
-  core/pgf/pgf_mod.F90
-  core/pgf/pgf_swm_mod.F90
-  core/pgf/pgf_lin97_mod.F90
-  core/mesh_mod.F90
+  # utils/block_mod.F90
+  # utils/process_mod.F90
+  # utils/halo_mod.F90
+  # utils/allocator_mod.F90
+  # utils/parallel_types_mod.F90
+  # utils/parallel_mod.F90
+  # utils/parallel_zonal_mod.F90
+  # utils/debug_mod.F90
+  # # utils/tridiag_mkl_mod.F90
+  # # utils/tridiag_spk_mod.F90
+  # # utils/tridiag_mod.F90
+  # core/time_schemes_mod.F90
+  # core/pgf/pgf_mod.F90
+  # core/pgf/pgf_swm_mod.F90
+  # core/pgf/pgf_lin97_mod.F90
+  # core/mesh_mod.F90
 
-  core/vert_coord/sigma_coord_mod.F90
-  core/vert_coord/hybrid_coord_test_mod.F90
-  core/vert_coord/hybrid_coord_ecmwf_mod.F90
-  core/vert_coord/hybrid_coord_mod.F90
-  core/vert_coord/vert_coord_mod.F90
+  # core/vert_coord/sigma_coord_mod.F90
+  # core/vert_coord/hybrid_coord_test_mod.F90
+  # core/vert_coord/hybrid_coord_ecmwf_mod.F90
+  # core/vert_coord/hybrid_coord_mod.F90
+  # core/vert_coord/vert_coord_mod.F90
 
-  # core/refer_state/refer_state_types_mod.F90
-  # core/refer_state/refer_state_mod.F90
-  # core/refer_state/refer_state_wrf_mod.F90
+  # # core/refer_state/refer_state_types_mod.F90
+  # # core/refer_state/refer_state_mod.F90
+  # # core/refer_state/refer_state_wrf_mod.F90
 
-  core/dynamics_types_mod.F90
-  # core/state_mod.F90
-  # core/static_mod.F90
-  # core/tend_mod.F90
-  core/nh_mod.F90
-  core/interp_mod.F90
-  core/operators_mod.F90
-  core/filter_types_mod.F90
-  core/filter_mod.F90
-  core/moist_mod.F90
+  # core/dynamics_types_mod.F90
+  # # core/state_mod.F90
+  # # core/static_mod.F90
+  # # core/tend_mod.F90
+  # core/nh_mod.F90
+  # core/interp_mod.F90
+  # core/operators_mod.F90
+  # core/filter_types_mod.F90
+  # core/filter_mod.F90
+  # core/moist_mod.F90
 
-  core/damp/div_damp_mod.F90
-  core/damp/laplace_damp_mod.F90
-  core/damp/smag_damp_mod.F90
-  core/damp/pole_damp_mod.F90
-  core/damp/damp_mod.F90
+  # core/damp/div_damp_mod.F90
+  # core/damp/laplace_damp_mod.F90
+  # core/damp/smag_damp_mod.F90
+  # core/damp/pole_damp_mod.F90
+  # core/damp/damp_mod.F90
 
-  core/adv/adv_batch_mod.F90
-  core/adv/adv_mod.F90
-  core/adv/limiter_mod.F90
-  core/adv/ppm_mod.F90
-  core/adv/ffsl_mod.F90
-  core/adv/tvd_mod.F90
-  core/adv/weno_mod.F90
-  core/adv/upwind_mod.F90
+  # core/adv/adv_batch_mod.F90
+  # core/adv/adv_mod.F90
+  # core/adv/limiter_mod.F90
+  # core/adv/ppm_mod.F90
+  # core/adv/ffsl_mod.F90
+  # core/adv/tvd_mod.F90
+  # core/adv/weno_mod.F90
+  # core/adv/upwind_mod.F90
  
 
-  core/gmcore_mod.F90
-  prepare/prepare_mod.F90
-  prepare/topo_mod.F90
-  prepare/latlon_interp_mod.F90
-  prepare/vert_interp_mod.F90
-  prepare/era5_reader_mod.F90
-  prepare/mpas_reader_mod.F90
-  prepare/bkg_mod.F90
-  prepare/ref_mod.F90
-  prepare/waccm_reader_mod.F90
-  prepare/openmars_reader_mod.F90
+  # core/gmcore_mod.F90
+  # prepare/prepare_mod.F90
+  # prepare/topo_mod.F90
+  # prepare/latlon_interp_mod.F90
+  # prepare/vert_interp_mod.F90
+  # prepare/era5_reader_mod.F90
+  # prepare/mpas_reader_mod.F90
+  # prepare/bkg_mod.F90
+  # prepare/ref_mod.F90
+  # prepare/waccm_reader_mod.F90
+  # prepare/openmars_reader_mod.F90
   
-  #physics/test_forcing_mod.F90
+  # #physics/test_forcing_mod.F90
   
-  # tests/swm/rossby_haurwitz_wave_test_mod.F90
-  # tests/swm/mountain_zonal_flow_test_mod.F90
-  # tests/swm/jet_zonal_flow_test_mod.F90
-  # tests/swm/steady_geostrophic_flow_test_mod.F90
-  # tests/swm/cross_pole_flow_test_mod.F90
-  # tests/swm/shallow_water_waves_test_mod.F90
-  # tests/swm/vortex_erosion_test_mod.F90
-  # tests/steady_state_test_mod.F90
-  # tests/rossby_haurwitz_wave_3d_test_mod.F90
-  # tests/mountain_wave_test_mod.F90
-  # tests/baroclinic_wave_test_mod.F90
-  # tests/held_suarez_test_mod.F90
-  # tests/steady_state_pgf_test_mod.F90
-  # tests/ksp15_test_mod.F90
-  # tests/dcmip31_test_mod.F90
-  # tests/mars_cold_run_mod.F90
-  ../LIB/quadpack.f90
-  gmcore_mct/gmcore_coupler.F90
+  # # tests/swm/rossby_haurwitz_wave_test_mod.F90
+  # # tests/swm/mountain_zonal_flow_test_mod.F90
+  # # tests/swm/jet_zonal_flow_test_mod.F90
+  # # tests/swm/steady_geostrophic_flow_test_mod.F90
+  # # tests/swm/cross_pole_flow_test_mod.F90
+  # # tests/swm/shallow_water_waves_test_mod.F90
+  # # tests/swm/vortex_erosion_test_mod.F90
+  # # tests/steady_state_test_mod.F90
+  # # tests/rossby_haurwitz_wave_3d_test_mod.F90
+  # # tests/mountain_wave_test_mod.F90
+  # # tests/baroclinic_wave_test_mod.F90
+  # # tests/held_suarez_test_mod.F90
+  # # tests/steady_state_pgf_test_mod.F90
+  # # tests/ksp15_test_mod.F90
+  # # tests/dcmip31_test_mod.F90
+  # # tests/mars_cold_run_mod.F90
+  # ../LIB/quadpack.f90
+  # gmcore_mct/gmcore_coupler.F90
 )
 
 add_library(atm ${source_files})

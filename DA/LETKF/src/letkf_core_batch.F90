@@ -13,11 +13,275 @@
 #define DEBUG 1
 ! x86 batch version might cause nan!!!!!!
 
+! batch version of letkf_compute_nooverlap
+! subroutine letkf_compute_nooverlap(xb, axb, xa, axa)
+!    use string
+
+!    ! background
+!    xb_type,  intent(in) :: xb(ens, n, 1-halo:nx+halo, 1-halo:ny+halo)
+!    axb_type, intent(in) :: axb(n, 1-halo:nx+halo, 1-halo:ny+halo)
+!    ! analysis
+!    xb_type,  intent(out) :: xa(ens, n, 1-halo:nx+halo, 1-halo:ny+halo)
+!    axb_type, intent(out) :: axa(n, 1-halo:nx+halo, 1-halo:ny+halo)
+
+!    ! yb       : objected observation variation
+!    ! ayb      : average objected observation
+!    ! dis      : y_o - ayb
+!    ! rloc     : localization function
+!    ! rdiaginv : observation error
+
+!    integer :: nnobs(batch_num)
+!    yb_type :: obslon(MAX_OBS, batch_num)
+!    yb_type :: obslat(MAX_OBS, batch_num)
+!    integer :: oi,oj,ok,ol,ovars,bi
+!    yb_type :: r8tmp
+
+
+!    yb_type  :: yb(ens, MAX_OBS, batch_num)
+!    ! ayb_type :: ayb(MAX_OBS)
+!    ayb_type :: dis(MAX_OBS, batch_num)
+!    yb_type  :: rloc(MAX_OBS, batch_num)
+!    yb_type  :: rdiaginv(MAX_OBS, batch_num)
+
+!    ! result of letkf_core
+!    yb_type :: trans(ens, ens, batch_num)
+!    yb_type  :: overline_w(ens, batch_num)
+
+!    ! number of observations of current cube
+!    integer :: nobsl(batch_num)
+!    integer :: nobsl_tmp
+
+!    ! number of observations of current horizonal position
+!    integer :: nobsl_h
+
+!    ! for error calc
+!    logical :: calc_again
+
+!    integer :: i, j
+!    ! cube start index and end index
+!    integer :: si, sj, ei, ej
+!    integer :: si_array(batch_num), sj_array(batch_num), ei_array(batch_num), ej_array(batch_num)
+
+!    ! number of batches
+!    integer :: batch_cnt, batch_i
+
+!    integer :: rk, ierr
+! #if (DEBUG == 1)
+!    integer :: debugi, debugj
+!    real(8) :: debug_sum
+!    integer :: pflag
+! #endif
+
+!    if(batch_num .le. 0) then
+!       call log_error('Invalid batch number '// to_str(batch_num), __FILE__, __LINE__)
+!       return
+!    end if
+
+!    pflag = 0
+!    ! call MPI_COMM_RANK(comm_letkf, rk, ierr)
+!    batch_cnt = 0
+
+!    do i = 1, ny, cube_n
+
+!       si = i
+!       ei = i + cube_n - 1
+!       if (si < 1)  si = 1
+!       if (ei > ny) ei = ny
+
+!       do j = 1, nx, cube_n
+
+!          sj = j
+!          ej = j + cube_n - 1
+!          if (sj < 1)  sj = 1
+!          if (ej > nx) ej = nx
+
+!          batch_cnt = batch_cnt + 1
+!          si_array(batch_cnt) = si
+!          sj_array(batch_cnt) = sj
+!          ei_array(batch_cnt) = ei
+!          ej_array(batch_cnt) = ej
+
+
+!          if((batch_cnt .eq. batch_num) .or. ((i + cube_n .gt. ny) .and. (j + cube_n .gt. nx))) then
+! #if (DEBUG == 1)
+!             call GPTLstart("Generate Yb matrix")
+! #endif
+!             call gen_yb_dis_batch(batch_cnt, sj_array, si_array, ej_array, ei_array, nobsl, yb, dis, rdiaginv, rloc, obslon, obslat, nnobs)
+
+!             ! if (obs_order == .true.) then
+!             !    ovars = obs_lc(0)%obs_data(1,0)%obs_nvar * obs_lc(0)%obs_data(1,0)%obs_nz
+
+!             !    do bi = 1, batch_cnt
+
+!             !       do oi = 1, nnobs(bi)-1
+!             !          do oj = oi+1, nnobs(bi)
+!             !             if ((obslat(oi,bi) > obslat(oj,bi)) .or. ((obslat(oi,bi) == obslat(oj,bi)) .and. obslon(oi,bi) > obslon(oj,bi))) then
+      
+!             !                r8tmp = obslat(oi,bi)
+!             !                obslat(oi,bi) = obslat(oj,bi)
+!             !                obslat(oj,bi) = r8tmp
+!             !                r8tmp = obslon(oi,bi)
+!             !                obslon(oi,bi) = obslon(oj,bi)
+!             !                obslon(oj,bi) = r8tmp
+      
+!             !                do ok = 1, ovars
+!             !                   r8tmp = dis((oi-1)*ovars+ok,bi)
+!             !                   dis((oi-1)*ovars+ok,bi) = dis((oj-1)*ovars+ok,bi)
+!             !                   dis((oj-1)*ovars+ok,bi) = r8tmp
+!             !                   r8tmp = rdiaginv((oi-1)*ovars+ok,bi)
+!             !                   rdiaginv((oi-1)*ovars+ok,bi) = rdiaginv((oj-1)*ovars+ok,bi)
+!             !                   rdiaginv((oj-1)*ovars+ok,bi) = r8tmp
+!             !                   r8tmp = rloc((oi-1)*ovars+ok,bi)
+!             !                   rloc((oi-1)*ovars+ok,bi) = rloc((oj-1)*ovars+ok,bi)
+!             !                   rloc((oj-1)*ovars+ok,bi) = r8tmp
+!             !                   do ol = 1, ens
+!             !                      r8tmp = yb(ol,(oi-1)*ovars+ok,bi)
+!             !                      yb(ol,(oi-1)*ovars+ok,bi) = yb(ol,(oj-1)*ovars+ok,bi)
+!             !                      yb(ol,(oj-1)*ovars+ok,bi) = r8tmp   
+!             !                   end do
+!             !                end do
+!             !             end if
+!             !          end do
+!             !       end do
+!             !    end do
+   
+!             ! end if
+
+!             if (global_xst+si-1 == 1 .and. global_yst+sj-1 == 1) then
+!                ! do bi = 1, batch_num
+!                !    do oi = 1, nnobs(bi)
+!                !       print *, "yb1debug_pos " , obslat(oi,bi), obslon(oi,bi)
+!                !    end do
+!                ! end do
+!             end if
+
+
+! #if (DEBUG == 1)
+!             call GPTLstop("Generate Yb matrix")
+! #endif
+
+! #if (DEBUG == 1)
+!             call GPTLstart("Letkf computation core")
+! #endif
+!             ! pflag = 0
+!             !if ((pid == 0 .or. pid == 2) .and. i == 1 .and. j == 1) then
+!             ! if (pid == 0 .and. i == 1 .and. j == 8) pflag = 1
+! !             if (pid == 69 .and. i == 6 .and. j == 3) then
+! !                 !pflag = 1
+! !                 !print *, "id", pid, "ij", i, j, "nobsl:", nobsl
+
+! !                 open(1, file="data.out", form="FORMATTED")
+! !                 write(1, *) nobsl
+! !                 write(1, *) ens
+! !                 write(1, *) yb
+! !                 write(1, *) dis
+! !                 write(1, *) rdiaginv
+! !                 write(1, *) rloc
+! !                 !write(*, *) "yb"
+! !                 !do debugi = 1, nobsl
+! !                 !    do debugj = 1, ens
+! !                 !        write(*, 668) yb(debugj, debugi)
+! !                 !    end do
+! !                 !    write(*, *) " "
+! !                 !end do
+! !                 !write (*, *) "dis"
+! !                 !do debugi = 1, nobsl
+! !                 !    write(*, 668) dis(debugi)
+! !                 !end do
+! !                 !write(*, *) "rdiaginv"
+! !                 !do debugi = 1, nobsl
+! !                 !    write(*, 668) rdiaginv(debugi)
+! !                 !end do
+! !                 !write(*, *) "rloc"
+! !                 !do debugi = 1, nobsl
+! !                 !    write(*, 668) rloc(debugi)
+! !                 !end do
+! !                 !write(*, *) " "
+! ! 668 FORMAT(F8.4,$)
+! !                 !print *, "yb", yb
+! !                 !print *, "rdiaginv", rdiaginv
+! !                 !print *, "rloc", rloc
+! !                 !pflag = 1
+! !             end if
+
+! !             !if (pid == 46 .and. i == 1 .and. j == 1) then
+! !             !    print *, "yb", yb
+! !             !    print *, "rdiaginv", rdiaginv
+! !             !    print *, "dis", dis
+! !             !    print *, "rloc", rloc
+! !             !end if
+            
+
+!             if (precision .ge. 52) then
+!                ! if(rk==0) then
+!                !     pflag = 1
+!                ! else
+!                !     pflag = 0
+!                ! end if
+!                !!! only once, yb will change after this call
+!                call letkf_core_batch(batch_cnt, batch_large_matrix, MAX_OBS, ens, nobsl(1:batch_cnt), yb, rdiaginv(:,1:batch_cnt), dis(:,1:batch_cnt), rloc(:,1:batch_cnt), trans(:,:,1:batch_cnt), overline_w(:,1:batch_cnt), inflation_factor, pflag)
+!             else
+!                print "calling letkf_core_mpal is unsupported"
+!                ! do batch_i = 1, batch_cnt
+!                !    nobsl_tmp = nobsl(batch_i)
+!                !    call letkf_core_mpal(ens, nobsl_tmp, yb(1: ens, 1: nobsl_tmp, batch_i), rdiaginv(1: nobsl_tmp, batch_i), &
+!                !       dis(1: nobsl_tmp, batch_i), rloc(1: nobsl_tmp, batch_i), trans(:,:,batch_i), overline_w(:,batch_i), inflation_factor, pflag)
+!                ! end do
+!                ! call letkf_core_half_batch(batch_cnt, batch_large_matrix, MAX_OBS, ens, nobsl(1:batch_cnt), yb, rdiaginv(:,1:batch_cnt), dis(:,1:batch_cnt), rloc(:,1:batch_cnt), trans(:,:,1:batch_cnt), overline_w(:,1:batch_cnt), inflation_factor, pflag)
+!             end if
+
+! #if (DEBUG == 1)
+!             do batch_i = 1, batch_cnt
+!                do debugi = 1, ens
+!                   do debugj = 1, ens
+!                      if (isnan(trans(debugj, debugi, batch_i))) then
+!                         print *, "pid", pid, i, j, "nan!!"
+!                         !calc_again = .true.
+!                         !goto 20
+!                         call log_error("trans nan")
+!                      end if
+!                   end do
+!                   if (isnan(overline_w(debugi, batch_i))) then
+!                      print *, "pid", pid, i, j, "nan!!"
+!                      !calc_again = .true.
+!                      call log_error("overline_w nan ")
+!                   end if
+!                   !print *, "trans", trans
+!                end do
+!             end do
+! #endif
+
+! #if (DEBUG == 1)
+!             call GPTLstop("Letkf computation core")
+! #endif
+
+! #if (DEBUG == 1)
+!             call GPTLstart("Convert xb to xa")
+! #endif
+!             if (nobsl(1) .GT. 0) then
+!                ! print *, "LETKF id=", pid,",si=", si_array(1), ",sj=", sj_array(1), ", trans:", trans(:, :, 1),", overline_w:", overline_w(:, 1)
+!                ! print *, "xb pt=", xb(:,52:64,sj_array(1), si_array(1))
+!                ! print *, "axb pt=", axb(52:64,sj_array(1), si_array(1))
+!             endif
+!             call xb_2_xa_batch(batch_cnt, si_array, ei_array, sj_array, ej_array, xb, axb, xa, axa, trans, overline_w)
+! #if (DEBUG == 1)
+!             call GPTLstop("Convert xb to xa")
+! #endif
+!             batch_cnt = 0
+!          end if
+!          !end do
+
+!       end do
+!    end do
+
+!    avg_nobsl = nobsl_sum / nobsl_sum_cnt
+!    call log_notice("avg_nobsl = "// to_str(avg_nobsl, 14, 20) // ", nobsl_sum_cnt = " // to_str(nobsl_sum_cnt) )
+
+! end subroutine
+
 #ifdef DIDA_SW
 subroutine letkf_core_batch(batch, batch_large_matrix, MAX_OBS, nanals, nobsl, hxens, rdiaginv, dep, rloc, trans, &
                             overline_w, inflation_factor, pflag)
-
-    use mpi
 
     implicit none
     external :: sw_evd
@@ -427,6 +691,7 @@ function get_tile(tasks, cpy_length)
 
 end function get_tile
 #else
+#ifdef DIDA_X86
 subroutine letkf_core_batch(batch, batch_large_matrix, MAX_OBS, nanals, nobsl, hxens_in, rdiaginv, dep, rloc, trans, &
                             overline_w, inflation_factor, pflag)
 
@@ -894,4 +1159,5 @@ subroutine letkf_core_batch(batch, batch_large_matrix, MAX_OBS, nanals, nobsl, h
 
     return
 end subroutine letkf_core_batch
+#endif
 #endif

@@ -23,7 +23,7 @@ module atm_parallel
     call MPI_Comm_rank(MPI_ATM_GROUP, rank, ierrs)
     call MPI_Comm_size(MPI_ATM_GROUP, lsize, ierrs)
     call MPI_Dims_create(lsize, 2, dims, ierrs)
-    call MPI_Cart_create(MPI_ATM_GROUP, 2, dims, periods, 0, comm_cart, ierrs)
+    call MPI_Cart_create(MPI_ATM_GROUP, 2, dims, periods, .false., comm_cart, ierrs)
     call MPI_Comm_rank(comm_cart, lrank, ierrs)
     call MPI_Cart_coords(comm_cart, lrank, 2, coords)
 

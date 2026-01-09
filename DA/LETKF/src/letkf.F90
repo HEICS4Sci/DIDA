@@ -12,9 +12,10 @@ module letkf_mod
    use read_obs_mod
    use pro_info
    use flogger
-   use mpal
+   ! use mpal
    use string
 
+   use mpi
    implicit none
 
    private
@@ -171,11 +172,6 @@ contains
 #define MAX_OBS 8192
 
    subroutine letkf_run(ntimes, xb, axb, xa, axa)
-
-#if (DEBUG_BARRIER == 1)
-      use mpi
-#endif
-
       ! ntimes : number of da time
       integer, intent(in) :: ntimes
 

@@ -1,5 +1,5 @@
 module log_mod
-
+  use iso_c_binding, only: c_int
   use hash_table_mod
   use string
   use face
@@ -12,6 +12,14 @@ module log_mod
 #endif
 
   implicit none
+  
+  ! 声明 C 函数 isatty 接口
+  interface
+    integer function isatty(fd) bind(C, name="isatty")
+      import :: C_INT
+      integer(C_INT), value :: fd
+    end function isatty
+  end interface
 
   integer :: fid=6
   character*8, mytime, mydate
