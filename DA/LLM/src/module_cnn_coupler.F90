@@ -46,7 +46,6 @@ module cnn_coupler
     type(Router) :: R_CNN2DA
     integer :: cnn_lsize, n_mem
     integer :: nlon, nlat
-    character(200) :: cnn_model_path
 
     interface
         subroutine cnn_c_init(dir, index_st, index_len, my_ens, my_lev, my_lat, my_lon) bind(c, name='ModuleCnnInit')
@@ -90,16 +89,14 @@ contains
         call MPI_Comm_rank(MPI_CNN_GROUP, cnn_rk, ierrs)
         call MPI_Comm_size(MPI_CNN_GROUP, cnn_group, ierrs)
 
-        cnn_model_path = '/home/export/online1/mdt00/shisuan/swthhpca/jxt/dida_latest/DA/LLM/c_model/parameters_bin'
-
         mem_sec = svr_ensemble/cnn_group
         mem_res = mod(svr_ensemble, cnn_group)
 
         if (cnn_rk < mem_res) then
-            mem_st = cnn_rk * (mem_sec + 1) + 1
+            mem_st = cnn_rk*(mem_sec + 1) + 1
             mem_ed = mem_st + mem_sec
         else
-            mem_st = cnn_rk * mem_sec + mem_res + 1
+            mem_st = cnn_rk*mem_sec + mem_res + 1
             mem_ed = mem_st + mem_sec - 1
         end if
 
@@ -132,7 +129,7 @@ contains
         start_t(1) = start_t(1)*(mem_st - 1)*num_lat*num_lon*n_max + 1
         length_t(1) = n_mem*num_lon*num_lat*n_max
         cnn_gsize = 1
-        cnn_gsize = cnn_gsize * n_max * num_lat * num_lon * svr_ensemble
+        cnn_gsize = cnn_gsize*n_max*num_lat*num_lon*svr_ensemble
         call GlobalSegMap_init(CNN_Map, start_t, length_t, 0, MPI_CNN_GROUP, CNN_Id, gsize=cnn_gsize)
         cnn_lsize = GlobalSegMap_lsize(CNN_Map, MPI_CNN_GROUP)
         call AttrVect_init(CNN_AV, rList="val", lsize=cnn_lsize)
@@ -140,9 +137,10 @@ contains
         call Router_init_py(DA_Id, CNN_Map, MPI_CNN_GROUP, R_CNN2DA)
 
         call log_notice("cnn_mct_init_end")
-        call cnn_c_init(trim(cnn_model_path), mem_st, n_mem, 1, n_max, num_lat, num_lon)
 
-        call log_notice("cnn_init_end")
+        print *, "cnn_c_init called with path: ", trim(ai_parameter_path)
+        call cnn_c_init(trim(ai_parameter_path), mem_st, n_mem, 1, n_max, num_lat, num_lon)
+        call log_notice("cnn_c_init_end")
 
         deallocate (start_t)
         deallocate (length_t)
@@ -200,12 +198,12 @@ contains
         end if
 
         n_max = lev_max
-        
+
         allocate (data_in(num_lon, num_lat, n_max, n_mem))
         allocate (data_out(num_lon, num_lat, n_max, n_mem))
         allocate (data_in_tmp(num_lon, num_lat, n_max))
         allocate (data_out_tmp(num_lon, num_lat, n_max))
-        
+
         call log_notice("cnn run begin "//to_str(lxst)//" "//to_str(lxed)//" "//to_str(lyst)//" "//to_str(lyed)//" "//to_str(n_max))
 
         do ts = 1, da_time
@@ -228,9 +226,9 @@ contains
 
             call log_notice("before cnn_predict")
             do ix = 1, n_mem
-                data_in_tmp(:,:,:) = data_in(:,:,:,ix)
+                data_in_tmp(:, :, :) = data_in(:, :, :, ix)
                 call cnn_predict(data_in_tmp, data_out_tmp, ix, cnn_rk)
-                data_out(:,:,:,ix) = data_out_tmp(:,:,:)
+                data_out(:, :, :, ix) = data_out_tmp(:, :, :)
             end do
 
             call log_notice("after cnn_predict")

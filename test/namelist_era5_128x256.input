@@ -30,6 +30,7 @@
    da_mode                   = 0
    ai_use_python             = .true.
    ai_share_process          = .false.
+   ai_parameter_path         = !!!!
    atm_group                 = 0
    atm_group_num             = 0
    atm_stride                = 512

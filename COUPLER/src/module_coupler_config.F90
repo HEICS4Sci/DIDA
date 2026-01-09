@@ -95,6 +95,7 @@ module coupler_config
   integer :: da_mode
   logical :: ai_use_python
   logical :: ai_share_process
+  character(500) :: ai_parameter_path
   integer :: atm_group
   integer :: atm_group_num
   integer :: atm_stride
@@ -145,6 +146,7 @@ module coupler_config
     da_mode               , &
     ai_use_python         , &
     ai_share_process      , &
+    ai_parameter_path     , &
     atm_group             , &
     atm_group_num         , &
     atm_stride            , &
