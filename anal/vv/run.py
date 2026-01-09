@@ -38,7 +38,8 @@ if __name__ == "__main__":
     # cases = ["zyx_16mem_3"]
     cases = ["zyx_16mem-no-vert"]
     cases = ["zyx_16mem-no-vert-1"]
-    cases = ["zyx_16mem-4"]
+    cases = ["zyx_16mem-5"]
+    cases = ["zyx_16mem-6"]
     # please modify cases and pwdcase
     for case in cases:
         pwdcase = f"/home/export/online1/mdt00/shisuan/swthhpca/jxt/dida_2024_merge/test/{case}/"
@@ -47,7 +48,7 @@ if __name__ == "__main__":
         pwdcase = f"/home/thdida_group/thdida/data/jxt/dida-code/test/{case}/"
         pwdcase = f"/home/thdida_group/thdida/data/zyx/dida/test/{case}/"
         obsstat_end_time = "2018,01,01,06,00"
-        use_nc = 0  # nc files
+        use_nc = 1  # nc files
         # use_nc = 0 # binary files
 
         ini = "./namelist/initial_for_obstat.input"

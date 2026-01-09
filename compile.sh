@@ -16,7 +16,8 @@ source ./check.sh
 if [[ "$DIDA_PLATFORM" == "x86" ]]; then
   export CC=mpiicc
   export CXX=mpiicpc
-  export FC="mpiifort -assume byterecl"
+  export FC=mpiifort
+  export FFLAGS="-assume byterecl -qopenmp"
 elif [[ "$DIDA_PLATFORM" == "kp" ]]; then
   export CC=mpicc
   export CXX=mpicxx
