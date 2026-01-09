@@ -25,6 +25,7 @@ module flogging
 
   implicit none
 
+#ifdef DIDA_KP
   ! 声明 C 函数 isatty 接口
   interface
     integer function isatty(fd) bind(C, name="isatty")
@@ -32,6 +33,7 @@ module flogging
       integer(C_INT), value :: fd
     end function isatty
   end interface
+#endif
 
   ! Log levels
   integer, public, parameter :: NUM_LOG_LEVELS = 6 !< 1 through 6 (fatal through trace)

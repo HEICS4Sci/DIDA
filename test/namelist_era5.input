@@ -15,12 +15,12 @@
     atm_phase_diff = 1800
     da_endnn_in_seconds = 30
     da_start_time = 2018, 1, 1, 0, 0
-    end_time = 2018, 1, 3, 0, 0
+    end_time = 2018, 1, 1, 12, 0
     da_in_seconds = 21600
-    atm_ensemble_total = 51
+    atm_ensemble_total = 16
     atm_ensemble_group = 0
     da_ensemble = 1
-    svr_ensemble = 51
+    svr_ensemble = 16
     da_var_name = 'phi:q:u:v:pt'
     dnn_var_name = '10u:10v:T2m:msl:phi:q:u:v:pt'
     dnn_var_lev = 1, 1, 1, 1, 13, 13, 13, 13, 13
@@ -29,7 +29,7 @@
               70000, 85000, 92500, 100000
     da_asynchronous = 0
     da_mode = 0
-    ai_use_python             = .true.
+    ai_use_python             = .false.
     ai_share_process          = .false.
     atm_group = 0
     atm_group_num = 0
@@ -39,7 +39,7 @@
     da_group_num = 1
     da_stride = 128
     da_root = 0
-    da_nc_enabled = .true.
+    da_nc_enabled = .false.
     da_output_on = 1
     vert_coord_template = 'wrf_l32'
     vert_coord_scheme = 'hybrid'
@@ -75,7 +75,7 @@
 
 &namelist_da
     da_loc_distance = 200.0
-    da_vert_distance = 0.3
+    da_vert_distance = -1
     da_inflation_factor = 1.4
     da_polar_letkf_lat = 90.0
     da_gc_enable = .true.
