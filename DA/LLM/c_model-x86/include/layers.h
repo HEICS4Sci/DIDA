@@ -1,7 +1,31 @@
-#include "dnn.h"
+//#include "dnn.h"
 
+#ifndef IMG_SIZE
+#define IMG_SIZE_X 1440
+#define IMG_SIZE_Y 721
+#endif
+#ifndef D_MODEL
+#define D_MODEL 96
+#endif
+#define PATCH_SIZE 16
+#define IN_CHANNELS 69
+#define OUT_CHANNELS 3
+#define PATCHES_PER_ROW (IMG_SIZE_X / PATCH_SIZE)
+#define PATCHES_PER_COL (IMG_SIZE_Y / PATCH_SIZE)
+#define NUM_PATCHES ((IMG_SIZE_X / PATCH_SIZE) * (IMG_SIZE_Y / PATCH_SIZE))
+#define D_FF 96
+#define N_HEADS 16
+#define D_K (D_MODEL / N_HEADS)
 
+typedef struct param_t{
+    float *W_cn; float *b_cn; float *W_Q; float *b_Q; float *W_K; float *b_K;
+    float *W_V; float *b_V; float *W_O; float *b_O; float *W_1; float *b_1;
+    float *W_2; float *b_2; float *W_fc; float *b_fc;
+} param_set;
 
+param_set *param;
+
+/*
 struct dnn4DTensorStruct
 {   
     int N;
@@ -85,5 +109,6 @@ void Block_head(dnn4DTensor_t Input, dnn4DTensor_t Output, dnnReadData_t Weight,
 void Block(dnn4DTensor_t Input, dnn4DTensor_t Output, dnnReadData_t Weight, dnnReadData_t Bias, dnnReadData_t Mean, dnnReadData_t Var, int Ci, int Co);
 
 void ComplexUnet(dnn4DTensor_t Input, dnn4DTensor_t Output, dnnReadData_t Weight, dnnReadData_t Bias, dnnReadData_t Mean, dnnReadData_t Var);
+*/
 
 void CNN_predict(float* input, int N, int C, int H, int W, float* output, int index);

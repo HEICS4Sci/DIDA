@@ -80,8 +80,9 @@ void ModuleCnnPredict(int *ens, int *lev, int *lat, int *lon, int *inx, float *i
 	for (i = 0; i < lim; i++) {
 		out_val[i] = in_val[i];
 	}
-	/*
+	
 	CNN_predict(in_val, N, C, H, W, out_val, indx);
+	/*
 	FILE *op;
 	char out_path[11] = "ino_";
 	out_path[4] = ((*rk)/10) + '0';
