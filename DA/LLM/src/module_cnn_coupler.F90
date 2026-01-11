@@ -50,7 +50,8 @@ module cnn_coupler
     interface
         subroutine cnn_c_init(dir, index_st, index_len, my_ens, my_lev, my_lat, my_lon) bind(c, name='ModuleCnnInit')
             use iso_c_binding
-            character(c_char) :: dir(*)
+            ! character(c_char) :: dir(*)
+            character(c_char) :: dir(1000)
             integer(c_int), intent(in) :: index_st, index_len, my_ens, my_lev, my_lat, my_lon
         end subroutine
 
@@ -227,7 +228,8 @@ contains
             call log_notice("before cnn_predict")
             do ix = 1, n_mem
                 data_in_tmp(:, :, :) = data_in(:, :, :, ix)
-                call cnn_predict(data_in_tmp, data_out_tmp, ix, cnn_rk)
+                print *, "cnn_c_predict disabled"
+                ! call cnn_predict(data_in_tmp, data_out_tmp, ix, cnn_rk)
                 data_out(:, :, :, ix) = data_out_tmp(:, :, :)
             end do
 
@@ -252,13 +254,13 @@ contains
 
     end subroutine cnn_run
 
-    subroutine cnn_predict(input_buf, output_buf, indx, rk)
+    ! subroutine cnn_predict(input_buf, output_buf, indx, rk)
 
-        type(*), target :: input_buf(*), output_buf(*)
-        integer, intent(in) :: indx, rk
-        call cnn_c_predict(1, lev_max, num_lat, num_lon, indx, c_loc(input_buf), c_loc(output_buf), rk)
+    !     type(*), target :: input_buf(*), output_buf(*)
+    !     integer, intent(in) :: indx, rk
+    !     call cnn_c_predict(1, lev_max, num_lat, num_lon, indx, c_loc(input_buf), c_loc(output_buf), rk)
 
-    end subroutine
+    ! end subroutine
 
     subroutine cnn_final()
         call Router_clean(R_CNN2DA)
