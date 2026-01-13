@@ -39,21 +39,39 @@ if __name__ == "__main__":
     cases = ["zyx_16mem-no-vert"]
     cases = ["zyx_16mem-no-vert-1"]
     cases = ["zyx_16mem-5"]
-    cases = ["zyx_16mem-6"]
+    # cases = ["zyx_16mem-7"]
+    cases = ["zyx_16mem-c-share"]
+    cases = ["zyx_16mem-c-no-share"]
+    # cases = ["zyx_16mem-vert"]
+    cases = ["perlin"]
+    cases = ["perlin-sw-no-fengwu-no-order"]
+    cases = ["init-cmp"]
+    cases = ["zzz-sw"]
+    cases = ["perlin-sw-with-fengwu"]
+    # cases = ["perlin-sw-no-fengwu"]
+    cases = ["DIDA_25km_4"]
+    cases = ["zzz"]
     # please modify cases and pwdcase
     for case in cases:
         pwdcase = f"/home/export/online1/mdt00/shisuan/swthhpca/jxt/dida_2024_merge/test/{case}/"
         pwdcase = f"/home/export/online1/mdt00/shisuan/swthhpca/zyx/dida/test/{case}/"
         pwdcase = f"/home/thdida_group/thdida/data/zzz/DIDA_TEST/25/{case}/"
         pwdcase = f"/home/thdida_group/thdida/data/jxt/dida-code/test/{case}/"
+        pwdcase = f"/home/thdida_group/thdida/data/zzz/DIDA_TEST/25/{case}/"
         pwdcase = f"/home/thdida_group/thdida/data/zyx/dida/test/{case}/"
-        obsstat_end_time = "2018,01,01,06,00"
-        use_nc = 1  # nc files
-        # use_nc = 0 # binary files
+        obsstat_end_time = "2018,01,01,00,00"
+        # obsstat_end_time = "2018,01,07,18,00"
+        # obsstat_end_time = "2018,01,02,18,00"
+        # obsstat_end_time = "2018,01,01,06,00"
+        # obsstat_end_time = "2018,01,02,18,00"
+        # obsstat_end_time = "2018,01,02,18,00"
+        # use_nc = 1  # nc filess
+        use_nc = 0  # binary files
 
         ini = "./namelist/initial_for_obstat.input"
         nl = f90nml.read(f"{pwdcase}namelists.input")
         std_path = nl["namelist_total"]["obs_root_path"]
+        # std_path = "/home/thdida_group/thdida/data/zyx/obs-sw/"
         update_ini(
             ini,
             "obstat_ini",

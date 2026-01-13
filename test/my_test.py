@@ -53,9 +53,9 @@ model = LGUnet_all(
 mean = np.load(mean_npy_path)
 std = np.load(std_npy_path)
 
-inter_num = 2  # 同化周期数
-total_num = 16  # 总member数
-group_num = 16  # 组数
+inter_num = 28  # 同化周期数
+total_num = 153  # 总member数
+group_num = 153  # 组数
 
 lev_num = 69
 lat_num = 721

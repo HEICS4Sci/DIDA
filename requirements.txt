@@ -1,45 +1,12 @@
-certifi==2023.11.17
-cftime==1.6.4.post1
-charset-normalizer==3.3.2
-contourpy @ file:///home/conda/feedstock_root/build_artifacts/contourpy_1652954531375/work
-cycler @ file:///home/conda/feedstock_root/build_artifacts/bld/rattler-build_cycler_1764466758/work
 einops==0.6.1
-f90nml==1.4.4
 fairscale==0.4.13
-filelock==3.13.1
-fonttools @ file:///home/conda/feedstock_root/build_artifacts/fonttools_1651017726246/work
-fsspec==2023.12.2
-huggingface-hub==0.20.3
-idna==3.6
-kiwisolver @ file:///home/conda/feedstock_root/build_artifacts/kiwisolver_1648854394530/work
-matplotlib @ file:///croot/matplotlib-suite_1713336378214/work
-mpi4py==3.1.5
-munkres==1.1.4
-netCDF4==1.7.2
-numpy @ file:///home/conda/feedstock_root/build_artifacts/numpy_1651020388975/work
-opencv-python==4.6.0.66
-packaging==23.2
+numpy==1.23.5
+opencv_python==4.6.0.66
 pandas==1.5.2
-pillow==10.2.0
-pyparsing @ file:///home/conda/feedstock_root/build_artifacts/pyparsing_1652235407899/work
-PyQt5==5.15.4
-PyQt5-sip==12.9.0
-python-dateutil==2.8.2
-pytz==2023.4
 PyYAML==6.0.1
-requests==2.31.0
-scipy==1.14.0
-sip @ file:///home/conda/feedstock_root/build_artifacts/sip_1646101165171/work
-six==1.16.0
 timm==0.6.11
-toml @ file:///home/conda/feedstock_root/build_artifacts/bld/rattler-build_toml_1764486833/work
 torch==1.11.0
-torchstat==0.0.7
-torchsummary==1.5.1
 torchvision==0.12.0
-tornado @ file:///home/conda/feedstock_root/build_artifacts/tornado_1648827254365/work
 tqdm==4.64.1
-typing_extensions==4.9.0
-unicodedata2 @ file:///home/conda/feedstock_root/build_artifacts/unicodedata2_1649111910890/work
-urllib3==2.2.0
 xarray==2022.12.0
+mpi4py==3.1.5 # other versions might work

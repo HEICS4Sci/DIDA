@@ -447,7 +447,7 @@ contains
         mem_num_local = atm_ensemble_total/atm_ensemble_group
 #endif
 
-        t_mem_num = mem_num/svr_proc_num
+        ! t_mem_num = mem_num/svr_proc_num
         ! !!!!!!!!!!!!!
         ! vars parsing
 
@@ -692,7 +692,8 @@ contains
         end do
 
         !print *, xst, yst, da_data(1, 1, 1, 1)
-
+        
+        ! rearrange halo for letkf at the first step
         call AttrVect_zero(DA_AV_N, .true., .true.)
 
         n_start = 0

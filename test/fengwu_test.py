@@ -3,35 +3,83 @@ import os
 import torch
 import sys
 
-
 sys.path.append("./exptest/fengwu-lite")
 sys.path.append("./../")
 from utils.builder import ConfigBuilder
 import utils.misc as utils
 from collections import OrderedDict
 import yaml
-import numpy as np
 from utils.logger import get_logger
 import copy
 from networks.transformer import LGUnet_all
 from utils.metrics import MetricsRecorder
 import gc
 import time
-import mpi4py.MPI as MPI
 
-comm = MPI.COMM_WORLD
-comm_rank = comm.Get_rank()
-comm_size = comm.Get_size()
+import numpy as np
+
+
+def normalization(field, mean, std):
+    return (field - mean) / std
+
+
+def denormalization(field, mean, std):
+    return field * std + mean
+
+
+# from python_mct.PyMCTWorld import MCTWorldInit
+# from python_mct.PySegmentMap import MapInit
+# from python_mct.PyRouter import RouterInit
+# from python_mct.PyAttrVect import AttrVectInit
+# from python_mct.PyTransfer import PyMCTRecv, PyMCTSend
+# use_mpi = True
 
 print("torch threads:", torch.get_num_threads())
 
+use_mpi = True
+print(f"use_mpi={use_mpi}")
+if use_mpi:
+    import mpi4py.MPI as MPI
+
+    comm = MPI.COMM_WORLD
+    rank = comm.Get_rank()
+
+    if rank == 0:
+        ipt_npy = np.random.rand(69, 721, 1440).astype(np.float32)
+        shape = ipt_npy.shape
+    else:
+        ipt_npy = None
+        shape = None
+
+    # 先广播形状信息
+    print("MPI: start bcast")
+    shape = comm.bcast(shape, root=0)
+    print("MPI: end bcast")
+
+    # 所有进程准备接收缓冲区（初始化空数组）
+    if rank != 0:
+        ipt_npy = np.empty(shape, dtype=np.float32)
+
+    # 广播数据（ipt_npy的内存布局是连续的，np.ndarray可直接广播）
+    comm.Bcast(ipt_npy, root=0)
+    print(f"Rank {rank} received array shape: {ipt_npy.shape}")
+else:
+    ipt_npy = np.random.rand(69, 721, 1440).astype(np.float32)
+    # ipt_npy = np.load(
+    #     "/ddnstor/xuewei/jiaqilong/era5/13level/2018-01-01-00:00:00.npy"
+    # ).astype(np.float32)
+mean_npy_path = "./exptest/fengwu-lite/configs/fengwu_mean.npy"
+std_npy_path = "./exptest/fengwu-lite/configs/fengwu_std.npy"
+mean = np.load(mean_npy_path)
+std = np.load(std_npy_path)
+ipt_npy = normalization(field=ipt_npy, mean=mean, std=std)
+ipt_npy = np.expand_dims(ipt_npy, 0).astype(np.float32)
+ipt = torch.tensor(ipt_npy)
+
+print("start loading model...", flush=True)
 model_checkpoint = os.path.join(
     "./exptest/fengwu-lite", "configs", "checkpoint_withoutreplaybuff_1inp.pth"
 )
-mean_npy_path = "./exptest/fengwu-lite/configs/fengwu_mean.npy"
-std_npy_path = "./exptest/fengwu-lite/configs/fengwu_std.npy"
-# model = None
-print("start loading model...", flush=True)
 model = LGUnet_all(
     img_size=[721, 1440],
     patch_size=[3, 2],
@@ -53,28 +101,7 @@ model = LGUnet_all(
     inp_length=1,
     use_mlp=False,
 )
-mean = np.load(mean_npy_path)
-std = np.load(std_npy_path)
 print("model loaded!", flush=True)
-
-
-def normalization(field, mean, std):
-    return (field - mean) / std
-
-
-def denormalization(field, mean, std):
-    return field * std + mean
-
-
-# ipt_npy = np.load(
-#     "/ddnstor/xuewei/jiaqilong/era5/13level/2018-01-01-00:00:00.npy"
-# ).astype(np.float32)
-ipt_npy = np.random.rand(69, 721, 1440).astype(np.float32)
-ipt_npy = normalization(field=ipt_npy, mean=mean, std=std)
-ipt_npy = np.expand_dims(ipt_npy, 0).astype(np.float32)
-print(ipt_npy.shape)
-ipt = torch.tensor(ipt_npy)
-
 # model = torch.compile(model) # Just add this line
 
 for _ in range(3):

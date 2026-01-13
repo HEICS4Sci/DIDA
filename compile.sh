@@ -17,7 +17,10 @@ if [[ "$DIDA_PLATFORM" == "x86" ]]; then
   export CC=mpiicc
   export CXX=mpiicpc
   export FC=mpiifort
-  export FFLAGS="-assume byterecl -qopenmp"
+  # export FFLAGS="-assume byterecl -qopenmp"
+  export CFLAGS="-g -traceback -fsanitize=address,undefined,memory -fstack-protector-all -fno-omit-frame-pointer"
+  export CXXFLAGS="-g -traceback -fsanitize=address,undefined,memory -fstack-protector-all -fno-omit-frame-pointer"
+  export FFLAGS="-assume byterecl -qopenmp -g -traceback -check all"
 elif [[ "$DIDA_PLATFORM" == "kp" ]]; then
   export CC=mpicc
   export CXX=mpicxx
