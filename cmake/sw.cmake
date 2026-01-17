@@ -1,7 +1,5 @@
 cmake_minimum_required(VERSION 3.0)
 
-project (dida.exe C Fortran)
-
 MESSAGE("Current source dir is" ${STACCATO_SOURCE_DIR})
 #------------------------------------------------------------------------------------#
 # 1. Options

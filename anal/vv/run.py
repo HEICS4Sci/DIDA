@@ -26,42 +26,19 @@ def update_ini(ini_path, section, updates):
 
 
 if __name__ == "__main__":
-    cases = ["PERLINREP", "CNOPREP"]
-    cases = ["DIDA_cnop_5"]
-    cases = ["CNOPREP"]
-    cases = ["PERLINREP"]
-    cases = ["PERLIN_case_5"]
-    cases = ["output_153"]
-    cases = ["25km_long"]
-    cases = ["member_jxt_64p"]
-    cases = ["DIDA_25km_10"]
-    # cases = ["zyx_16mem_3"]
-    cases = ["zyx_16mem-no-vert"]
-    cases = ["zyx_16mem-no-vert-1"]
-    cases = ["zyx_16mem-5"]
-    # cases = ["zyx_16mem-7"]
-    cases = ["zyx_16mem-c-share"]
-    cases = ["zyx_16mem-c-no-share"]
-    # cases = ["zyx_16mem-vert"]
-    cases = ["perlin"]
-    cases = ["perlin-sw-no-fengwu-no-order"]
-    cases = ["init-cmp"]
-    cases = ["zzz-sw"]
-    cases = ["perlin-sw-with-fengwu"]
-    # cases = ["perlin-sw-no-fengwu"]
-    #cases = ["DIDA_25km_4"]
-    cases = ["ztest5"]
-    #cases = ["DIDA_25km_2"]
     # please modify cases and pwdcase
+    cases = ["zyx_16mem-4"]
+    cases = ["zyx_16mem"]
     for case in cases:
         pwdcase = f"/home/export/online1/mdt00/shisuan/swthhpca/jxt/dida_2024_merge/test/{case}/"
         pwdcase = f"/home/export/online1/mdt00/shisuan/swthhpca/zyx/dida/test/{case}/"
         pwdcase = f"/home/thdida_group/thdida/data/zzz/DIDA_TEST/25/{case}/"
         pwdcase = f"/home/thdida_group/thdida/data/jxt/dida-code/test/{case}/"
         pwdcase = f"/home/thdida_group/thdida/data/zzz/DIDA_TEST/25/{case}/"
+        pwdcase = f"/home/thdida_group/zhouyx/share/DIDA/test/{case}/"
         pwdcase = f"/home/thdida_group/thdida/data/zyx/dida/test/{case}/"
         #pwdcase = f"/home/thdida_group/thdida/data/zzz/DIDA_TEST/25/{case}/"
-        obsstat_end_time = "2018,01,01,00,00"
+        obsstat_end_time = "2018,01,01,06,00"
         # obsstat_end_time = "2018,01,07,18,00"
         # obsstat_end_time = "2018,01,02,18,00"
         # obsstat_end_time = "2018,01,01,06,00"

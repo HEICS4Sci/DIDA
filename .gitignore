@@ -1,10 +1,11 @@
 build
+.vscode
 **/__pycache__
 **/*.pyc
 **/*.mod
 anal/vv/output/
 test/*
-!test/
+!test/namelists
 !test/*.py
 !test/*.input
 !test/*.sh

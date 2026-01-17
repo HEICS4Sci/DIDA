@@ -1,14 +1,18 @@
+### Platform
+目前支持平台
+1. x86青海集群
+2. sw
+3. kp
+
 ### Compile
 
-source souceme.xx
-sh compile.sh
+1. 加载环境变量 source xx.souceme
+2. 编译DIDA sh compile.sh
 
-### Python Env
-1. 加载mpi编译器
-2. conda env create -f env.yaml -y
-3. conda activate didaenv
+### Python Fengwu
+1. x86平台 conda activate dida26
 
 ### Run
-
-cd test
-sh run.sh <work_dir> <process_fortran> <process_python>
+1. 加载环境变量 source xx.souceme
+2. 进入执行目录 cd test
+3. 运行DIDA sh run.sh <work_dir> <namelist>
