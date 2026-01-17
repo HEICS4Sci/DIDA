@@ -21,7 +21,7 @@ set(utils_files
 set(letkf_core_file
   ../LETKF/src/letkf_core.F90
   ../LETKF/src/letkf_core_batch.F90
-  # ../LETKF/src/letkf_core_mpal.F90
+#  ../LETKF/src/letkf_core_mpal.F90
 )
 
 set(letkf_files
@@ -35,10 +35,10 @@ set (dnn_files
   ../EnDNN/src/module_da_config.F90
   ../EnDNN/src/module_da_coupler.F90
   ../EnDNN/src/module_da_parallel.F90
-  #../LLM/c_model-x86/main.c
-  #../LLM/c_model-x86/model/layers.c
-  #../LLM/c_model-x86/model/utils.c
-  #../LLM/src/module_cnn_coupler.F90
+  ../LLM/c_model-x86/main.c
+#  ../LLM/c_model-x86/model/layers.c
+#  ../LLM/c_model-x86/model/utils.c
+  ../LLM/src/module_cnn_coupler.F90
 )
 
 add_library(utils ${utils_files})

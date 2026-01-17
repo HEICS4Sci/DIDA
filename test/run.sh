@@ -90,20 +90,26 @@ if (( $# == 2)); then
     fi
   elif [[ "$DIDA_PLATFORM" == "kp" ]]; then
     py_script=my_test.py
+    submit_script=dsub.sh
     cp $py_script $work_dir/
+    cp $submit_script $work_dir/
     cd $work_dir
 
-    export OMP_DISPLAY_AFFINITY=FALSE
     export OMP_NUM_THREADS=38  # 根据需要设置
+    # export OMP_NUM_THREADS=1  # 根据需要设置
     export OMP_PROC_BIND=close
     export OMP_PLACES=cores
     export OMP_MAX_ACTIVE_LEVELS=1
     export OMP_DYNAMIC=false
-    export OMPI_MCA_rmaps_base_mapping_policy=numa      # 映射策略按 NUMA 节点
-    export OMPI_MCA_rmaps_base_ppr=1                    # 每个 NUMA 节点一个进程
-    export OMPI_MCA_hwloc_base_binding_policy=numa      # 绑定到 NUMA 节点
-    export OMPI_MCA_rmaps_base_display_map=1            # 打印绑定信息
+    export OMP_SCHEDULE=static
+    export OMP_DISPLAY_AFFINITY=FALSE
 
+    # export OMPI_MCA_rmaps_base_mapping_policy=numa      # 映射策略按 NUMA 节点
+    # export OMPI_MCA_rmaps_base_ppr=1                    # 每个 NUMA 节点一个进程
+    # export OMPI_MCA_hwloc_base_binding_policy=numa      # 绑定到 NUMA 节点
+    export OMPI_MCA_rmaps_base_display_map=0            # 打印绑定信息
+
+    # ntasks_per_node=`expr 608 / 38`
     ntasks_per_node=`expr 608 / $OMP_NUM_THREADS`
     mo_num=`expr $num_proc % $ntasks_per_node`
     if [ $mo_num -gt "0" ]; then
@@ -111,14 +117,13 @@ if (( $# == 2)); then
     fi
     node_num=`expr $num_proc / $ntasks_per_node + $mo_num`
     echo "[INFO] $OMP_NUM_THREADS/proc, $ntasks_per_node procs/node, $node_num nodes"
-
-    ulimit -s unlimited
-    ulimit -c unlimited
-    if [[ "$ai_use_python" == "true" ]]; then
-      echo "dsub -q q_genuser -nn $node_num -rpn $ntasks_per_node -n $work_dir -x job -o log.out mpirun -n $num_proc_da  ./dida.exe ./namelists.input : -n $num_proc_ai  ~/data/jxt/fengwu-env/bin/python3.10 ./$py_script $num_proc_da 2>&1 | tee -a log.out"
-    else
-      echo "dsub -q q_genuser -nn $node_num -rpn $ntasks_per_node -n $work_dir -x job -o log.out mpirun -n $num_proc  ./dida.exe ./namelists.input"
-    fi
+    export ai_use_python=$ai_use_python
+    export num_proc_ai=$num_proc_ai
+    export num_proc_da=$num_proc_da
+    export num_proc=$num_proc
+    export py_script=$py_script
+    dsub -q q_genuser -nn $node_num -rpn $ntasks_per_node -n $work_dir -x job -o log.out -e log.err ./$submit_script
+    # dsub -q q_qingh -nn $node_num -rpn $ntasks_per_node -n $work_dir -x job -o log.out -e log.err ./$submit_script
   elif [[ "$DIDA_PLATFORM" == "sw" ]]; then
     cd $work_dir
     if [[ "$ai_use_python" == "true" ]]; then

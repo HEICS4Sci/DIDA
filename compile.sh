@@ -29,6 +29,7 @@ elif [[ "$DIDA_PLATFORM" == "kp" ]]; then
   export CXX=mpicxx
   export FC=mpifort
   # export FC=mpifort
+  # export FFLAGS="-fcheck=bounds -fopenmp"
   export FFLAGS="-fopenmp"
   # export FFLAGS="-v -fopenmp"
 elif [[ "$DIDA_PLATFORM" == "sw" ]]; then
