@@ -11,10 +11,10 @@ draw_single = 0
 draw_global = 0
 obs_open = 1
 numblock = 1
-path_nc = '/home/thdida_group/thdida/data/zyx/dida/test/zzz/'
+path_nc = '/home/thdida_group/thdida/data/zyx/dida/test/ztest5/'
 mpas_or_gmcore = 0
 nc_or_redis = 0
-namelist_file = '/home/thdida_group/thdida/data/zyx/dida/test/zzz/namelists.input'
+namelist_file = '/home/thdida_group/thdida/data/zyx/dida/test/ztest5/namelists.input'
 std_path = '/home/thdida_group/thdida/data/share_data/jiaqilong/bin/'
 
 [case_ini]

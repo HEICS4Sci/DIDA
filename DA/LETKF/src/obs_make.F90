@@ -277,12 +277,14 @@ subroutine obs_interpolation_3d_2(xb, axb, ph, obs_d, obs_vid, obs_i, t1, t2)
    !tmp = 0
    do l = 1, obs_d%obs_nz
       do k = 1, obs_d%obs_nvar
-         if (da_var_lev(obs_vid(k)) > 1) then
-            t3 = (log(ph(ph_pos(l)+1)) - log(obs_d%ph(l, obs_i)) ) &
-            / (log(ph(ph_pos(l)+1)) - log(ph(ph_pos(l))))
-            ! print*, "phs_pos=", ph_pos(l), ", t3=",t3
+         if (da_var_lev(obs_vid(k)) > 1 ) then 
+            ! t3 = (log(ph(ph_pos(l)+1)) - log(obs_d%ph(l, obs_i)) ) &
+            ! / (log(ph(ph_pos(l)+1)) - log(ph(ph_pos(l))))
+            ! print*, "phs_pos=", ph_pos(l), ", t3=",t3    ! zzz 放在if外面会导致ph_pos==0，导致ph下越界 2026.01.13 in c2
             do i = 1, ens
                if (ph_pos(l) >= 1 .and. ph_pos(l) < nz) then
+                  t3 = (log(ph(ph_pos(l)+1)) - log(obs_d%ph(l, obs_i)) ) &
+                  / (log(ph(ph_pos(l)+1)) - log(ph(ph_pos(l))))   ! zzz 增加，把t3从if外，移动到了if内，避免数组越界 2026.01.13 in c2
                   tl = da_var_start(obs_vid(k)) + ph_pos(l) - 1
                   r1 = (xb(i, tl, 1, 1) + axb(tl, 1, 1)) * t1 + &
                      (xb(i, tl, 2, 1) + axb(tl, 2, 1)) * (1 - t1)
@@ -419,13 +421,14 @@ end subroutine
 
 ! end subroutine
 
-subroutine ps2alnp(aps, alnp)
-
+!aps没有用到，删除了第一个传参 by zzz 2026.01.13 in c2
+!subroutine ps2alnp(aps, alnp)
+subroutine ps2alnp(alnp)
    use da_vert_coord_mod
 
-   axb_type, intent(in) :: aps
-   ayb_type, intent(out) :: alnp(nz)
-
+   !axb_type, intent(in) :: aps !同时注释了aps的定义 by zzz 2026.01.13 in c2
+   !ayb_type, intent(out) :: alnp(nz)! by zzz 2026.01.13 in c2
+   ayb_type, intent(out) :: alnp(nz+1)
    axb_type :: ph_lev(nz+1)
 
    integer :: i
@@ -433,12 +436,12 @@ subroutine ps2alnp(aps, alnp)
    !do i = 1, nz
    !   ph_lev(i) = da_vert_coord_calc_ph_lev(i, aps)
    !end do
-
-   do i = 1, nz
+   !do i = 1, nz! by zzz 2026.01.13 in c2
+   do i = 1, nz+1
       ph_lev(i) = da_lev_phs(i)
    end do
-   
-   do i = 1, nz
+ !do i = 1, nz ! by zzz 2026.01.13 in c2  
+   do i = 1, nz+1
    !   alnp(i) = 0.5d0 * (ph_lev(i) + ph_lev(i+1))
       alnp(i) = ph_lev(i)
       alnp(i) = log(alnp(i))

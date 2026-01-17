@@ -18,6 +18,13 @@ subroutine gen_obs_struct(ntimes, xb, axb)
    integer,  intent(in) :: ntimes
    xb_type,  intent(in) :: xb(ens, n, 1-halo:nx+halo, 1-halo:ny+halo)
    axb_type, intent(in) :: axb(n, 1-halo:nx+halo, 1-halo:ny+halo)
+   
+   !!!----- zzz新建临时数组，避免传参切片内存 -----
+   
+   xb_type  :: xb22(ens, n, 2, 2)
+   axb_type :: axb22(n, 2, 2)
+
+   !!!------- end 2026.01.13  c2--------------
 
    integer :: i, j, k
    integer :: nv, nl, ens_num
@@ -149,8 +156,22 @@ subroutine gen_obs_struct(ntimes, xb, axb)
          !     print *, xb(1, 1, tx-1:tx, ty-1:ty)
          ! end if
 
-         call obs_interpolation_3d_2(xb(1:ens, 1:n, tx-1:tx, ty-1:ty), &
-            axb(1:n, tx-1:tx, ty-1:ty), da_lev_phs(1:nz+1), self, obs_vid, j, ax, ay)
+         !!!----- zzz新建临时数组，避免传参切片内存 -----
+
+         xb22  = xb(1:ens, 1:n, tx-1:tx, ty-1:ty) 
+         axb22 = axb(1:n,   tx-1:tx,     ty-1:ty)
+
+         !!!------- end 2026.01.13  c2--------------
+         
+         !zzz ---------修正函数--------- 2026.01.13  c2
+
+         call obs_interpolation_3d_2(xb22, &
+         axb22, da_lev_phs(1:nz+1), self, obs_vid, j, ax, ay)
+
+         ! call obs_interpolation_3d_2(xb(1:ens, 1:n, tx-1:tx, ty-1:ty), &
+         !    axb(1:n, tx-1:tx, ty-1:ty), da_lev_phs(1:nz+1), self, obs_vid, j, ax, ay)
+         !!!-------- end 2026.01.13  c2 --------------
+
 
 
 #if (DEBUG == 1)

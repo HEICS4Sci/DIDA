@@ -49,8 +49,9 @@ if __name__ == "__main__":
     cases = ["zzz-sw"]
     cases = ["perlin-sw-with-fengwu"]
     # cases = ["perlin-sw-no-fengwu"]
-    cases = ["DIDA_25km_4"]
-    cases = ["zzz"]
+    #cases = ["DIDA_25km_4"]
+    cases = ["ztest5"]
+    #cases = ["DIDA_25km_2"]
     # please modify cases and pwdcase
     for case in cases:
         pwdcase = f"/home/export/online1/mdt00/shisuan/swthhpca/jxt/dida_2024_merge/test/{case}/"
@@ -59,6 +60,7 @@ if __name__ == "__main__":
         pwdcase = f"/home/thdida_group/thdida/data/jxt/dida-code/test/{case}/"
         pwdcase = f"/home/thdida_group/thdida/data/zzz/DIDA_TEST/25/{case}/"
         pwdcase = f"/home/thdida_group/thdida/data/zyx/dida/test/{case}/"
+        #pwdcase = f"/home/thdida_group/thdida/data/zzz/DIDA_TEST/25/{case}/"
         obsstat_end_time = "2018,01,01,00,00"
         # obsstat_end_time = "2018,01,07,18,00"
         # obsstat_end_time = "2018,01,02,18,00"

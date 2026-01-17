@@ -581,8 +581,16 @@ subroutine letkf_compute_nooverlap_vertical(xb, axb, xa, axa, ntimes)
             allocate (obs_lnp(nobsl))
 
             call gen_yb_dis_vertical(sj, si, ej, ei, nobsl, yb, dis, rdiaginv, rloc_no_vertical, obs_lnp)
-
-            call ps2alnp(axb(ps_indx, center_j, center_i), alnp(1:nz))
+            !----------- zzz   2026.01.13 in c2 ----------
+            !TODO:
+            !ps_indx 由ps_pos传参而来，但是ps_pos仍然是TODO状态，且被赋值成0，为了防止混淆，将ps_indx的传参位置改为1，之后再行修正 
+            !这个是风险配置，请一定要修改
+            !call ps2alnp(axb(1, center_j, center_i), alnp(1:nz))
+            !TODO：
+            !修改了obs_make中的函数，不需要第一个传参了
+            call ps2alnp(alnp(1:nz))
+            !call ps2alnp(axb(ps_indx, center_j, center_i), alnp(1:nz))
+            !---------------  end  ------------------------
 
             pflag = 0
             if ((pid == 0 .or. pid == 2) .and. i == 1 .and. j == 1) then
