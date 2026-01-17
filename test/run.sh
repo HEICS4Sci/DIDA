@@ -83,8 +83,8 @@ if (( $# == 2)); then
     ulimit -s unlimited
     ulimit -c unlimited
     if [[ "$ai_use_python" == "true" ]]; then
-      salloc --exclusive -J $work_dir -N $node_num -n $num_proc  -p intel --ntasks-per-node=$ntasks_per_node  mpirun -n $num_proc_da  ./dida.exe ./namelists.input : -n $num_proc_ai  ~/data/jxt/fengwu-env/bin/python3.10 ./$py_script $num_proc_da 2>&1 | tee -a log.out
-      # salloc -J $work_dir -N $node_num -n $num_proc  -p intel --ntasks-per-node=$ntasks_per_node  mpirun -n $num_proc_da  ./dida.exe ./namelists.input : -n $num_proc_ai  ~/data/jxt/fengwu-env/bin/python3.10 ./$py_script $num_proc_da 2>&1 | tee -a log.out
+      salloc --exclusive -J $work_dir -N $node_num -n $num_proc  -p intel --ntasks-per-node=$ntasks_per_node  mpirun -n $num_proc_da  ./dida.exe ./namelists.input : -n $num_proc_ai  /online1/thdida_group/share/miniconda3/envs/dida26/bin/python ./$py_script $num_proc_da 2>&1 | tee -a log.out
+      # salloc -J $work_dir -N $node_num -n $num_proc  -p intel --ntasks-per-node=$ntasks_per_node  mpirun -n $num_proc_da  ./dida.exe ./namelists.input : -n $num_proc_ai  /online1/thdida_group/share/miniconda3/envs/dida26/bin/python ./$py_script $num_proc_da 2>&1 | tee -a log.out
     else
       salloc --exclusive -J $work_dir -N $node_num -n $num_proc  -p intel --ntasks-per-node=$ntasks_per_node  mpirun -n $num_proc  ./dida.exe ./namelists.input 2>&1 | tee -a log.out
     fi

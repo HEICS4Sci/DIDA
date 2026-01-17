@@ -53,7 +53,7 @@ model = LGUnet_all(
 mean = np.load(mean_npy_path)
 std = np.load(std_npy_path)
 
-inter_num = 28  # 同化周期数
+num_cycles = 2  # 同化周期数
 total_num = 153  # 总member数
 group_num = 153  # 组数
 
@@ -246,7 +246,7 @@ def run(recv_router, recv_vec, send_router, send_vec, iternum):
 
 def main():
     recv_router, recv_vec, send_router, send_vec = mct_init()
-    for x in range(inter_num):
+    for x in range(num_cycles):
         run(
             iternum=x,
             recv_router=recv_router,

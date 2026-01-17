@@ -1,3 +1,6 @@
+### Manual
+请查看man.pdf
+
 ### Platform
 目前支持平台
 1. x86青海集群

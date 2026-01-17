@@ -29,14 +29,14 @@ if __name__ == "__main__":
     # please modify cases and pwdcase
     cases = ["zyx_16mem-4"]
     cases = ["zyx_16mem"]
+    cases = ["zyx_16mem_1"]
     for case in cases:
         pwdcase = f"/home/export/online1/mdt00/shisuan/swthhpca/jxt/dida_2024_merge/test/{case}/"
         pwdcase = f"/home/export/online1/mdt00/shisuan/swthhpca/zyx/dida/test/{case}/"
         pwdcase = f"/home/thdida_group/thdida/data/zzz/DIDA_TEST/25/{case}/"
         pwdcase = f"/home/thdida_group/thdida/data/jxt/dida-code/test/{case}/"
         pwdcase = f"/home/thdida_group/thdida/data/zzz/DIDA_TEST/25/{case}/"
-        pwdcase = f"/home/thdida_group/zhouyx/share/DIDA/test/{case}/"
-        pwdcase = f"/home/thdida_group/thdida/data/zyx/dida/test/{case}/"
+        pwdcase = f"/home/thdida_group/zhouyx/data/DIDA/test/{case}/"
         #pwdcase = f"/home/thdida_group/thdida/data/zzz/DIDA_TEST/25/{case}/"
         obsstat_end_time = "2018,01,01,06,00"
         # obsstat_end_time = "2018,01,07,18,00"
