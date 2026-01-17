@@ -233,6 +233,7 @@ endif()
 # 7. include
 ####################################################################################
 include_directories(build/)
+# include_directories(build/LIB/MCT-sw-opt)
 include_directories(build/LIB/MCT)
 #include_directories(build/LIB/REDIS)
 include_directories(build/LIB/container)

@@ -73,6 +73,10 @@ comm_size = comm.Get_size()
 
 newGroup = comm.group.Excl([x for x in range(bias_rank)])
 new_comm = comm.Create_group(newGroup)
+
+hostname = MPI.Get_processor_name()
+print(f"[rank {comm_rank}] hostname = {hostname}", flush=True)
+
 new_comm_rank = new_comm.Get_rank()
 new_comm_size = new_comm.Get_size()
 group_rank = int(new_comm_rank / process_per_group)

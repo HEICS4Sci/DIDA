@@ -507,7 +507,8 @@ integer*8, intent(out) :: recvbuf(*)
 
 character(len=*),parameter :: myname_=myname//'::fc_gatherv_int'
 
-integer :: signal
+! integer :: signal !??? why not use integer*8?
+integer*8 :: signal
 logical fc_gather         ! use explicit flow control?
 integer gather_block_size ! number of preposted receive requests
 
