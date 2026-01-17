@@ -4,9 +4,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <assert.h>
-#include "dnn.h"
+//#include "dnn.h"
 #include "layers.h"
-#include "utils.h"
+//#include "utils.h"
+
+/*
 extern dnn4DTensor_t Temp1, Temp2, Temp3, Temp4;
 extern dnnReadData bias_data[SAMPLE_NUM][BIAS_LEN];
 extern dnnReadData weight_data[SAMPLE_NUM][WEIGHT_LEN];
@@ -253,17 +255,197 @@ void ComplexUnet(dnn4DTensor_t Input, dnn4DTensor_t Output, dnnReadData_t Weight
     add_f(Temp3->data, Input->data, Output->data, len);
     //printf("UPSAMPLE time %lf \n", cost_time); 
 }
+*/
+
+void convolution2d(float *input, float *output, float *kernel, float *bias, int in_channels, int out_channels, int patch_size) {
+    int patch_idx = 0;
+    for (int i = 0; i < IMG_SIZE_X; i += patch_size) {
+        for (int j = 0; j < IMG_SIZE_Y; j += patch_size) {
+            for (int k = 0; k < out_channels; k++) {
+                float result = bias[k]; 
+                for (int ci = 0; ci < in_channels; ci++) {
+                    for (int x = 0; x < patch_size; x++) {
+                        for (int y = 0; y < patch_size; y++) {
+                            int img_x = i + x;
+                            int img_y = j + y;
+                            int input_idx = (ci * IMG_SIZE_X * IMG_SIZE_Y) + (img_x * IMG_SIZE_Y + img_y);
+                            int kernel_idx = (k * in_channels * patch_size * patch_size) + (ci * patch_size * patch_size) + (x * patch_size + y);
+                            result += input[input_idx] * kernel[kernel_idx];
+                        }
+                    }
+                }
+                output[patch_idx++] = result;
+            }
+        }
+    }
+}
+
+void patch_embedding(float *img, float *output, float *kernel, float *bias) {
+    int out_channels = D_MODEL;
+    int in_channels = IN_CHANNELS;
+    int patch_size = PATCH_SIZE;
+
+    convolution2d(img, output, kernel, bias, in_channels, out_channels, patch_size);
+}
+
+void matmul(float *A, float *B, float *C, int M, int K, int N, int transpose) {
+    for (int i = 0; i < M; i++) {
+        for (int j = 0; j < N; j++) {
+            C[i * N + j] = 0;
+            for (int k = 0; k < K; k++) {
+                if (transpose == 1) C[i * N + j] += A[i * K + k] * B[j * K + k];
+                else C[i * N + j] += A[i * K + k] * B[k * N + j];
+            }
+        }
+    }
+}
+
+void matmul_and_divide(float *A, float *B, float *C, int M, int K, int N, int transpose, float scale_factor) {
+    for (int i = 0; i < M; i++) {
+        for (int j = 0; j < N; j++) {
+            C[i * N + j] = 0;
+            for (int k = 0; k < K; k++) {
+                if (transpose == 1) C[i * N + j] += A[i * K + k] * B[j * K + k] / scale_factor;
+                else C[i * N + j] += A[i * K + k] * B[k * N + j] / scale_factor;
+            }
+        }
+    }
+}
+
+void softmax(float *A, int rows, int cols) {
+    for (int i = 0; i < rows; i++) {
+        float sum = 0;
+        for (int j = 0; j < cols; j++) {
+            sum += exp(A[i * cols + j]);
+        }
+        for (int j = 0; j < cols; j++) {
+            A[i * cols + j] = exp(A[i * cols + j]) / sum;
+        }
+    }
+}
+
+void add(float *A, float *B, float *C, int rows, int cols) {
+    for (int i = 0; i < rows; i++) {
+        for (int j = 0; j < cols; j++) {
+            C[i * cols + j] = A[i * cols + j] + B[j];
+        }
+    }
+}
+
+void add_matrix(float *A, float *B, float *C, int size) {
+    for (int i = 0; i < size; i++) {
+        C[i] = A[i] + B[i];
+    }
+}
+
+void relu(float *A, int size) {
+    for (int i = 0; i < size; i++) {
+        A[i] = fmax(0, A[i]);
+    }
+}
+
+void feed_forward(float *X, float *output, float *W1, float *b1, float *W2, float *b2) {
+    float *intermediate = (float*)calloc(NUM_PATCHES * D_FF, sizeof(float));
+    matmul(X, W1, intermediate, NUM_PATCHES, D_MODEL, D_FF, 1);
+    add(intermediate, b1, intermediate, NUM_PATCHES, D_FF);
+    relu(intermediate, NUM_PATCHES * D_FF);
+    matmul(intermediate, W2, output, NUM_PATCHES, D_FF, D_MODEL, 1);
+    add(output, b2, output, NUM_PATCHES, D_MODEL);
+    free(intermediate);
+}
+
+void multi_head_attention(float *X, float *output, float *W_Q, float *b_Q, float *W_K, float *b_K, float *W_V, float *b_V, float *W_O, float *b_O) {
+
+    float *Q = (float*)calloc(NUM_PATCHES * D_MODEL, sizeof(float));
+    float *K = (float*)calloc(NUM_PATCHES * D_MODEL, sizeof(float));
+    float *V = (float*)calloc(NUM_PATCHES * D_MODEL, sizeof(float));
+    float *Q_heads = (float*)calloc(N_HEADS * NUM_PATCHES * D_K, sizeof(float));
+    float *K_heads = (float*)calloc(N_HEADS * NUM_PATCHES * D_K, sizeof(float));
+    float *V_heads = (float*)calloc(N_HEADS * NUM_PATCHES * D_K, sizeof(float));
+    int alloc_size = (int) (N_HEADS) * NUM_PATCHES * NUM_PATCHES;
+    float *attn_scores = (float*)calloc(alloc_size, sizeof(float));
+    float *attn_v_output = (float*)calloc(NUM_PATCHES * D_MODEL, sizeof(float));
+    float *attn_transpose = (float*)calloc(NUM_PATCHES * D_MODEL, sizeof(float));
+
+    matmul(X, W_Q, Q, NUM_PATCHES, D_MODEL, D_MODEL, 1);
+    add(Q, b_Q, Q, NUM_PATCHES, D_MODEL);
+    matmul(X, W_K, K, NUM_PATCHES, D_MODEL, D_MODEL, 1);
+    add(K, b_K, K, NUM_PATCHES, D_MODEL);
+    matmul(X, W_V, V, NUM_PATCHES, D_MODEL, D_MODEL, 1);
+    add(V, b_V, V, NUM_PATCHES, D_MODEL);
+
+    // Reshape Q, K, V for multi-head attention
+    for (int head = 0; head < N_HEADS; head++) {
+        for (int patch = 0; patch < NUM_PATCHES; patch++) {
+            for (int d = 0; d < D_K; d++) {
+                Q_heads[head * NUM_PATCHES * D_K + patch * D_K + d] = Q[patch * D_MODEL + head * D_K + d];
+                K_heads[head * NUM_PATCHES * D_K + patch * D_K + d] = K[patch * D_MODEL + head * D_K + d];
+                V_heads[head * NUM_PATCHES * D_K + patch * D_K + d] = V[patch * D_MODEL + head * D_K + d];
+            }
+        }
+    }
+
+    for (int head = 0; head < N_HEADS; head++) 
+        matmul_and_divide(Q_heads + head * NUM_PATCHES * D_K, K_heads + head * NUM_PATCHES * D_K, attn_scores + head * NUM_PATCHES * NUM_PATCHES, NUM_PATCHES, D_K, NUM_PATCHES, 1, sqrt(D_K));
+
+    softmax(attn_scores, N_HEADS * NUM_PATCHES, NUM_PATCHES);
+    
+    for (int head = 0; head < N_HEADS; head++) 
+        matmul(attn_scores + head * NUM_PATCHES * NUM_PATCHES, V_heads + head * NUM_PATCHES * D_K, attn_v_output + head * NUM_PATCHES * D_K, NUM_PATCHES, NUM_PATCHES, D_K, 0);
+
+    for (int head = 0; head < N_HEADS; head++) 
+        for (int np = 0; np < NUM_PATCHES; np++) 
+            for (int dk = 0; dk < D_K; dk++) 
+                attn_transpose[np * D_MODEL + head * D_K + dk] = attn_v_output[head * NUM_PATCHES * D_K + np * D_K + dk];
+
+    matmul(attn_transpose, W_O, output, NUM_PATCHES, D_MODEL, D_MODEL, 1);
+    add(output, b_O, output, NUM_PATCHES, D_MODEL);
+    free(Q); free(K); free(V); free(Q_heads); free(K_heads); free(V_heads); free(attn_scores); free(attn_v_output); free(attn_transpose);
+}
+
+void inverse_patch_embedding(float *x, float *output, float *W_fc, float *b_fc) {
+
+    float *fc_output = (float*)calloc(NUM_PATCHES * PATCH_SIZE * PATCH_SIZE * OUT_CHANNELS, sizeof(float));
+    matmul(x, W_fc, fc_output, NUM_PATCHES, D_MODEL, PATCH_SIZE * PATCH_SIZE * OUT_CHANNELS, 1);
+    add(fc_output, b_fc, fc_output, NUM_PATCHES, PATCH_SIZE * PATCH_SIZE * OUT_CHANNELS);
+
+    for (int b = 0; b < OUT_CHANNELS; b++) {
+        for (int a1 = 0; a1 < PATCHES_PER_ROW; a1++) {
+            for (int c1 = 0; c1 < PATCH_SIZE; c1++) {
+                for (int a2 = 0; a2 < PATCHES_PER_COL; a2++) {
+                    for (int c2 = 0; c2 < PATCH_SIZE; c2++) {
+                        int src_index = b * PATCH_SIZE * PATCH_SIZE + a1 * PATCHES_PER_ROW * OUT_CHANNELS * PATCH_SIZE * PATCH_SIZE + c1 * PATCH_SIZE + a2 * OUT_CHANNELS * PATCH_SIZE * PATCH_SIZE + c2;
+                        int dst_index = b * PATCHES_PER_ROW * PATCH_SIZE * PATCHES_PER_COL * PATCH_SIZE + a1 * PATCH_SIZE * PATCHES_PER_ROW * PATCH_SIZE + c1 * PATCHES_PER_ROW * PATCH_SIZE + a2 * PATCH_SIZE + c2;
+                        output[dst_index] = fc_output[src_index];
+                    }
+                }
+            }
+        }
+    }
+
+    free(fc_output);
+}
+
+void llm_model (float* input, float* output, int rank, int size) {
+    if (rank == 0) {
+        float *patches = (float*)calloc(NUM_PATCHES * D_MODEL, sizeof(float)); 
+        float *attn_output = (float*)calloc(NUM_PATCHES * D_MODEL, sizeof(float));
+        float *ffn_output = (float*)calloc(NUM_PATCHES * D_MODEL, sizeof(float));
+
+        patch_embedding(input, patches, param->W_cn, param->b_cn);
+        multi_head_attention(patches, attn_output, param->W_Q, param->b_Q, param->W_K, param->b_K, param->W_V, param->b_V, param->W_O, param->b_O);
+        add_matrix(patches, attn_output, attn_output, NUM_PATCHES * D_MODEL); 
+        feed_forward(attn_output, ffn_output, param->W_1, param->b_1, param->W_2, param->b_2);
+        add_matrix(attn_output, ffn_output, ffn_output, NUM_PATCHES * D_MODEL); 
+        inverse_patch_embedding(ffn_output, output, param->W_fc, param->b_fc);
+    }
+}
+
 
 void CNN_predict(float* input, int N, int C, int H, int W, float* output, int index){
-    dnn4DTensor input_tensor;
-    input_tensor.N = N;
-    input_tensor.C = C;
-    input_tensor.H = H;
-    input_tensor.W = W;
-    input_tensor.data = input;
+    int sz;
+    sz = N*C*H*W;
    
-    dnn4DTensor output_tensor;
-    output_tensor.data = output;
-    ComplexUnet(&input_tensor, &output_tensor, weight_data[index], bias_data[index], mean_data[index],var_data[index]);
+    llm_model(input, output, index, sz);
 
 }    

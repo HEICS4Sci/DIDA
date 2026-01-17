@@ -35,7 +35,7 @@ set (dnn_files
   ../EnDNN/src/module_da_coupler.F90
   ../EnDNN/src/module_da_parallel.F90
   ../LLM/c_model-x86/main.c
-#  ../LLM/c_model-x86/model/layers.c
+  ../LLM/c_model-x86/model/layers.c
 #  ../LLM/c_model-x86/model/utils.c
   ../LLM/src/module_cnn_coupler.F90
 )
