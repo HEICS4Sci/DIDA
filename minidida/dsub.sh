@@ -1,36 +1,9 @@
 #!/bin/bash
 #DSUB --mpi hmpi
 
-# source /work_ssd/software/HPCKit/latest/setvars.sh --use-bisheng --force
-#echo `/usr/bin/env`
-
 ulimit -s unlimited
 ulimit -c unlimited
-    
-RANK=0
-RFPATH=${CCS_JOB_ID}-rankfile
-for NODE in `awk '{print $1}'  ${CCS_ALLOC_FILE} | sort  ` 
-do
-    for NUMA in {0..15}
-    do
-        echo rank $RANK=$NODE slot=$(($NUMA * 38))-$((NUMA * 38 + 37))
-        RANK=$(($RANK + 1))
-    done
-done >  ${RFPATH}
 
-LETKF_RFPATH=${CCS_JOB_ID}-letkf-rankfile
-AI_RFPATH=${CCS_JOB_ID}-ai-rankfile
-
-awk -v n=${num_proc_da} '
-NR <= n { print > "'"${LETKF_RFPATH}"'" }
-NR >  n { print > "'"${AI_RFPATH}"'" }
-' ${RFPATH}
-
-# MPI_RUN_ARGS="--mca rmaps_rank_file_physical true \
-# MPI_RUN_ARGS="--rankfile $RFPATH  \
-# LETKF_MPI_RUN_ARGS="--rankfile $LETKF_RFPATH  \
-# LETKF_MPI_RUN_ARGS="--rankfile $LETKF_RFPATH  \
-# LETKF_MPI_RUN_ARGS="--rankfile $RFPATH  \
 LETKF_MPI_RUN_ARGS="\
     --mca rmaps_rank_file_physical true \
     --mca grpcomm_direct_priority 100 \
@@ -45,9 +18,6 @@ LETKF_MPI_RUN_ARGS="\
     -x UCX_RNDV_THRESH=512K \
     -x BINDPROCNIC_NOSHOW=1"
 
-# AI_MPI_RUN_ARGS="--rankfile $AI_RFPATH  \
-# AI_MPI_RUN_ARGS="--rankfile $RFPATH  \
-    # --mca grpcomm_direct_priority 100 \
 AI_MPI_RUN_ARGS="--mca grpcomm_direct_priority 100 \
     --mca rmaps_rank_file_physical true \
     --mca coll_tuned_use_dynamic_rules true \
@@ -62,13 +32,11 @@ AI_MPI_RUN_ARGS="--mca grpcomm_direct_priority 100 \
     -x BINDPROCNIC_NOSHOW=1"
 
 if [[ "$ai_use_python" == "true" ]]; then
-    echo "mpirun -n $num_proc_da $LETKF_MPI_RUN_ARGS ./minidida.exe ./namelists.input : -n $num_proc_ai  $AI_MPI_RUN_ARGS /home/share/zhouyongxiao/miniconda3/envs/py310/bin/python ./$py_script $num_proc_da"
-    mpirun -n $num_proc_da $LETKF_MPI_RUN_ARGS ./minidida.exe ./namelists.input : -n $num_proc_ai  $AI_MPI_RUN_ARGS /home/share/zhouyongxiao/miniconda3/envs/py310/bin/python ./$py_script $num_proc_da
-    # mpirun -n $num_proc_da $LETKF_MPI_RUN_ARGS ./minidida.exe ./namelists.input : -n $num_proc_ai  $AI_MPI_RUN_ARGS ./empty.exe $num_proc_da
-    # mpirun -n $num_proc_da $LETKF_MPI_RUN_ARGS ./minidida.exe ./namelists.input
-    # mpirun -n $num_proc $LETKF_MPI_RUN_ARGS ./minidida.exe ./namelists.input
+    echo "mpirun -n $num_proc_da $LETKF_MPI_RUN_ARGS ./minidida.exe $num_proc_da : -n $num_proc_ai  $AI_MPI_RUN_ARGS python ./$py_script $num_proc_da"
+    mpirun -n $num_proc_da $LETKF_MPI_RUN_ARGS ./minidida.exe $num_proc_da : -n $num_proc_ai  $AI_MPI_RUN_ARGS python ./$py_script $num_proc_da
+    # mpirun -n $num_proc_da ./minidida.exe $num_proc_da : -n $num_proc_ai python ./$py_script $num_proc_da
 else
     echo "mpirun -n $num_proc $MPI_RUN_ARGS ./minidida.exe ./namelists.input"
-    mpirun -n $num_proc $MPI_RUN_ARGS ./minidida.exe ./namelists.input
+    # mpirun -n $num_proc $MPI_RUN_ARGS ./minidida.exe ./namelists.input
 fi
 

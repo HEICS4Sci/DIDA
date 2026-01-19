@@ -1,0 +1,3 @@
+export DIDA_PLATFORM=x86
+load_mpi_module
+# conda activate /home/thdida_group/thdida/data/qiansm/fengwu-env

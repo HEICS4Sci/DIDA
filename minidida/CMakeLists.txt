@@ -2,17 +2,12 @@ cmake_minimum_required(VERSION 3.0)
 
 project (minidida.exe C Fortran)
 
-message(STATUS "Configuring DIDA for platform ${DIDA_PLATFORM}")
+add_subdirectory(LIB/MCT)
+add_subdirectory(LIB/string)
 
-if (DIDA_PLATFORM STREQUAL "x86")
-    add_compile_definitions(DIDA_X86)
-    include(x86.cmake)
-elseif (DIDA_PLATFORM STREQUAL "kp")
-    add_compile_definitions(DIDA_KP)
-    include(kp.cmake)
-elseif (DIDA_PLATFORM STREQUAL "sw")
-    add_compile_definitions(DIDA_SW)
-    include(sw.cmake)
-else()
-    message(FATAL_ERROR "Unsupported DIDA_PLATFORM: ${DIDA_PLATFORM}")
-endif()
+include_directories(build/LIB/MCT)
+include_directories(build)
+
+add_executable(minidida.exe minidida_drive.F90)
+target_link_libraries(minidida.exe mct fortran_string)
+

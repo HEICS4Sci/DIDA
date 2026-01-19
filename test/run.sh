@@ -116,7 +116,7 @@ if (( $# == 2)); then
         mo_num=1
     fi
     node_num=`expr $num_proc / $ntasks_per_node + $mo_num`
-    echo "[INFO] $OMP_NUM_THREADS/proc, $ntasks_per_node procs/node, $node_num nodes"
+    echo "[INFO] $OMP_NUM_THREADS cores/proc, $ntasks_per_node procs/node, $node_num nodes"
     export ai_use_python=$ai_use_python
     export num_proc_ai=$num_proc_ai
     export num_proc_da=$num_proc_da

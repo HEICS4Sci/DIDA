@@ -1,8 +1,9 @@
-build
-.vscode
 **/__pycache__
 **/*.pyc
 **/*.mod
+**/*.exe
+build
+.vscode
 anal/vv/output/
 test/*
 !test/namelists

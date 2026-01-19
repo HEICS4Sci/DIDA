@@ -10,10 +10,7 @@ else
   DIDA_PLATFORM=${DIDA_PLATFORM:-}
 fi
 
-# 检查DIDA_PLATFORM是否定义且非空
-echo "Compile dida first before minidida!!!"
-
-source ../check.sh
+source ./check.sh
 
 if [[ "$DIDA_PLATFORM" == "x86" ]]; then
   export CC=mpiicc
@@ -24,10 +21,7 @@ elif [[ "$DIDA_PLATFORM" == "kp" ]]; then
   export CC=mpicc
   export CXX=mpicxx
   export FC=mpifort
-  # export FC=mpifort
-  # export FFLAGS="-fcheck=bounds -fopenmp"
   export FFLAGS="-fopenmp"
-  # export FFLAGS="-v -fopenmp"
 elif [[ "$DIDA_PLATFORM" == "sw" ]]; then
   export CC=mpicc
   export CXX=mpicxx
