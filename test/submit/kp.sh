@@ -4,6 +4,18 @@
 # source /work_ssd/software/HPCKit/latest/setvars.sh --use-bisheng --force
 #echo `/usr/bin/env`
 
+export OMP_PROC_BIND=close
+export OMP_PLACES=cores
+export OMP_MAX_ACTIVE_LEVELS=1
+export OMP_DYNAMIC=false
+export OMP_SCHEDULE=static
+export OMP_DISPLAY_AFFINITY=FALSE
+
+# export OMPI_MCA_rmaps_base_mapping_policy=numa      # 映射策略按 NUMA 节点
+# export OMPI_MCA_rmaps_base_ppr=1                    # 每个 NUMA 节点一个进程
+# export OMPI_MCA_hwloc_base_binding_policy=numa      # 绑定到 NUMA 节点
+export OMPI_MCA_rmaps_base_display_map=0            # 打印绑定信息
+
 ulimit -s unlimited
 ulimit -c unlimited
     

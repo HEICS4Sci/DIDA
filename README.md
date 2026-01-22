@@ -18,4 +18,5 @@
 ### Run
 1. 加载环境变量 source xx.souceme
 2. 进入执行目录 cd test
-3. 运行DIDA sh run.sh <work_dir> <namelist>
+3. 配置namelist,python版本需要修改my_test.py的集合数和同化周期数
+4. 运行DIDA sh run.sh <work_dir> <namelist>

@@ -50,7 +50,7 @@ def RouterInit(otherid: int, myMap: SegmentMap, myComm: MPI.Comm) -> Router:
         sbuf[MySegs:2*MySegs] = myMap.GSegLength
         sbuf[2*MySegs:3*MySegs] = myMap.GSegPE
 
-        print ("python set")
+        # print ("python set")
 
         total_len = 3*RemoteSegs
         st = 1

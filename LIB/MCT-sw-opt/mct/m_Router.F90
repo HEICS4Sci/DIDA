@@ -991,7 +991,7 @@
     allocate(RemoteSegLength(1:RemoteSegs))
     allocate(RemoteSegPe(1:RemoteSegs))
 
-    print *, "MapHandShake", RemoteRootID, RemoteSegs, Lid, MyGSegs
+    ! print *, "MapHandShake", RemoteRootID, RemoteSegs, Lid, MyGSegs
 
     if (Lid == 0) then
       allocate(MyMapInfo(1:3*MyGSegs))
@@ -1049,7 +1049,7 @@
       !call MPI_Wait(ireq, istat, ierr)
     end if
 
-    print *, "MapExchange", RemoteRootID, RemoteSegs, Lid
+    ! print *, "MapExchange", RemoteRootID, RemoteSegs, Lid
 
     call MPI_Barrier(mycomm, ierr)
 

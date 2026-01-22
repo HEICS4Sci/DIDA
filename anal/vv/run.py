@@ -28,8 +28,8 @@ def update_ini(ini_path, section, updates):
 if __name__ == "__main__":
     # please modify cases and pwdcase
     cases = ["zyx_16mem-4"]
-    cases = ["zyx_16mem"]
     cases = ["zyx_16mem_1"]
+    cases = ["zyx_16mem"]
     for case in cases:
         pwdcase = f"/home/export/online1/mdt00/shisuan/swthhpca/jxt/dida_2024_merge/test/{case}/"
         pwdcase = f"/home/export/online1/mdt00/shisuan/swthhpca/zyx/dida/test/{case}/"

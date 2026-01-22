@@ -89,6 +89,7 @@
     da_halo = 1
     da_batch_num = 1
     da_batch_large_matrix = .false.
+    da_collect_matrix = .true.
     gamma1 = 0
     gamma2 = 1
     alpha = 0.9

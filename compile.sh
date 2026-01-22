@@ -50,6 +50,7 @@ echo "FC=$FC"
 if [[ -d ${DIDAROOT}/$build_dir ]]; then
   cd ${DIDAROOT}/$build_dir
   make -j $threads
+
 else
 ### compile ######################################
   echo ' '

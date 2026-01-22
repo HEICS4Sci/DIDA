@@ -11,7 +11,7 @@ module da_namelist_mod
   ! integer :: num_lat=180
   ! integer :: da_in_seconds=10800
   ! integer :: da_start_time_array(5) = (/2019,6,7,0,0/)
-  
+
   !integer atm_num_lev
   !integer atm_ensemble
 
@@ -39,6 +39,7 @@ module da_namelist_mod
   integer :: da_halo = 3
   integer :: da_batch_num = 1
   logical :: da_batch_large_matrix = .false.
+  logical :: da_collect_matrix = .false.
   real(8) :: gamma1 = 0
   real(8) :: gamma2 = 1
   real(8) :: alpha = 0
@@ -52,18 +53,18 @@ module da_namelist_mod
   real(8) :: da_proc_p = 0.999
   integer :: ps_pos = 1
   integer :: computing_precision = 53
-  
+
   ! da_obs
   logical       :: if_regular
   integer       :: obs_hrz_interval_lon
   integer       :: obs_hrz_interval_lat
   integer       :: obs_vtc_interval
-  character(3)  :: obs_var_name(5) = ['','','','','']
+  character(3)  :: obs_var_name(5) = ['', '', '', '', '']
   integer       :: mpas_num_lev_start = 13
   integer       :: mpas_num_lev = 60
-  integer       :: onepoint_x=1
-  integer       :: onepoint_y=1
-  integer       :: onepoint_z=1
+  integer       :: onepoint_x = 1
+  integer       :: onepoint_y = 1
+  integer       :: onepoint_z = 1
   character(30) :: obs_sceneid
   logical       :: if_sparse   ! 是否稀疏化观测
   logical       :: if_aircar
@@ -79,12 +80,12 @@ module da_namelist_mod
   integer       :: obs_stat_interval_lon = 10
   integer       :: obs_stat_interval_lat = 10
   integer       :: obs_stat_interval_vertical = 4
-  character(256):: randn_filepath= 'N/A'
-  
+  character(256):: randn_filepath = 'N/A'
+
   namelist /namelist_da/ &
     da_loc_distance, da_vert_distance, da_inflation_factor, da_gc_enable, da_gc_enable_vertical, da_obs_order, &
     da_obs_dense, da_obs_sparse, da_polar_letkf_lat, da_block_interval, da_vertical_interval, &
-    da_block_overlap, da_halo, da_batch_num, da_batch_large_matrix, gamma1, gamma2, alpha, da_kernel, &
+    da_block_overlap, da_halo, da_batch_num, da_batch_large_matrix, da_collect_matrix, gamma1, gamma2, alpha, da_kernel, &
     da_conv_stride, da_pc_f, da_pc_p1, da_pc_p2, da_proc_f, da_proc_p, computing_precision
 
   namelist /namelist_obs/ &
@@ -99,12 +100,12 @@ contains
 
     character(*), intent(in) :: file_path
 
-    open(10, file=file_path, status='old')
-    rewind(10)
-    read(10, nml=namelist_da)
-    rewind(10)
-    read(10, nml=namelist_obs)
-    close(10)
+    open (10, file=file_path, status='old')
+    rewind (10)
+    read (10, nml=namelist_da)
+    rewind (10)
+    read (10, nml=namelist_obs)
+    close (10)
 
   end subroutine parse_namelist
 

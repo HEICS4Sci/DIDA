@@ -9,108 +9,108 @@
 
 module letkf_mod
 
-   use read_obs_mod
-   use pro_info
-   use flogger
-   ! use mpal
-   use string
+  use read_obs_mod
+  use pro_info
+  use flogger
+  ! use mpal
+  use string
 
-   use mpi
-   implicit none
+  use mpi
+  implicit none
 
-   private
+  private
 
 ! ens        : ensemble number
 ! nx, ny     : block size in a process, nx(lat), ny(lon) horizonal
 ! halo       : size of halo region
 ! n          : number of prognostic variables with level
-   integer :: letkf_rk
-   integer :: ens
-   integer :: nx, ny, nz, halo
-   integer :: n
+  integer :: letkf_rk
+  integer :: ens
+  integer :: nx, ny, nz, halo
+  integer :: n
 
 ! inflation_factor : inflation coefficient in computation
-   real(8) :: inflation_factor
+  real(8) :: inflation_factor
 
 ! local_dist : localization distances
-   real(8) :: local_dist
+  real(8) :: local_dist
 
 ! vert_dist : vertical localization distances
-   real(8) :: vert_dist
+  real(8) :: vert_dist
 
 ! pid      : process id
 ! global_b : start index of global grid block, x(latitude) and y(longitude)
 ! global_n : number of global grid blocks, x(latitude) and y(longitude)
 ! global_g : number of global grids, x(latitude) and y(longitude)
-   integer :: pid
-   integer :: global_bx, global_by
-   integer :: global_nx, global_ny
-   integer :: global_gx, global_gy
-   integer :: global_xst, global_yst
+  integer :: pid
+  integer :: global_bx, global_by
+  integer :: global_nx, global_ny
+  integer :: global_gx, global_gy
+  integer :: global_xst, global_yst
 
 ! south_n    : south direction processes
 ! north_n    : north direction processes
-   integer :: south_n, north_n
+  integer :: south_n, north_n
 
 ! obs_type_num : number of types of observations
 ! now in read_obs_mod.F90
 ! integer :: obs_type_num
 
-   type :: obs_latcircle
+  type :: obs_latcircle
 
-      integer :: east_n, west_n
+    integer :: east_n, west_n
 
-      ! obs_data : array of obs_struct (obs_type_num, -east_n: west_n)
-      type(obs_list), allocatable, dimension(:, :) :: obs_data
+    ! obs_data : array of obs_struct (obs_type_num, -east_n: west_n)
+    type(obs_list), allocatable, dimension(:, :) :: obs_data
 
-      ! neighbour_id : communication id (-east_n: west_n)
-      integer, allocatable, dimension(:) :: nid
+    ! neighbour_id : communication id (-east_n: west_n)
+    integer, allocatable, dimension(:) :: nid
 
-   end type
+  end type
 
 ! obs_lc : observation data in different lat circle (-north_n, south_n)
-   type(obs_latcircle), allocatable, dimension(:) :: obs_lc
-   type(obs_list) :: obs_ordered
+  type(obs_latcircle), allocatable, dimension(:) :: obs_lc
+  type(obs_list) :: obs_ordered
 
 ! gc_filter : whether we will use gc filter
-   logical :: gc_filter
+  logical :: gc_filter
 
-   logical :: gc_filter_vertical
+  logical :: gc_filter_vertical
 
-   logical :: obs_order
+  logical :: obs_order
 
 ! ps_indx : variable position in n
-   integer :: ps_indx
+  integer :: ps_indx
 
 ! obs_polar : discard obs in polar
-   real(8) :: obs_polar
+  real(8) :: obs_polar
 
 ! n_var :: number of da variables
-   integer :: n_var
+  integer :: n_var
 ! da_var_list (n_var): da variable name
-   character(len = 40),  dimension(20) :: da_var_list
+  character(len=40), dimension(20) :: da_var_list
 ! da_var_start(n_var): da variable start point in n dimension
 ! da_var_level(n_var): da variable level
-   integer :: da_var_start(20)
-   integer :: da_var_lev(20)
-   ayb_type :: da_lev_phs(40)
+  integer :: da_var_start(20)
+  integer :: da_var_lev(20)
+  ayb_type :: da_lev_phs(40)
 
 ! cube_n : letkf horizonal cube size
-   integer :: cube_n
+  integer :: cube_n
 ! cube_nz : letkf vertical cube size
-   integer :: cube_nz
+  integer :: cube_nz
 ! overlap : overlap of letkf cubes
-   integer :: overlap
+  integer :: overlap
 
 ! number of batches
-   integer :: batch_num
-   logical :: batch_large_matrix
+  integer :: batch_num
+  logical :: batch_large_matrix
 ! for analysis
-   real(8) :: nobsl_sum = 0.0
-   real(8) :: avg_nobsl = 0.0
-   integer(8) :: nobsl_sum_cnt = 0
+  real(8) :: nobsl_sum = 0.0
+  real(8) :: avg_nobsl = 0.0
+  integer(8) :: nobsl_sum_cnt = 0
 ! precision : computing precision in letkf core
-   integer :: precision
+  integer :: precision
 
 ! ! obs_info (obs_type_num)
 ! type(obs_information), allocatable, dimension(:) :: obs_info
@@ -160,120 +160,74 @@ module letkf_mod
 ! end type
 
 ! comm_letkf : communication group
-   integer :: comm_letkf
+  integer :: comm_letkf
 
 ! redis rc
-   ! type(c_ptr) :: letkf_rc
+  ! type(c_ptr) :: letkf_rc
 
-   public letkf_init, letkf_run
+  public letkf_init, letkf_run
 
 contains
 
 #define MAX_OBS 8192
 
-   subroutine letkf_run(ntimes, xb, axb, xa, axa)
-      ! ntimes : number of da time
-      integer, intent(in) :: ntimes
+  subroutine letkf_run(ntimes, xb, axb, xa, axa)
+    ! ntimes : number of da time
+    integer, intent(in) :: ntimes
 
-      ! xb  : background variation
-      ! axb : average background
+    ! xb  : background variation
+    ! axb : average background
 
-      xb_type,  intent(in) :: xb(ens, n, 1-halo:nx+halo, 1-halo:ny+halo)
-      axb_type, intent(in) :: axb(n, 1-halo:nx+halo, 1-halo:ny+halo)
+    xb_type, intent(in) :: xb(ens, n, 1 - halo:nx + halo, 1 - halo:ny + halo)
+    axb_type, intent(in) :: axb(n, 1 - halo:nx + halo, 1 - halo:ny + halo)
 
-      ! xb  : analyses variation
-      ! axb : average analyses
+    ! xb  : analyses variation
+    ! axb : average analyses
 
-      xb_type,  intent(out) :: xa(ens, n, 1-halo:nx+halo, 1-halo:ny+halo)
-      axb_type, intent(out) :: axa(n, 1-halo:nx+halo, 1-halo:ny+halo)
+    xb_type, intent(out) :: xa(ens, n, 1 - halo:nx + halo, 1 - halo:ny + halo)
+    axb_type, intent(out) :: axa(n, 1 - halo:nx + halo, 1 - halo:ny + halo)
 
-      integer :: i, j, k, indx
-      yb_type :: debug_sum
+    integer :: i, j, k, indx
+    yb_type :: debug_sum
 
-#if (DEBUG_BARRIER == 1)
-      integer :: ierr
-      call mpi_barrier(comm_letkf, ierr)
-#endif
+    integer :: ierr
 
-#if (DEBUG_PRINT == 1)
-      call log_notice("Letkf run start!")
-      !print *, "LETKF pid=", pid, ",nx=",nx,",ny=",ny,",nz=",nz,",n=",n,",halo=",halo,&
-      !   ",local_dist=",local_dist,",vert_dist=",vert_dist,",n_var=",n_var,",cube_n=",cube_n,",cube_nz=",cube_nz,&
-      !   ",global_bx=",global_bx,",global_by=",global_bx,",global_nx=",global_nx,",global_ny=",global_ny, &
-      !   ",global_gx=",global_gx,",global_gy=",global_gy,",south_n=",south_n,",north_n=",north_n
-      !print *,"local lat(1:10)=",grid_lat(1:10),"local lon(1:10)=",grid_lon(1:10),"global lat(1:10)=",grid_lat_global(1:10),"global lon(1:10)=",grid_lon_global(1:10)
-#endif
+    call log_notice("BEGIN: letkf_run")
+    call GPTLstart("letkf_run")
 
-#if (DEBUG == 1)
-      call GPTLstart("Letkf run")
-      call GPTLstart("Obslist generation")
-#endif
-      call gen_obs_struct(ntimes, xb, axb)
+    call log_notice("BEGIN: gen_obs_struct+comm_obs_data")
+    call GPTLstart("gen_obs_struct")
+    call gen_obs_struct(ntimes, xb, axb)
+    call GPTLstop("gen_obs_struct")
 
-#if (DEBUG_BARRIER == 1)
-      call mpi_barrier(comm_letkf, ierr)
-#endif
+    call GPTLstart("comm_obs_data")
+    call comm_obs_data(ntimes)
+    call GPTLstop("comm_obs_data")
+    call log_notice("END: gen_obs_struct+comm_obs_data")
 
-#if (DEBUG == 1)
-      call GPTLstop("Obslist generation")
-#endif
-
-#if (DEBUG == 1)
-      call GPTLstart("Communication and computation")
-      call GPTLstart("Obslist communication")
-#endif
-      call comm_obs_data(ntimes)
-      ! call comm_obslist()
-      ! call gen_obs_for_cpy()
-#if (DEBUG == 1)
-      call GPTLstop("Obslist communication")
-#endif
-
-#if (DEBUG_PRINT == 1)
-      call log_notice("Obslist generation & communication done!")
-#endif
-
-#if (DEBUG_BARRIER == 1)
-      call mpi_barrier(comm_letkf, ierr)
-#endif
-
-#if (DEBUG == 1)
-      call GPTLstart("Letkf compute")
-#endif
-      if (overlap == 0) then
-         if (vert_dist <= 0d0) then
-            print *, "use letkf_compute_nooverlap"
-            call letkf_compute_nooverlap(xb, axb, xa, axa)
-         else
-            !call log_error("currently letkf_compute_nooverlap_vertical is not batched")
-            call letkf_compute_nooverlap_vertical(xb, axb, xa, axa, ntimes)
-         end if
+    if (overlap == 0) then
+      if (vert_dist <= 0d0) then
+        call log_notice("BEGIN: letkf_compute_nooverlap")
+        call GPTLstart("letkf_compute_nooverlap")
+        call letkf_compute_nooverlap(xb, axb, xa, axa)
+        call log_notice("END: letkf_compute_nooverlap")
+        call GPTLstop("letkf_compute_nooverlap")
       else
-         call log_error("currently letkf_compute is not supported")
-         ! call letkf_compute(xb, axb, xa, axa)
+        call log_notice("BEGIN: letkf_compute_nooverlap_vertical")
+        call GPTLstart("letkf_compute_nooverlap_vertical")
+        call letkf_compute_nooverlap_vertical(xb, axb, xa, axa, ntimes)
+        call log_notice("END: letkf_compute_nooverlap_vertical")
+        call GPTLstop("letkf_compute_nooverlap_vertical")
       end if
-#if (DEBUG == 1)
-      call GPTLstop("Letkf compute")
-      call GPTLstop("Communication and computation")
-#endif
+    else
+      call log_error("currently letkf_compute is not supported")
+      ! call letkf_compute(xb, axb, xa, axa)
+    end if
 
-      !call letkf_final()
+    call log_notice("END: letkf_run")
+    call GPTLstop("letkf_run")
 
-#if (DEBUG_PRINT == 1)
-      call log_notice("Letkf run done!")
-#endif
-
-#if (DEBUG == 1)
-      call GPTLstop("Letkf run")
-      call GPTLpr(pid)
-      call GPTLpr_summary(comm_letkf)
-#endif
-
-#if (DEBUG_BARRIER == 1)
-      call mpi_barrier(comm_letkf, ierr)
-#endif
-
-   end subroutine
+  end subroutine
 #include "letkf_init.F90"
 
 #include "letkf_obs.F90"

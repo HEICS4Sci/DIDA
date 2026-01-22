@@ -76,7 +76,7 @@ subroutine gen_obs_struct(ntimes, xb, axb)
       ! grid_lon(1), grid_lon(ny+1)
 #if (DEBUG_PRINT == 1)
       call mpi_barrier(comm_letkf, ierr)
-      call log_notice("allocate obs struct done")
+      ! call log_notice("allocate obs struct done")
 #endif
    
       if (if_regular) then
@@ -97,7 +97,7 @@ subroutine gen_obs_struct(ntimes, xb, axb)
 
 #if (DEBUG_PRINT == 1)
       call mpi_barrier(comm_letkf, ierr)
-      call log_notice("obs read from redis done!")
+      ! call log_notice("obs read from redis done!")
 #endif
    
 

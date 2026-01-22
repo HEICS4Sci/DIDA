@@ -136,7 +136,7 @@ contains
       indx = indx + dnn_var_lev(i)
     end do
     ov_max = indx - 1
-    print *, "parallel init obs", dnn_var_name, num_ov, ov_start
+    ! print *, "parallel init obs", dnn_var_name, num_ov, ov_start
 
 
     if (if_regular) then
@@ -287,7 +287,7 @@ contains
       obsinfo%obs_varname(n) = obs_var_name(n)
     enddo
 
-    print *, "read_obs_init ", obsinfo%obs_nvar, obsinfo%obs_varname
+    ! print *, "read_obs_init ", obsinfo%obs_nvar, obsinfo%obs_varname
 
 #if (SINGLE_POINT == 0)
     obs_vertex_id(1) = obs_hrz_interval_lon-mod(lons-1,obs_hrz_interval_lon)+lons
@@ -711,7 +711,7 @@ contains
 
     obs_data_path = trim(obs_root_path) // date_char
 
-    call log_notice('obs_data:'//obs_data_path)
+    ! call log_notice('obs_data:'//obs_data_path)
     
     if (ntimes == 0) then
       allocate(src_data(num_lon,num_lat,ov_max))

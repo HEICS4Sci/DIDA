@@ -540,7 +540,7 @@
     ThisMCTWorld%idGprocid = ridGprocid
   endif
 
-  print *, "before MCT Bcast", ncomps, Gsize, myGid
+  ! print *, "before MCT Bcast", ncomps, Gsize, myGid
 
   if (myGid == 0) then
     do i = 1, Gsize-1

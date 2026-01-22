@@ -81,7 +81,7 @@ void ModuleCnnPredict(int *ens, int *lev, int *lat, int *lon, int *inx, float *i
 		out_val[i] = in_val[i];
 	}
 	
-	CNN_predict(in_val, N, C, H, W, out_val, indx);
+	// CNN_predict(in_val, N, C, H, W, out_val, indx);
 	/*
 	FILE *op;
 	char out_path[11] = "ino_";

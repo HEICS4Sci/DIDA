@@ -113,12 +113,12 @@ subroutine letkf_init(nx_in, ny_in, n_in, pid_in, &
    ! call mpal_init(precision)
 
 #if (DEBUG_PRINT == 1)
-   print *, "LETKF id", pid, "global_bx", global_bx, "global_by", global_by
-   print *, "LETKF id", pid, "global_nx", global_nx, "global_ny", global_ny
-   print *, "LETKF id", pid, "north_n", north_n, "south_n", south_n
-   do i = -north_n, south_n
-      print*, "LETKF id", pid, "lc_num", i, "west", obs_lc(i)%west_n, "east", obs_lc(i)%east_n
-   end do
+   ! print *, "LETKF id", pid, "global_bx", global_bx, "global_by", global_by
+   ! print *, "LETKF id", pid, "global_nx", global_nx, "global_ny", global_ny
+   ! print *, "LETKF id", pid, "north_n", north_n, "south_n", south_n
+   ! do i = -north_n, south_n
+   !    print*, "LETKF id", pid, "lc_num", i, "west", obs_lc(i)%west_n, "east", obs_lc(i)%east_n
+   ! end do
 #endif
 
 end subroutine

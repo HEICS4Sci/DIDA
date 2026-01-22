@@ -1,98 +1,122 @@
 program dida
 
-    use mpi
-    use coupler_config
-    use coupler_mod
-    use flogger
+  use mpi
+  use coupler_config
+  use coupler_mod
+  use flogger
+  ! use gmcore_mod
+  use da_mod
+  use da_parallel
+  use da_coupler
+  use cnn_coupler
+  use string
 
-    ! use gmcore_mod
+  implicit none
 
-    use da_mod
-    use da_parallel
-    use da_coupler
+  integer :: i, ierr
+  character(256) namelist_path_dida, namelist_path_ATM
+  real(8) :: t0, t1
+  real(8) :: t0_da, t1_da
+  real(8) :: elapsed
 
-    use cnn_coupler
+  call MPI_INIT(ierr)
+  call MPI_COMM_SIZE(MPI_COMM_WORLD, globalsize, ierr)
+  call MPI_COMM_RANK(MPI_COMM_WORLD, myglobalrank, ierr)
+  call GPTLinitialize()
 
-    implicit none
-
-    integer :: i, ierr
-    character(256) namelist_path_dida, namelist_path_ATM
-
-    call MPI_INIT(ierr)
-    call MPI_COMM_SIZE(MPI_COMM_WORLD, globalsize, ierr)
-    call MPI_COMM_RANK(MPI_COMM_WORLD, myglobalrank, ierr)
-    call GPTLinitialize()
-    call GPTLstart("total")
-    call log_notice("globalsize="//to_str(globalsize))
-    call log_notice("myglobalrank="//to_str(myglobalrank))
+  t0 = MPI_Wtime()
+  call GPTLstart("dida_init")
 
 #ifdef RSL_LOG
-    call rsl_error_dup1(myglobalrank)
+  call rsl_error_dup1(myglobalrank)
 #endif
 
-    call log_print_master("Start DIDA Program!")
-    call get_command_argument(1, namelist_path_dida)
-    call log_print_master("read namelist:"//trim(namelist_path_dida))
-    call init_coupler_config(namelist_path_dida)
-    call log_print_master("init_coupler_config done!")
-    call init_coupler()
-    call log_print_master("init_coupler done!")
+  call log_print_master("BEGIN: DIDA Program")
+  call get_command_argument(1, namelist_path_dida)
+  call log_print_master("read namelist:"//trim(namelist_path_dida))
+
+  call log_print_master("BEGIN: init_coupler_config")
+  call init_coupler_config(namelist_path_dida)
+  call log_print_master("END: init_coupler_config")
+
+  call log_print_master("BEGIN: init_coupler")
+  call init_coupler()
+  call log_print_master("END: init_coupler")
+
+  call GPTLstop("dida_init")
 
 #if defined ATM_COUPLING
-    call GPTLstart("atm total time")
-    do i = 0, atm_ensemble_group - 1
-        if (atm_gcolor(myglobalrank) .eq. i) then
-            call log_print_root("ATM MODEL BEGIN!")
-            print *, 'ATM disabled!!!'
-            ! call atm_init(namelist_path_dida, atm_groupmember%atm_subcomm, group_id=i)
-            ! call atm_run(atm_groupmember%atm_subcomm, group_id=i)
-            ! call atm_final()
-            call log_print_root("ATM MODEL END!")
-        end if
-    end do
-    call GPTLstop("atm total time")
+  call GPTLstart("atm total time")
+  do i = 0, atm_ensemble_group - 1
+    if (atm_gcolor(myglobalrank) .eq. i) then
+      call log_print_root("ATM MODEL BEGIN!")
+      print *, 'ATM disabled!!!'
+      ! call atm_init(namelist_path_dida, atm_groupmember%atm_subcomm, group_id=i)
+      ! call atm_run(atm_groupmember%atm_subcomm, group_id=i)
+      ! call atm_final()
+      call log_print_root("ATM MODEL END!")
+    end if
+  end do
+  call GPTLstop("atm total time")
 #endif
 
 #if defined DA_COUPLING
-    call GPTLstart("da total time")
-    if (atm_gcolor(cinfo%globalrank) .eq. DA_Color) then
-        call log_print_master("DA MODEL BEGIN!")
-        call init_da_parallel(namelist_path_dida, atm_groupmember%atm_subcomm)
-        call log_notice("2")
-        ! print *,'init_da_parallel sucess'
-        call init_da_coupler(atm_groupmember%atm_subcomm)
-        call log_notice("3")
-        call dafatm_coupling(atm_groupmember%atm_subcomm)
-        call log_print_master("DA MODEL END!")
-        ! call clean_da_coupler()
-    end if
-    call GPTLstop("da total time")
+  call GPTLstart("da")
+  t0_da = MPI_Wtime()
+  if (atm_gcolor(cinfo%globalrank) .eq. DA_Color) then
+    call GPTLstart("init_da_parallel+init_da_coupler")
+    call log_notice("BEGIN: init_da_parallel")
+    call init_da_parallel(namelist_path_dida, atm_groupmember%atm_subcomm)
+    call log_notice("END: init_da_parallel")
+
+    call log_notice("BEGIN: init_da_coupler")
+    call init_da_coupler(atm_groupmember%atm_subcomm)
+    call log_notice("END: init_da_coupler")
+    call GPTLstop("init_da_parallel+init_da_coupler")
+
+    call log_notice("BEGIN: dafatm_coupling")
+    call dafatm_coupling(atm_groupmember%atm_subcomm)
+    call log_notice("END: dafatm_coupling")
+  end if
+  t1_da = MPI_Wtime()
+  elapsed = t1_da - t0_da
+  if (rank == 0) then
+    write (*, '(A,F10.6)') 'da Elapsed time (s): ', elapsed
+  end if
+  call GPTLstop("da")
+  call GPTLpr(myglobalrank)
+  call GPTLpr_summary(atm_groupmember%atm_subcomm)
 #endif
 
-    if (.not. ai_use_python) then
-        if (atm_gcolor(cinfo%globalrank) .eq. CNN_Color .and. .not. ai_share_process) then
-            call cnn_init(atm_groupmember%atm_subcomm)
-            call cnn_run(atm_groupmember%atm_subcomm)
-            call cnn_final()
-        end if
-    else
-        if (atm_gcolor(cinfo%globalrank) .eq. DEFAULT_Color) then
-            call log_print_root("SOME NODES ARE FREE IN DEFAULE COMM!")
-            call Default_driver(atm_groupmember%atm_subcomm)
-            call clean_default_coupler()
-        end if
+  if (.not. ai_use_python) then
+    if (atm_gcolor(cinfo%globalrank) .eq. CNN_Color .and. .not. ai_share_process) then
+      call log_notice("BEGIN: cnn_init")
+      call cnn_init(atm_groupmember%atm_subcomm)
+      call log_notice("END: cnn_init")
+      call log_notice("BEGIN: cnn_run")
+      call cnn_run(atm_groupmember%atm_subcomm)
+      call log_notice("END: cnn_run")
+      call log_notice("BEGIN: cnn_final")
+      call cnn_final()
+      call log_notice("END: cnn_final")
     end if
+  else
+    if (atm_gcolor(cinfo%globalrank) .eq. DEFAULT_Color) then
+      call log_print_root("SOME NODES ARE FREE IN DEFAULE COMM!")
+      call Default_driver(atm_groupmember%atm_subcomm)
+      call clean_default_coupler()
+    end if
+  end if
+  t1 = MPI_Wtime()
 
-    call GPTLstop("total")
+  elapsed = t1 - t0
 
-    call GPTLpr(myglobalrank)
-    call log_notice("GPTL fin before")
-    !call GPTLpr_summary()
-    call log_notice("GPTL summary")
-    call GPTLfinalize()
-    call log_notice("after GPTL fin")
+  if (rank == 0) then
+    write (*, '(A,F10.6)') 'dida Elapsed time (s): ', elapsed
+  end if
 
-    call log_print_master("DIDA End!")
-    call MPI_Finalize(ierr)
+  call GPTLfinalize()
+  call log_print_master("END: DIDA Program")
+  call MPI_Finalize(ierr)
 
 END program
