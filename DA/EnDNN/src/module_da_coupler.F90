@@ -928,6 +928,9 @@ contains
               do iz = 1, dnn_max
                 debug_int = debug_int + 1
                 py_data(debug_int) = data_to_svr(mem_i, iz, iy, ix)
+                if (isnan(py_data(debug_int))) then
+                  call log_error("data_to_svr has nan!")
+                end if
               end do
             end do
           end do
@@ -1149,9 +1152,11 @@ contains
 
       if (da_nc_enabled) then
         call mpi_barrier(MPI_DA_GROUP, ierr)
+        call log_print_root("BEGIN: da_output_nc")
         call da_output_nc(myrank, MPI_DA_GROUP, yst, yed, xst, xed, obs_num_2d, obs_num_3d, d_var_name, &
                           curr_time_str, da_data_mean, result_data_mean, spread_b, spread_a)
         call mpi_barrier(MPI_DA_GROUP, ierr)
+        call log_print_root("END: da_output_nc")
         ! if (ts < 11) then
         !   if (mod(ts, 2) == 0) then
         !     call da_output_nc(myrank, MPI_DA_GROUP,yst, yed, xst, xed, obs_num_2d, obs_num_3d, d_var_name, &
@@ -1165,6 +1170,7 @@ contains
         !   end if
         ! end if
       else
+        call log_print_root("BEGIN: da_output_binary")
         !output to binary file
         debug_int = 0
         do j = 1, ny
@@ -1230,6 +1236,7 @@ contains
 
         !call da_output_redis(myrank, MPI_DA_GROUP,yst, yed, xst, xed, obs_num_2d, obs_num_3d, var_name_ordered, &
         ! curr_time_str, da_data_mean, result_data_mean, spread_b, spread_a)
+        call log_print_root("END: da_output_binary")
       end if
 
       call GPTLstop("letkf_output")

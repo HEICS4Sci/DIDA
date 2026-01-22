@@ -81,7 +81,7 @@ program dida
   t1_da = MPI_Wtime()
   elapsed = t1_da - t0_da
   if (rank == 0) then
-    write (*, '(A,F10.6)') 'da Elapsed time (s): ', elapsed
+    write (*, *) 'dida Elapsed time (s): ', elapsed
   end if
   call GPTLstop("da")
   call GPTLpr(myglobalrank)
@@ -112,7 +112,7 @@ program dida
   elapsed = t1 - t0
 
   if (rank == 0) then
-    write (*, '(A,F10.6)') 'dida Elapsed time (s): ', elapsed
+    write (*, *) 'dida Elapsed time (s): ', elapsed
   end if
 
   call GPTLfinalize()

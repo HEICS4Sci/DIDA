@@ -10,7 +10,7 @@
 ! obs_list   : a structure for observation data
 
 ! Without vertical localization
-subroutine letkf_compute_nooverlap(xb, axb, xa, axa)
+subroutine letkf_compute_nooverlap(xb, axb, xa, axa, ntimes)
   use string
 
   ! background
@@ -20,6 +20,7 @@ subroutine letkf_compute_nooverlap(xb, axb, xa, axa)
   xb_type, intent(out) :: xa(ens, n, 1 - halo:nx + halo, 1 - halo:ny + halo)
   axb_type, intent(out) :: axa(n, 1 - halo:nx + halo, 1 - halo:ny + halo)
 
+  integer, intent(in) :: ntimes
   ! yb       : objected observation variation
   ! ayb      : average objected observation
   ! dis      : y_o - ayb
@@ -54,7 +55,7 @@ subroutine letkf_compute_nooverlap(xb, axb, xa, axa)
   ! cube start index and end index
   integer :: si, sj, ei, ej
 
-  integer :: rk, ierr
+  integer :: rk
 #if (DEBUG == 1)
   integer :: debugi, debugj
   real(8) :: debug_sum
@@ -62,7 +63,31 @@ subroutine letkf_compute_nooverlap(xb, axb, xa, axa)
 #endif
   logical :: debug_print
 
+  integer, parameter :: max_collect_latlon = 2
+  integer :: collect_lat_num, collect_lon_num
+  logical :: at_north, at_south, at_equator
+  logical :: at_west, at_prime
+  logical :: collect_need_output
   yb_type :: evd_mat(ens, ens)
+  ! yb_type, allocatable, dimension(:, :) :: evd_mat
+  yb_type, allocatable, dimension(:, :, :, :) :: evd_mats
+  integer :: desc_unit = 101
+  integer :: ierr
+  character(len=256) :: desc_file
+
+  if (da_collect_matrix) then
+    collect_lat_num = min(max_collect_latlon, nx)
+    collect_lon_num = min(max_collect_latlon, ny)
+    ! allocate (evd_mat(ens, ens))
+    allocate (evd_mats(ens, ens, collect_lat_num, collect_lon_num))
+
+    at_north = (global_bx == 1)
+    at_equator = (global_bx == (global_nx/2))
+    at_south = (global_bx == global_nx)
+    at_west = (global_by == 1)
+    at_prime = (global_by == (global_ny/2))
+    collect_need_output = .false.
+  end if
 
   pflag = 0
   debug_print = .true.
@@ -100,8 +125,25 @@ subroutine letkf_compute_nooverlap(xb, axb, xa, axa)
         ! end do
         ! call letkf_core_half_batch(batch_cnt, batch_large_matrix, MAX_OBS, ens, nobsl(1:batch_cnt), yb, rdiaginv(:,1:batch_cnt), dis(:,1:batch_cnt), rloc(:,1:batch_cnt), trans(:,:,1:batch_cnt), overline_w(:,1:batch_cnt), inflation_factor, pflag)
       end if
-
       call GPTLstop("letkf_core")
+
+      if (da_collect_matrix) then
+        ! north + west/prime: collect upper left mats
+        if (at_north .and. (at_west .or. at_prime) .and. j <= collect_lat_num .and. i <= collect_lon_num) then
+          evd_mats(:, :, j, i) = evd_mat(:, :)
+          collect_need_output = .true.
+        end if
+        ! equator + west/prime: collect upper left mats
+        if (at_equator .and. (at_west .or. at_prime) .and. j <= collect_lat_num .and. i <= collect_lon_num) then
+          evd_mats(:, :, j, i) = evd_mat(:, :)
+          collect_need_output = .true.
+        end if
+        ! south: collect bottom left mats
+        if (at_south .and. (at_west .or. at_prime) .and. j >= (nx - collect_lat_num + 1) .and. i <= collect_lon_num) then
+          evd_mats(:, :, j - (nx - collect_lat_num), i) = evd_mat(:, :)
+          collect_need_output = .true.
+        end if
+      end if
 
 #if (DEBUG == 1)
       do debugi = 1, ens
@@ -132,6 +174,41 @@ subroutine letkf_compute_nooverlap(xb, axb, xa, axa)
       call GPTLstop("xb_2_xa")
     end do
   end do
+
+  if (da_collect_matrix) then
+    if (collect_need_output) then
+      open (10, &
+            file='step_'//to_str(ntimes)//'_rank_'//to_str(letkf_rk)//'.bin', &
+            access='direct', &
+            form='unformatted', &
+            status='replace', &
+            recl=collect_lat_num*collect_lon_num*ens*ens*yb_size)
+      write (10, rec=1) evd_mats
+      close (10)
+
+      desc_file = 'step_'//to_str(ntimes)//'_rank_'//to_str(letkf_rk)//'_desc.txt'
+      open (desc_unit, file=desc_file, status='replace', action='write', iostat=ierr)
+      if (ierr /= 0) then
+        print *, 'Error opening description file: ', desc_file
+      else
+        write (desc_unit, '(A,I0)') 'rank: ', letkf_rk
+        write (desc_unit, '(A,I0)') 'yb_size: ', yb_size
+        write (desc_unit, '(A,I0)') 'ens: ', ens
+        write (desc_unit, '(A,I0)') 'lat_points: ', nx
+        write (desc_unit, '(A,I0)') 'lon_points: ', ny
+        write (desc_unit, '(A,I0)') 'collect latitude num: ', collect_lat_num
+        write (desc_unit, '(A,I0)') 'collect longitude num: ', collect_lon_num
+        write (desc_unit, '(A,1X,L1)') 'at north:', at_north
+        write (desc_unit, '(A,1X,L1)') 'at south:', at_south
+        write (desc_unit, '(A,1X,L1)') 'at equator:', at_equator
+        write (desc_unit, '(A,1X,L1)') 'at west:', at_west
+        write (desc_unit, '(A,1X,L1)') 'at prime:', at_prime
+        close (desc_unit)
+      end if
+    end if
+    ! deallocate (evd_mat)
+    deallocate (evd_mats)
+  end if
 end subroutine
 
 ! use trans and overline_w to get analysis from background
@@ -273,7 +350,8 @@ subroutine letkf_compute_nooverlap_vertical(xb, axb, xa, axa, ntimes)
   logical :: at_north, at_south, at_equator
   logical :: at_west, at_prime
   logical :: collect_need_output
-  yb_type, allocatable, dimension(:, :) :: evd_mat
+  yb_type :: evd_mat(ens, ens)
+  ! yb_type, allocatable, dimension(:, :) :: evd_mat
   yb_type, allocatable, dimension(:, :, :, :) :: evd_mats
   integer :: desc_unit = 101
   integer :: ierr
@@ -282,7 +360,7 @@ subroutine letkf_compute_nooverlap_vertical(xb, axb, xa, axa, ntimes)
   if (da_collect_matrix) then
     collect_lat_num = min(max_collect_latlon, nx)
     collect_lon_num = min(max_collect_latlon, ny)
-    allocate (evd_mat(ens, ens))
+    ! allocate (evd_mat(ens, ens))
     allocate (evd_mats(ens, ens, collect_lat_num, collect_lon_num))
 
     at_north = (global_bx == 1)
@@ -373,7 +451,7 @@ subroutine letkf_compute_nooverlap_vertical(xb, axb, xa, axa, ntimes)
           end if
           ! south: collect bottom left mats
           if (at_south .and. (at_west .or. at_prime) .and. j >= (nx - collect_lat_num + 1) .and. i <= collect_lon_num) then
-            evd_mats(:, :, j, i) = evd_mat(:, :)
+            evd_mats(:, :, j - (nx - collect_lat_num), i) = evd_mat(:, :)
             collect_need_output = .true.
           end if
         end if
@@ -470,7 +548,7 @@ subroutine letkf_compute_nooverlap_vertical(xb, axb, xa, axa, ntimes)
         close (desc_unit)
       end if
     end if
-    deallocate (evd_mat)
+    ! deallocate (evd_mat)
     deallocate (evd_mats)
   end if
 

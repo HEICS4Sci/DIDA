@@ -209,7 +209,7 @@ contains
       if (vert_dist <= 0d0) then
         call log_notice("BEGIN: letkf_compute_nooverlap")
         call GPTLstart("letkf_compute_nooverlap")
-        call letkf_compute_nooverlap(xb, axb, xa, axa)
+        call letkf_compute_nooverlap(xb, axb, xa, axa, ntimes)
         call log_notice("END: letkf_compute_nooverlap")
         call GPTLstop("letkf_compute_nooverlap")
       else

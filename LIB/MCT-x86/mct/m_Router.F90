@@ -1036,7 +1036,7 @@
           ed = len_total
         end if
         call MPI_Send(MyMapInfo(st:ed), ed-st+1, MP_INTEGER8, RemoteRootID, 2000+othercomp+MyCompId+idtags-1, ThisMCTWorld%MCT_comm, ierr)
-        print *, "MapSend", st, ed
+        ! print *, "MapSend", st, ed
         st = ed + 1
         ed = st + lim - 1
       end do
