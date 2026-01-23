@@ -77,7 +77,7 @@
 
 &namelist_da
     da_loc_distance = 200.0
-    da_vert_distance = 0.3
+    da_vert_distance = -1
     da_inflation_factor = 1.4
     da_polar_letkf_lat = 90.0
     da_gc_enable = .true.

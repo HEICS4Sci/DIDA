@@ -169,7 +169,8 @@ module letkf_mod
 
 contains
 
-#define MAX_OBS 8192
+! #define MAX_OBS 81920
+#define MAX_OBS 102400
 
   subroutine letkf_run(ntimes, xb, axb, xa, axa)
     ! ntimes : number of da time

@@ -63,7 +63,7 @@ subroutine letkf_compute_nooverlap(xb, axb, xa, axa, ntimes)
 #endif
   logical :: debug_print
 
-  integer, parameter :: max_collect_latlon = 2
+  integer, parameter :: max_collect_latlon = 3
   integer :: collect_lat_num, collect_lon_num
   logical :: at_north, at_south, at_equator
   logical :: at_west, at_prime
@@ -111,6 +111,8 @@ subroutine letkf_compute_nooverlap(xb, axb, xa, axa, ntimes)
       call gen_yb_dis(sj, si, ej, ei, nobsl, yb, dis, rdiaginv, rloc, debug_print)
       call GPTLstop("gen_yb_dis")
 
+      ! call MPI_Barrier(comm_letkf, ierr)
+      ! call MPI_Abort(comm_letkf, 1, ierr)
       call GPTLstart("letkf_core")
       if (precision .ge. 52) then
                !!! only once, yb will change after this call
@@ -345,7 +347,7 @@ subroutine letkf_compute_nooverlap_vertical(xb, axb, xa, axa, ntimes)
   integer :: pflag
   integer :: debug_size
 
-  integer, parameter :: max_collect_latlon = 2
+  integer, parameter :: max_collect_latlon = 3
   integer :: collect_lat_num, collect_lon_num
   logical :: at_north, at_south, at_equator
   logical :: at_west, at_prime
@@ -424,8 +426,11 @@ subroutine letkf_compute_nooverlap_vertical(xb, axb, xa, axa, ntimes)
         center_k = (sk + ek)/2
 
         call GPTLstart("vertical_localization")
-        call vertical_localization(rloc_no_vertical, rloc, nobsl, alnp(center_k), obs_lnp(1:nobsl))
+        call vertical_localization(rloc_no_vertical, rloc, nobsl, alnp(center_k), obs_lnp(1:nobsl), center_k)
         call GPTLstop("vertical_localization")
+
+        ! call MPI_Barrier(comm_letkf, ierr)
+        ! call MPI_Abort(comm_letkf, 1, ierr)
 
         call GPTLstart("letkf_core")
         if (precision .ge. 52) then

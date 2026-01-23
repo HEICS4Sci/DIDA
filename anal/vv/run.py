@@ -36,6 +36,8 @@ if __name__ == "__main__":
     cases = ["collect_novert_16"]
     cases = ["collect_novert_153"]
     cases = ["collect_vert_153"]
+    cases = ["validate"]
+    cases = ["collect_novert_16-3"]
     for case in cases:
         pwdcase = f"/home/export/online1/mdt00/shisuan/swthhpca/jxt/dida_2024_merge/test/{case}/"
         pwdcase = f"/home/export/online1/mdt00/shisuan/swthhpca/zyx/dida/test/{case}/"

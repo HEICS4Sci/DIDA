@@ -45,6 +45,7 @@ module read_obs_mod
 
 contains
 
+  ! 观测排序:观测纬度从小到大排，纬度相同则经度从小到大排
   recursive subroutine QsortC(L,R,A)
     implicit none
     integer, intent(in) :: L, R
