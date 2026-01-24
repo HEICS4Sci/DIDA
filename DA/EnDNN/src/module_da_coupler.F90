@@ -560,41 +560,41 @@ contains
       !end do
 
       !call fiona_open_dataset('i0', file_paths=init_data_paths)
-      ! nc_data(:, :, :, :) = 0
-      do i = 1, nc_mem
+      nc_data(:, :, :, :) = 0
+      ! do i = 1, nc_mem
 
-        da_size = 4*dnn_max*num_lon*num_lat
+      !   da_size = 4*dnn_max*num_lon*num_lat
 
-        open (10, file=init_data_paths(i), access='direct', form='unformatted', status='old', recl=da_size)
-        read (10, rec=1) temp_data
-        nc_data(:, :, :, i) = temp_data(:, :, :)
-        close (10)
-        do is = 1, num_lon
-          do js = 1, num_lat
-            do ks = 1, dnn_max
-              if (isnan(temp_data(is, js, ks))) then
-                print *, nc_memst + i, "nc nan!!!"
-                stop
-              end if
-            end do
-          end do
-        end do
+      !   open (10, file=init_data_paths(i), access='direct', form='unformatted', status='old', recl=da_size)
+      !   read (10, rec=1) temp_data
+      !   nc_data(:, :, :, i) = temp_data(:, :, :)
+      !   close (10)
+      !   do is = 1, num_lon
+      !     do js = 1, num_lat
+      !       do ks = 1, dnn_max
+      !         if (isnan(temp_data(is, js, ks))) then
+      !           print *, nc_memst + i, "nc nan!!!"
+      !           stop
+      !         end if
+      !       end do
+      !     end do
+      !   end do
 
-        !     !call fiona_start_input('i0', file_idx=i)
+      !   !     !call fiona_start_input('i0', file_idx=i)
 
-        !     !is = 1; ie = num_lon
-        !     !js = 1; je = num_lat
-        !     !ks = 1; ke = num_lev
-        !     !nc_start = [is,js,ks]
-        !     !nc_count = [ie,je,ke]
+      !   !     !is = 1; ie = num_lon
+      !   !     !js = 1; je = num_lat
+      !   !     !ks = 1; ke = num_lev
+      !   !     !nc_start = [is,js,ks]
+      !   !     !nc_count = [ie,je,ke]
 
-        !     !call fiona_input('i0', 'phs', nc_data(is:ie,js:je,1,i), start=nc_start, count=nc_count)
-        !     !call fiona_input('i0', 'pt' , nc_data(is:ie,js:je,65+ks:65+ke,i), start=nc_start, count=nc_count)
-        !     !call fiona_input('i0', 'u_Agrid', nc_data(is:ie,js:je,1+ks:1+ke,i), start=nc_start, count=nc_count)
-        !     !call fiona_input('i0', 'v_Agrid', nc_data(is:ie,js:je,33+ks:33+ke,i), start=nc_start, count=nc_count)
-        !     !call fiona_end_input('i0')
+      !   !     !call fiona_input('i0', 'phs', nc_data(is:ie,js:je,1,i), start=nc_start, count=nc_count)
+      !   !     !call fiona_input('i0', 'pt' , nc_data(is:ie,js:je,65+ks:65+ke,i), start=nc_start, count=nc_count)
+      !   !     !call fiona_input('i0', 'u_Agrid', nc_data(is:ie,js:je,1+ks:1+ke,i), start=nc_start, count=nc_count)
+      !   !     !call fiona_input('i0', 'v_Agrid', nc_data(is:ie,js:je,33+ks:33+ke,i), start=nc_start, count=nc_count)
+      !   !     !call fiona_end_input('i0')
 
-      end do
+      ! end do
 
       ! print *, "nc_read_data", myrank, nc_data(1, 10, 1, 1), nc_data(1, 11, 1, 1), nc_data(1, 12, 1, 1), nc_data(1, 13, 1, 1)
 

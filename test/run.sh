@@ -95,8 +95,8 @@ if (( $# == 2)); then
     node_num=`expr $num_proc / $ntasks_per_node + $mo_num`
     echo "[INFO] $OMP_NUM_THREADS cores/proc, $ntasks_per_node procs/node, $node_num nodes"
 
-    dsub -q q_genuser -nn $node_num -rpn $ntasks_per_node -n $work_dir -x job -o log.out -e log.err ./$submit_script
-    # dsub -q q_qingh -nn $node_num -rpn $ntasks_per_node -n $work_dir -x job -o log.out -e log.err ./$submit_script
+    dsub -q q_genuser -nn $node_num -rpn $ntasks_per_node -n $work_dir -x job -o log.out -e log.err ./kp.sh
+    # dsub -q q_qingh -nn $node_num -rpn $ntasks_per_node -n $work_dir -x job -o log.out -e log.err ./kp.sh
   elif [[ "$DIDA_PLATFORM" == "sw" ]]; then
     cd $work_dir
     if [[ "$ai_use_python" == "true" ]]; then

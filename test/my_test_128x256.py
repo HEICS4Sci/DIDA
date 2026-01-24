@@ -1,3 +1,5 @@
+# 记得和25km对照改一下
+
 import argparse
 import os
 import torch

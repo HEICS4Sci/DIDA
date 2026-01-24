@@ -52,36 +52,6 @@ if group_rank % gather_cyc == 0:
     if total_num - group_rank < gather_cyc:
         inf_mem = total_num - group_rank
 
-model_checkpoint = os.path.join(
-    "../exptest/fengwu-lite", "configs", "checkpoint_withoutreplaybuff_1inp.pth"
-)
-mean_npy_path = "../exptest/fengwu-lite/configs/fengwu_mean.npy"
-std_npy_path = "../exptest/fengwu-lite/configs/fengwu_std.npy"
-# model = None
-model = LGUnet_all(
-    img_size=[721, 1440],
-    patch_size=[3, 2],
-    stride=[2, 2],
-    in_chans=69,
-    out_chans=138,
-    enc_depths=[2, 2, 2],
-    enc_heads=[3, 6, 6],
-    lg_depths=[4, 4, 4],
-    lg_heads=[6, 6, 6],
-    inchans_list=[4, 13, 13, 13, 13, 13],
-    outchans_list=[8, 26, 26, 26, 26, 26],
-    enc_dim=96,
-    embed_dim=1152,
-    window_size=[6, 12],
-    Weather_T=1,
-    drop_path=0.0,
-    use_checkpoint=True,
-    inp_length=1,
-    use_mlp=False,
-)
-mean = np.load(mean_npy_path)
-std = np.load(std_npy_path)
-
 
 def mct_init():
     print(
@@ -135,44 +105,15 @@ def denormalization(field, mean, std):
     return field * std + mean
 
 
-def run(recv_router, recv_vec, send_router, send_vec, iternum):
-    if iternum == 0:
-        if group_rank % gather_cyc == 0:
-            # print(model_checkpoint, flush=True)
-            if os.path.exists(model_checkpoint):
-                checkpoint_dict = torch.load(
-                    model_checkpoint, map_location=torch.device("cpu")
-                )
-            else:
-                # self.logger.info("checkpoint is not exist")
-                print("checkpoint is not exist")
-                checkpoint_dict = None
-            checkpoint_model = checkpoint_dict
-            # del checkpoint_dict['model']['max_logvar']
-            # del checkpoint_dict['model']['min_logvar']
-            new_state_dict = OrderedDict()
-            for k, v in checkpoint_model.items():
-                if "module" == k[:6]:
-                    name = k[7:]
-                else:
-                    name = k
-                new_state_dict[name] = v
-            # print(new_state_dict)
-            model.load_state_dict(new_state_dict)
-            device = "cpu"
-            model.to(device)
-            model.eval()
-            # mean = np.load(mean_npy_path)
-            # std = np.load(std_npy_path)
+def run(model, mean, std, recv_router, recv_vec, send_router, send_vec, iternum):
     new_comm.barrier()
-
     print(
-        f"[Fengwu] BEGIN: Fengwu<-LETKF, local_rank={new_comm_rank}",
+        f"[Fengwu] BEGIN: Fengwu<-LETKF, local_rank={new_comm_rank}, iter={iternum}",
         flush=True,
     )
     PyMCTRecv(recv_router, recv_vec)
     print(
-        f"[Fengwu] END: Fengwu<-LETKF, local_rank={new_comm_rank}",
+        f"[Fengwu] END: Fengwu<-LETKF, local_rank={new_comm_rank}, iter={iternum}",
         flush=True,
     )
 
@@ -197,7 +138,7 @@ def run(recv_router, recv_vec, send_router, send_vec, iternum):
 
             # Record the start time
             print(
-                f"[Fengwu] BEGIN: inference, local_rank={new_comm_rank}",
+                f"[Fengwu] BEGIN: inference, local_rank={new_comm_rank}, iter={iternum}",
                 flush=True,
             )
             start_time = time.perf_counter()
@@ -206,7 +147,7 @@ def run(recv_router, recv_vec, send_router, send_vec, iternum):
             # Record the end time
             end_time = time.perf_counter()
             print(
-                f"[Fengwu] END: inference, local_rank={new_comm_rank}, elapsed {end_time - start_time:.6f} s",
+                f"[Fengwu] END: inference, local_rank={new_comm_rank}, iter={iternum}, elapsed {end_time - start_time:.6f} s",
                 flush=True,
             )
             tmp_result = opt[:, :69].detach().numpy()
@@ -215,7 +156,7 @@ def run(recv_router, recv_vec, send_router, send_vec, iternum):
             has_nan = np.isnan(tmp_result).any()
             if has_nan:
                 print(
-                    f"[Fengwu] Error: nan!!! local_rank={new_comm_rank}",
+                    f"[Fengwu] Error: nan!!! local_rank={new_comm_rank}, iter={iternum}",
                     flush=True,
                 )
 
@@ -232,14 +173,14 @@ def run(recv_router, recv_vec, send_router, send_vec, iternum):
         send_vec.importRAttr("val", result)
 
     print(
-        f"[Fengwu] BEGIN: Fengwu->LETKF, local_rank={new_comm_rank}",
+        f"[Fengwu] BEGIN: Fengwu->LETKF, local_rank={new_comm_rank}, iter={iternum}",
         flush=True,
     )
     start_time = time.perf_counter()
     PyMCTSend(send_router, send_vec)
     end_time = time.perf_counter()
     print(
-        f"[Fengwu] END: Fengwu->LETKF, local_rank={new_comm_rank},  elapsed {end_time - start_time:.6f} s",
+        f"[Fengwu] END: Fengwu->LETKF, local_rank={new_comm_rank}, iter={iternum}, elapsed {end_time - start_time:.6f} s",
         flush=True,
     )
 
@@ -258,15 +199,85 @@ def run(recv_router, recv_vec, send_router, send_vec, iternum):
     # np.save('output.npy', opt)
 
 
+def model_init():
+    print(
+        f"[Fengwu] BEGIN: model_init, local_rank={new_comm_rank}",
+        flush=True,
+    )
+    model_checkpoint = os.path.join(
+        "../exptest/fengwu-lite", "configs", "checkpoint_withoutreplaybuff_1inp.pth"
+    )
+    mean_npy_path = "../exptest/fengwu-lite/configs/fengwu_mean.npy"
+    std_npy_path = "../exptest/fengwu-lite/configs/fengwu_std.npy"
+    model = LGUnet_all(
+        img_size=[721, 1440],
+        patch_size=[3, 2],
+        stride=[2, 2],
+        in_chans=69,
+        out_chans=138,
+        enc_depths=[2, 2, 2],
+        enc_heads=[3, 6, 6],
+        lg_depths=[4, 4, 4],
+        lg_heads=[6, 6, 6],
+        inchans_list=[4, 13, 13, 13, 13, 13],
+        outchans_list=[8, 26, 26, 26, 26, 26],
+        enc_dim=96,
+        embed_dim=1152,
+        window_size=[6, 12],
+        Weather_T=1,
+        drop_path=0.0,
+        use_checkpoint=True,
+        inp_length=1,
+        use_mlp=False,
+    )
+    mean = np.load(mean_npy_path)
+    std = np.load(std_npy_path)
+
+    if group_rank % gather_cyc == 0:
+        # print(model_checkpoint, flush=True)
+        if os.path.exists(model_checkpoint):
+            checkpoint_dict = torch.load(
+                model_checkpoint, map_location=torch.device("cpu")
+            )
+        else:
+            # self.logger.info("checkpoint is not exist")
+            print("checkpoint is not exist")
+            checkpoint_dict = None
+        checkpoint_model = checkpoint_dict
+        # del checkpoint_dict['model']['max_logvar']
+        # del checkpoint_dict['model']['min_logvar']
+        new_state_dict = OrderedDict()
+        for k, v in checkpoint_model.items():
+            if "module" == k[:6]:
+                name = k[7:]
+            else:
+                name = k
+            new_state_dict[name] = v
+        # print(new_state_dict)
+        model.load_state_dict(new_state_dict)
+        device = "cpu"
+        model.to(device)
+        model.eval()
+    print(
+        f"[Fengwu] END: model_init, local_rank={new_comm_rank}",
+        flush=True,
+    )
+    return model, mean, std
+
+
 def main():
     recv_router, recv_vec, send_router, send_vec = mct_init()
+    model, mean, std = model_init()
     for x in range(num_cycles):
         run(
-            iternum=x,
+            model=model,
+            mean=mean,
+            std=std,
             recv_router=recv_router,
             recv_vec=recv_vec,
             send_router=send_router,
             send_vec=send_vec,
+            iternum=x,
         )
 
 
