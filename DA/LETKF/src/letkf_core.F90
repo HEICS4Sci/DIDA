@@ -89,7 +89,7 @@ subroutine letkf_core(nanals, nobsl, hxens_in, rdiaginv, dep, rloc, trans, overl
   acc_tile = get_tile(nobsl, nanals*yb_size)
   !$acc PARALLEL LOOP TILE(acc_tile) COPYIN(hxens_in(*,nob)) COPYOUT(hxens(*,nob)) COPYIN(rdiaginv,rloc,nobsl,nanals,acc_tile) COPYOUT(rrloc)
 #else
-  !$omp PARALLEL DO
+  !!$omp PARALLEL DO
 #endif
   do nob = 1, nobsl
     rrloc(nob) = rdiaginv(nob)*rloc(nob)
@@ -100,7 +100,7 @@ subroutine letkf_core(nanals, nobsl, hxens_in, rdiaginv, dep, rloc, trans, overl
   !$acc END PARALLEL LOOP
   !$acc SCHEDYIELD
 #else
-  !$omp END PARALLEL DO
+  !!$omp END PARALLEL DO
 #endif
   call GPTLstop("Yb'*sqrt(R^-1)")
 
@@ -211,7 +211,7 @@ subroutine letkf_core(nanals, nobsl, hxens_in, rdiaginv, dep, rloc, trans, overl
   acc_tile = get_tile(nobsl, nanals*yb_size)
   !$acc PARALLEL LOOP TILE(acc_tile) COPY(hxens(*, nob)) COPYIN(rrloc(nob),nobsl,nanals,acc_tile)
 #else
-  !$omp parallel do
+  !!$omp PARALLEL DO
 #endif
   do nob = 1, nobsl
     hxens(1:nanals, nob) = hxens(1:nanals, nob)*rrloc(nob)
@@ -220,7 +220,7 @@ subroutine letkf_core(nanals, nobsl, hxens_in, rdiaginv, dep, rloc, trans, overl
   !$acc END PARALLEL LOOP
   !$acc SCHEDYIELD
 #else
-  !$omp end parallel do
+  !!$omp END PARALLEL DO
 #endif
   call GPTLstop("Yb'*R^-1")
 
