@@ -1,3 +1,222 @@
+subroutine obs_interpolation_3d_2(xb, axb, ph, obs_d, obs_vid, obs_i, t1, t2)
+
+   xb_type, intent(in) :: xb(1:ens, 1:n, 2, 2)
+   axb_type,intent(in) :: axb(1:n, 2, 2)
+
+   ayb_type, intent(in):: ph(1:nz+1)
+
+   type(obs_list), intent(inout) :: obs_d
+   integer, intent(in) :: obs_vid(n_var)
+   integer, intent(in) :: obs_i
+   real(8), intent(in) :: t1, t2
+
+   yb_type :: r1, r2, r3, r4
+   real(8) :: t3
+
+   integer :: i, j, k, l, tl
+
+   integer :: ph_pos(obs_d%obs_nz)
+
+   j = 1
+   do i = 1, obs_d%obs_nz
+      ! print*, "obs_d%ph(i, obs_i)=", obs_d%ph(i, obs_i)
+      do while (j <= nz .and. obs_d%ph(i, obs_i) > ph(j))
+         ! print*, "obs_d%ph(i, obs_i)=", obs_d%ph(i, obs_i)
+         ! print*, "ph(j)=", ph(j)
+         j = j + 1
+      end do
+      ph_pos(i) = j - 1
+#if (DEBUG == 1)
+      if (j > nz) then
+         ! if (pid == 0) then
+         ! print *, "LETKF haha", obs_d%ph(i, obs_i)
+         ! do j = 1, nz
+         !     print 123, ph(k, j)
+         ! end do
+         ! print *, " "
+         ! end if
+         !call log_error("Outside interpolation!")
+      end if
+#endif
+   end do
+
+123 FORMAT(F20.3, $)
+
+   !tmp = 0
+   do l = 1, obs_d%obs_nz
+      do k = 1, obs_d%obs_nvar
+         if (da_var_lev(obs_vid(k)) > 1 ) then 
+            ! t3 = (log(ph(ph_pos(l)+1)) - log(obs_d%ph(l, obs_i)) ) &
+            ! / (log(ph(ph_pos(l)+1)) - log(ph(ph_pos(l))))
+            ! print*, "phs_pos=", ph_pos(l), ", t3=",t3    ! zzz 放在if外面会导致ph_pos==0，导致ph下越界 2026.01.13 in c2
+            do i = 1, ens
+               if (ph_pos(l) >= 1 .and. ph_pos(l) < nz) then
+                  t3 = (log(ph(ph_pos(l)+1)) - log(obs_d%ph(l, obs_i)) ) &
+                  / (log(ph(ph_pos(l)+1)) - log(ph(ph_pos(l))))   ! zzz 增加，把t3从if外，移动到了if内，避免数组越界 2026.01.13 in c2
+                  tl = da_var_start(obs_vid(k)) + ph_pos(l) - 1
+                  r1 = (xb(i, tl, 1, 1) + axb(tl, 1, 1)) * t1 + &
+                     (xb(i, tl, 2, 1) + axb(tl, 2, 1)) * (1 - t1)
+                  r2 = (xb(i, tl, 1, 2) + axb(tl, 1, 2)) * t1 + &
+                     (xb(i, tl, 2, 2) + axb(tl, 2, 2)) * (1 - t1)
+                  r3 = (xb(i, tl+1, 1, 1) + axb(tl+1, 1, 1)) * t1 + &
+                     (xb(i, tl+1, 2, 1) + axb(tl+1, 2, 1)) * (1 - t1)
+                  r4 = (xb(i, tl+1, 1, 2) + axb(tl+1, 1, 2)) * t1 + &
+                     (xb(i, tl+1, 2, 2) + axb(tl+1, 2, 2)) * (1 - t1)
+                  r1 = r1 * t2 + r2 * (1 - t2)
+                  r3 = r3 * t2 + r4 * (1 - t2)
+                  obs_d%pro_yb(i, k, l, obs_i) = r1 * t3 + r3 * (1 - t3)
+                  
+                  ! print *, "t1=", t1, ",t2=",t2,",t3=",t3,",xb=",xb(i,tl:tl+1,1:2,1:2)+axb(tl:tl+1,1:2,1:2),",pro=",obs_d%pro_yb(i, k, l, obs_i)
+                  
+                  ! if (pid == 0 .and. obs_d%pro_yb(i, k, l, obs_i) == 0.0) then
+                  !     print *, "LETKF id: ", pid, obs_vid(k), tl
+                  !     print *, t1, t2, t3
+                  !     print *, xb(i, :, 1: 2, 1: 2)
+                  !     call log_error("0 obs")
+                  ! end if
+               else
+                  if (ph_pos(l) == 0) then
+                     tl = da_var_start(obs_vid(k))
+                  else
+                     tl = da_var_start(obs_vid(k)) + nz - 1
+                  end if
+                  r1 = (xb(i, tl, 1, 1) + axb(tl, 1, 1)) * t1 + &
+                     (xb(i, tl, 2, 1) + axb(tl, 2, 1)) * (1 - t1)
+                  r2 = (xb(i, tl, 1, 2) + axb(tl, 1, 2)) * t1 + &
+                     (xb(i, tl, 2, 2) + axb(tl, 2, 2)) * (1 - t1)
+                  obs_d%pro_yb(i, k, l, obs_i) = r1 * t2 + r2 * (1 - t2)
+                  ! if (pid == 0 .and. obs_d%pro_yb(i, k, l, obs_i) == 0.0) then
+                  !     print *, "LETKF id: ", pid, obs_vid(k), tl, "pos", ph_pos(i, l), "n", n
+                  !     print *, xb(1, 1, 1:2, 1:2)
+                  !     print *, xb(1, 2:33, 1:2, 1:2)
+                  !     print *, xb(1, 33:55, 1:2, 1:2)
+                  !     print *, xb(1, 56:97, 1:2, 1:2)
+                  !     call log_error("0 obs2")
+                  ! end if
+               end if
+            end do
+         else
+            tl = da_var_start(obs_vid(k))
+            !tmp = tmp + 1
+            do i = 1, ens
+               r1 = (xb(i, tl, 1, 1) + axb(tl, 1, 1)) * t1 + &
+                  (xb(i, tl, 2, 1) + axb(tl, 2, 1)) * (1 - t1)
+               r2 = (xb(i, tl, 1, 2) + axb(tl, 1, 2)) * t1 + &
+                  (xb(i, tl, 2, 2) + axb(tl, 2, 2)) * (1 - t1)
+               obs_d%pro_yb(i, k, l, obs_i) = r1 * t2 + r2 * (1 - t2)
+
+               ! if (pid == 0 .and. obs_d%pro_yb(i, k, l, obs_i) == 0.0) then
+               !     print *, "LETKF id: ", pid, obs_vid(k), tl
+               !     call log_error("0 obs3")
+               ! end if
+            end do
+         end if
+      end do
+   end do
+
+end subroutine
+
+subroutine ps2ph_3d_interp(ps, aps, ph, t1, t2)
+
+   use da_vert_coord_mod
+
+   xb_type, intent(in) :: ps(ens, 1, 2, 2)
+   axb_type,intent(in) :: aps(1, 2, 2)
+   ayb_type, intent(out) :: ph(ens, nz+1)
+   real(8), intent(in) :: t1, t2
+
+   axb_type :: ps_tmp(ens)
+   axb_type :: r1, r2
+   axb_type :: ph_lev(ens, nz+1)
+
+   integer :: i, j
+
+   do i = 1, ens
+      r1 = (ps(i, 1, 1, 1) + aps(1, 1, 1))* t1 + &
+         (ps(i, 1, 2, 1) + aps(1, 2, 1)) * (1 - t1)
+      r2 = (ps(i, 1, 1, 2) + aps(1, 1, 2))* t1 + &
+         (ps(i, 1, 2, 2) + aps(1, 2, 2)) * (1 - t1)
+      ps_tmp(i) = r1 * t2 + r2 * (1 - t2)
+   end do
+   !if (pid == 0) print *, pid, "haha, begin calc_ph_lev"
+   do i = 1, nz + 1
+      do j = 1, ens
+         ph_lev(j, i) = da_vert_coord_calc_ph_lev(i, ps_tmp(j))
+      end do
+   end do
+   !if (pid == 0) print *, pid, "haha, done calc_ph_lev"
+   do i = 1, nz
+      do j = 1, ens
+         ph(j, i) = 0.5d0 * (ph_lev(j, i) + ph_lev(j, i+1))
+      end do
+   end do
+   ph(:, nz+1) = ph(:, nz)
+
+end subroutine
+
+! subroutine ps2lnp(ps, aps, lnp)
+
+!     use da_vert_coord_mod
+
+!     xb_type, intent(in) :: ps(ens, nz)
+!     axb_type,intent(in) :: aps(nz)
+!     ayb_type, intent(out) :: lnp(ens, nz)
+
+!     axb_type :: ps_tmp(ens)
+
+!     axb_type :: ph_lev(ens, nz+1)
+
+!     integer :: i, j
+
+!     do i = 1, nz
+!         do j = 1, ens
+!             ps_tmp(i) = ps(j, i) + aps(i)
+!         end do
+!     end do
+
+!     do i = 1, nz + 1
+!         do j = 1, ens
+!             ph_lev(j, i) = da_vert_coord_calc_ph_lev(i, ps_tmp(j))
+!         end do
+!     end do
+!     do i = 1, nz
+!         do j = 1, ens
+!             lnp(j, i) = 0.5d0 * (ph_lev(j, i) + ph_lev(j, i+1))
+!             lnp(j, i) = log(lnp(j, i))
+!         end do
+!     end do
+!     !lnp(:, nz+1) = lnp(:, nz)
+
+! end subroutine
+
+!aps没有用到，删除了第一个传参 by zzz 2026.01.13 in c2
+!subroutine ps2alnp(aps, alnp)
+subroutine ps2alnp(alnp)
+   use da_vert_coord_mod
+
+   !axb_type, intent(in) :: aps !同时注释了aps的定义 by zzz 2026.01.13 in c2
+   !ayb_type, intent(out) :: alnp(nz)! by zzz 2026.01.13 in c2
+   ayb_type, intent(out) :: alnp(nz+1)
+   axb_type :: ph_lev(nz+1)
+
+   integer :: i
+
+   !do i = 1, nz
+   !   ph_lev(i) = da_vert_coord_calc_ph_lev(i, aps)
+   !end do
+   !do i = 1, nz! by zzz 2026.01.13 in c2
+   do i = 1, nz+1
+      ph_lev(i) = da_lev_phs(i)
+   end do
+ !do i = 1, nz ! by zzz 2026.01.13 in c2  
+   do i = 1, nz+1
+   !   alnp(i) = 0.5d0 * (ph_lev(i) + ph_lev(i+1))
+      alnp(i) = ph_lev(i)
+      alnp(i) = log(alnp(i))
+   end do
+
+end subroutine
+
 ! observation make
 
 ! subroutine obs_get_ndist(ndist)
@@ -229,222 +448,3 @@
 !     end do
 
 ! end subroutine
-
-subroutine obs_interpolation_3d_2(xb, axb, ph, obs_d, obs_vid, obs_i, t1, t2)
-
-   xb_type, intent(in) :: xb(1:ens, 1:n, 2, 2)
-   axb_type,intent(in) :: axb(1:n, 2, 2)
-
-   ayb_type, intent(in):: ph(1:nz+1)
-
-   type(obs_list), intent(inout) :: obs_d
-   integer, intent(in) :: obs_vid(n_var)
-   integer, intent(in) :: obs_i
-   real(8), intent(in) :: t1, t2
-
-   yb_type :: r1, r2, r3, r4
-   real(8) :: t3
-
-   integer :: i, j, k, l, tl
-
-   integer :: ph_pos(obs_d%obs_nz)
-
-   j = 1
-   do i = 1, obs_d%obs_nz
-      ! print*, "obs_d%ph(i, obs_i)=", obs_d%ph(i, obs_i)
-      do while (j <= nz .and. obs_d%ph(i, obs_i) > ph(j))
-         ! print*, "obs_d%ph(i, obs_i)=", obs_d%ph(i, obs_i)
-         ! print*, "ph(j)=", ph(j)
-         j = j + 1
-      end do
-      ph_pos(i) = j - 1
-#if (DEBUG == 1)
-      if (j > nz) then
-         ! if (pid == 0) then
-         ! print *, "LETKF haha", obs_d%ph(i, obs_i)
-         ! do j = 1, nz
-         !     print 123, ph(k, j)
-         ! end do
-         ! print *, " "
-         ! end if
-         !call log_error("Outside interpolation!")
-      end if
-#endif
-   end do
-
-123 FORMAT(F20.3, $)
-
-   !tmp = 0
-   do l = 1, obs_d%obs_nz
-      do k = 1, obs_d%obs_nvar
-         if (da_var_lev(obs_vid(k)) > 1 ) then 
-            ! t3 = (log(ph(ph_pos(l)+1)) - log(obs_d%ph(l, obs_i)) ) &
-            ! / (log(ph(ph_pos(l)+1)) - log(ph(ph_pos(l))))
-            ! print*, "phs_pos=", ph_pos(l), ", t3=",t3    ! zzz 放在if外面会导致ph_pos==0，导致ph下越界 2026.01.13 in c2
-            do i = 1, ens
-               if (ph_pos(l) >= 1 .and. ph_pos(l) < nz) then
-                  t3 = (log(ph(ph_pos(l)+1)) - log(obs_d%ph(l, obs_i)) ) &
-                  / (log(ph(ph_pos(l)+1)) - log(ph(ph_pos(l))))   ! zzz 增加，把t3从if外，移动到了if内，避免数组越界 2026.01.13 in c2
-                  tl = da_var_start(obs_vid(k)) + ph_pos(l) - 1
-                  r1 = (xb(i, tl, 1, 1) + axb(tl, 1, 1)) * t1 + &
-                     (xb(i, tl, 2, 1) + axb(tl, 2, 1)) * (1 - t1)
-                  r2 = (xb(i, tl, 1, 2) + axb(tl, 1, 2)) * t1 + &
-                     (xb(i, tl, 2, 2) + axb(tl, 2, 2)) * (1 - t1)
-                  r3 = (xb(i, tl+1, 1, 1) + axb(tl+1, 1, 1)) * t1 + &
-                     (xb(i, tl+1, 2, 1) + axb(tl+1, 2, 1)) * (1 - t1)
-                  r4 = (xb(i, tl+1, 1, 2) + axb(tl+1, 1, 2)) * t1 + &
-                     (xb(i, tl+1, 2, 2) + axb(tl+1, 2, 2)) * (1 - t1)
-                  r1 = r1 * t2 + r2 * (1 - t2)
-                  r3 = r3 * t2 + r4 * (1 - t2)
-                  obs_d%pro_yb(i, k, l, obs_i) = r1 * t3 + r3 * (1 - t3)
-                  
-                  ! print *, "t1=", t1, ",t2=",t2,",t3=",t3,",xb=",xb(i,tl:tl+1,1:2,1:2)+axb(tl:tl+1,1:2,1:2),",pro=",obs_d%pro_yb(i, k, l, obs_i)
-                  
-                  ! if (pid == 0 .and. obs_d%pro_yb(i, k, l, obs_i) == 0.0) then
-                  !     print *, "LETKF id: ", pid, obs_vid(k), tl
-                  !     print *, t1, t2, t3
-                  !     print *, xb(i, :, 1: 2, 1: 2)
-                  !     call log_error("0 obs")
-                  ! end if
-               else
-                  if (ph_pos(l) == 0) then
-                     tl = da_var_start(obs_vid(k))
-                  else
-                     tl = da_var_start(obs_vid(k)) + nz - 1
-                  end if
-                  r1 = (xb(i, tl, 1, 1) + axb(tl, 1, 1)) * t1 + &
-                     (xb(i, tl, 2, 1) + axb(tl, 2, 1)) * (1 - t1)
-                  r2 = (xb(i, tl, 1, 2) + axb(tl, 1, 2)) * t1 + &
-                     (xb(i, tl, 2, 2) + axb(tl, 2, 2)) * (1 - t1)
-                  obs_d%pro_yb(i, k, l, obs_i) = r1 * t2 + r2 * (1 - t2)
-                  ! if (pid == 0 .and. obs_d%pro_yb(i, k, l, obs_i) == 0.0) then
-                  !     print *, "LETKF id: ", pid, obs_vid(k), tl, "pos", ph_pos(i, l), "n", n
-                  !     print *, xb(1, 1, 1:2, 1:2)
-                  !     print *, xb(1, 2:33, 1:2, 1:2)
-                  !     print *, xb(1, 33:55, 1:2, 1:2)
-                  !     print *, xb(1, 56:97, 1:2, 1:2)
-                  !     call log_error("0 obs2")
-                  ! end if
-               end if
-            end do
-         else
-            tl = da_var_start(obs_vid(k))
-            !tmp = tmp + 1
-            do i = 1, ens
-               r1 = (xb(i, tl, 1, 1) + axb(tl, 1, 1)) * t1 + &
-                  (xb(i, tl, 2, 1) + axb(tl, 2, 1)) * (1 - t1)
-               r2 = (xb(i, tl, 1, 2) + axb(tl, 1, 2)) * t1 + &
-                  (xb(i, tl, 2, 2) + axb(tl, 2, 2)) * (1 - t1)
-               obs_d%pro_yb(i, k, l, obs_i) = r1 * t2 + r2 * (1 - t2)
-
-               ! if (pid == 0 .and. obs_d%pro_yb(i, k, l, obs_i) == 0.0) then
-               !     print *, "LETKF id: ", pid, obs_vid(k), tl
-               !     call log_error("0 obs3")
-               ! end if
-            end do
-         end if
-      end do
-   end do
-
-end subroutine
-
-subroutine ps2ph_3d_interp(ps, aps, ph, t1, t2)
-
-   use da_vert_coord_mod
-
-   xb_type, intent(in) :: ps(ens, 1, 2, 2)
-   axb_type,intent(in) :: aps(1, 2, 2)
-   ayb_type, intent(out) :: ph(ens, nz+1)
-   real(8), intent(in) :: t1, t2
-
-   axb_type :: ps_tmp(ens)
-   axb_type :: r1, r2
-   axb_type :: ph_lev(ens, nz+1)
-
-   integer :: i, j
-
-   do i = 1, ens
-      r1 = (ps(i, 1, 1, 1) + aps(1, 1, 1))* t1 + &
-         (ps(i, 1, 2, 1) + aps(1, 2, 1)) * (1 - t1)
-      r2 = (ps(i, 1, 1, 2) + aps(1, 1, 2))* t1 + &
-         (ps(i, 1, 2, 2) + aps(1, 2, 2)) * (1 - t1)
-      ps_tmp(i) = r1 * t2 + r2 * (1 - t2)
-   end do
-   !if (pid == 0) print *, pid, "haha, begin calc_ph_lev"
-   do i = 1, nz + 1
-      do j = 1, ens
-         ph_lev(j, i) = da_vert_coord_calc_ph_lev(i, ps_tmp(j))
-      end do
-   end do
-   !if (pid == 0) print *, pid, "haha, done calc_ph_lev"
-   do i = 1, nz
-      do j = 1, ens
-         ph(j, i) = 0.5d0 * (ph_lev(j, i) + ph_lev(j, i+1))
-      end do
-   end do
-   ph(:, nz+1) = ph(:, nz)
-
-end subroutine
-
-! subroutine ps2lnp(ps, aps, lnp)
-
-!     use da_vert_coord_mod
-
-!     xb_type, intent(in) :: ps(ens, nz)
-!     axb_type,intent(in) :: aps(nz)
-!     ayb_type, intent(out) :: lnp(ens, nz)
-
-!     axb_type :: ps_tmp(ens)
-
-!     axb_type :: ph_lev(ens, nz+1)
-
-!     integer :: i, j
-
-!     do i = 1, nz
-!         do j = 1, ens
-!             ps_tmp(i) = ps(j, i) + aps(i)
-!         end do
-!     end do
-
-!     do i = 1, nz + 1
-!         do j = 1, ens
-!             ph_lev(j, i) = da_vert_coord_calc_ph_lev(i, ps_tmp(j))
-!         end do
-!     end do
-!     do i = 1, nz
-!         do j = 1, ens
-!             lnp(j, i) = 0.5d0 * (ph_lev(j, i) + ph_lev(j, i+1))
-!             lnp(j, i) = log(lnp(j, i))
-!         end do
-!     end do
-!     !lnp(:, nz+1) = lnp(:, nz)
-
-! end subroutine
-
-!aps没有用到，删除了第一个传参 by zzz 2026.01.13 in c2
-!subroutine ps2alnp(aps, alnp)
-subroutine ps2alnp(alnp)
-   use da_vert_coord_mod
-
-   !axb_type, intent(in) :: aps !同时注释了aps的定义 by zzz 2026.01.13 in c2
-   !ayb_type, intent(out) :: alnp(nz)! by zzz 2026.01.13 in c2
-   ayb_type, intent(out) :: alnp(nz+1)
-   axb_type :: ph_lev(nz+1)
-
-   integer :: i
-
-   !do i = 1, nz
-   !   ph_lev(i) = da_vert_coord_calc_ph_lev(i, aps)
-   !end do
-   !do i = 1, nz! by zzz 2026.01.13 in c2
-   do i = 1, nz+1
-      ph_lev(i) = da_lev_phs(i)
-   end do
- !do i = 1, nz ! by zzz 2026.01.13 in c2  
-   do i = 1, nz+1
-   !   alnp(i) = 0.5d0 * (ph_lev(i) + ph_lev(i+1))
-      alnp(i) = ph_lev(i)
-      alnp(i) = log(alnp(i))
-   end do
-
-end subroutine

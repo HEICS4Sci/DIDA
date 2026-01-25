@@ -5,7 +5,7 @@ module da_mod
 
   implicit none
 
-  real*4, allocatable, dimension(:,:) :: u, v, t, ps, w
+  real(4), allocatable, dimension(:,:) :: u, v, t, ps, w
   
   contains
 

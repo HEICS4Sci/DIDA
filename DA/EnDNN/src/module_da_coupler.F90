@@ -378,7 +378,7 @@ contains
     integer :: groupid
     character(12) :: curr_time_str
 
-    real*4, allocatable, dimension(:, :, :) :: temp_data !has to be real(4), directed read from bin file
+    real(4), allocatable, dimension(:, :, :) :: temp_data !has to be real(4), directed read from bin file
     axb_type, allocatable, dimension(:, :, :, :) :: nc_data
     axb_type, allocatable, dimension(:, :, :, :) :: da_data_t
     axb_type, allocatable, dimension(:, :, :, :) :: da_data

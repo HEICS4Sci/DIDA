@@ -1,7 +1,7 @@
 #include "../prec_config.inc"
 module da_output_mod
 
-  use coupler_config, only: case_name, atm_mpas_sceneid, num_lon, num_lat, num_lev, lev_phs, da_nc_use_fp32
+  use coupler_config, only: case_name, atm_mpas_sceneid, num_lon, num_lat, num_lev, lev_phs, da_nc_force_fp32
   use da_namelist_mod, only: lonstep => obs_stat_interval_lon, latstep => obs_stat_interval_lat, &
                              zstep => obs_stat_interval_vertical, mpas_num_lev_start, mpas_num_lev, ps_pos
   !use redis_mod
@@ -171,7 +171,7 @@ contains
     ! 2d var
     dimids2 = (/dim_lon, dim_lat/)
     do i = 1, da_2d_num
-      if (da_nc_use_fp32 .and. .not. must_use_double(trim(adjustl(da_var_name_list(i))))) then
+      if ((ayb_size == 4 .or. da_nc_force_fp32) .and. .not. must_use_double(trim(adjustl(da_var_name_list(i))))) then
         nc_dtype = NF90_FLOAT
       else
         nc_dtype = NF90_DOUBLE
@@ -185,7 +185,7 @@ contains
     ! 3d var
     dimids3 = (/dim_lon, dim_lat, dim_lev/)
     do i = 1, da_3d_num
-      if (da_nc_use_fp32 .and. .not. must_use_double(trim(adjustl(da_var_name_list(da_2d_num + i))))) then
+      if ((ayb_size == 4 .or. da_nc_force_fp32) .and. .not. must_use_double(trim(adjustl(da_var_name_list(da_2d_num + i))))) then
         nc_dtype = NF90_FLOAT
       else
         nc_dtype = NF90_DOUBLE
@@ -203,7 +203,7 @@ contains
     ierr = nf90mpi_enddef(ncid_axb)
 
     ! mem alloc
-    fp64_cast_to_fp32 = yb_size == 8 .and. da_nc_use_fp32
+    fp64_cast_to_fp32 = yb_size == 8 .and. da_nc_force_fp32
     ! print *, "fp64_cast_to_fp32=", fp64_cast_to_fp32
     allocate (tmp_3d(lonide_out - lonids_out + 1, latide_out - latids_out + 1, num_lev_out))
     allocate (tmp_2d(lonide_out - lonids_out + 1, latide_out - latids_out + 1))
@@ -497,7 +497,7 @@ contains
     call fiona_add_dim(fid1, 'lev', size=num_lev_out, add_var=.true., decomp=.false.)
 
     do i = 1, da_2d_num
-      if (da_nc_use_fp32 .and. .not. must_use_double(trim(adjustl(da_var_name_list(i))))) then
+      if ((ayb_size == 4 .or. da_nc_force_fp32) .and. .not. must_use_double(trim(adjustl(da_var_name_list(i))))) then
         ! print *, "da_output_nc: use fp32 for 2d variable "//trim(adjustl(da_var_name_list(i)))
         fiona_dtype = fiona_fp32
       else
@@ -519,7 +519,7 @@ contains
     end do
 
     do i = 1, da_3d_num
-      if (da_nc_use_fp32 .and. .not. must_use_double(trim(adjustl(da_var_name_list(da_2d_num + i))))) then
+      if ((ayb_size == 4 .or. da_nc_force_fp32) .and. .not. must_use_double(trim(adjustl(da_var_name_list(da_2d_num + i))))) then
         ! print *, "da_output_nc: use fp32 for 3d variable "//trim(adjustl(da_var_name_list(i)))
         fiona_dtype = fiona_fp32
       else
@@ -543,7 +543,7 @@ contains
     call fiona_start_output(fid0)
     call fiona_start_output(fid1)
 
-    fp64_cast_to_fp32 = yb_size == 8 .and. da_nc_use_fp32
+    fp64_cast_to_fp32 = yb_size == 8 .and. da_nc_force_fp32
     ! print *, "fp64_cast_to_fp32=", fp64_cast_to_fp32
     allocate (tmp_3d(lonide_out - lonids_out + 1, latide_out - latids_out + 1, num_lev_out))
     allocate (tmp_2d(lonide_out - lonids_out + 1, latide_out - latids_out + 1))
@@ -1188,7 +1188,7 @@ contains
 !         call fiona_add_dim(fid1, 'lev', size=num_lev_out, add_var=.true., decomp=.false.)
 
 !         do i = 1, da_2d_num
-!             if (da_nc_use_fp32 .and. .not. must_use_double(trim(adjustl(da_var_name_list(i))))) then
+!             if ((ayb_size == 4 .or. da_nc_force_fp32) .and. .not. must_use_double(trim(adjustl(da_var_name_list(i))))) then
 !                 print *, "da_output_nc: use fp32 for variable "//trim(adjustl(da_var_name_list(i)))
 !                 fiona_dtype = fiona_fp32
 !             else
@@ -1210,7 +1210,7 @@ contains
 !         end do
 
 !         do i = 1, da_3d_num
-!             if (da_nc_use_fp32 .and. .not. must_use_double(trim(adjustl(da_var_name_list(da_2d_num + i))))) then
+!             if ((ayb_size == 4 .or. da_nc_force_fp32) .and. .not. must_use_double(trim(adjustl(da_var_name_list(da_2d_num + i))))) then
 !                 print *, "da_output_nc: use fp32 for variable "//trim(adjustl(da_var_name_list(i)))
 !                 fiona_dtype = fiona_fp32
 !             else

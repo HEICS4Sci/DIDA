@@ -165,7 +165,7 @@ contains
         integer :: debug_int
         xb_type, allocatable, dimension(:, :, :, :) :: data_in
         xb_type, allocatable, dimension(:, :, :, :) :: data_out
-        real*4, allocatable, dimension(:, :, :) :: data_in_tmp, data_out_tmp
+        real(4), allocatable, dimension(:, :, :) :: data_in_tmp, data_out_tmp
 
         da_start_time = create_datetime(year=da_start_time_array(1), &
                                         month=da_start_time_array(2), &

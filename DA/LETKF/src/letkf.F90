@@ -189,7 +189,6 @@ contains
     axb_type, intent(out) :: axa(n, 1 - halo:nx + halo, 1 - halo:ny + halo)
 
     integer :: i, j, k, indx
-    yb_type :: debug_sum
 
     integer :: ierr
 

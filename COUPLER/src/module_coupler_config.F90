@@ -105,7 +105,7 @@ module coupler_config
   integer :: da_stride
   integer :: da_root
   logical :: da_nc_enabled
-  logical :: da_nc_use_fp32
+  logical :: da_nc_force_fp32
   integer :: da_output_on = 1
 
   !statements that specify the namelists
@@ -156,7 +156,7 @@ module coupler_config
     da_stride             , &
     da_root               , &
     da_nc_enabled         , &
-    da_nc_use_fp32       , &
+    da_nc_force_fp32       , &
     da_output_on
 
 end module coupler_config 
