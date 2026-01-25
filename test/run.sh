@@ -85,6 +85,7 @@ if (( $# == 2)); then
     echo "[INFO] $OMP_NUM_THREADS/proc, $ntasks_per_node procs/node, $node_num nodes"
 
     sbatch --exclusive -J $work_dir -N $node_num -n $num_proc  -p intel --ntasks-per-node=$ntasks_per_node -o log.out -e log.err x86.sh
+    watch -n 1 'squeue; tail -n 30 log.out'
   elif [[ "$DIDA_PLATFORM" == "kp" ]]; then
     export OMP_NUM_THREADS=38  # 根据需要设置
     ntasks_per_node=`expr 608 / $OMP_NUM_THREADS`

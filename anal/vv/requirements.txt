@@ -1,0 +1,5 @@
+basemap==2.0.0
+matplotlib==3.10.8
+netCDF4==1.7.4
+f90nml==1.5.0
+mpi4py==4.1.1

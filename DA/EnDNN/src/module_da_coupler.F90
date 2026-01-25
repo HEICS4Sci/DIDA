@@ -41,7 +41,7 @@ module da_coupler
   use splitchar
   use var_info_mod
   use flogger
-  use fiona_mod
+  ! use fiona_mod
   !use process_mod
 
   implicit none
@@ -528,10 +528,6 @@ contains
 
     call MPI_COMM_RANK(MPI_DA_GROUP, myrank, ierr)
     call MPI_COMM_RANK(MPI_COMM_WORLD, myglobalrank, ierr)
-
-    if (da_nc_enabled) then
-      call fiona_init()
-    end if
 
     ens_step = 1
     lth = len_trim(init_root_path)

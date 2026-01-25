@@ -1,3 +1,2 @@
 export DIDA_PLATFORM=x86
-load_mpi_module
-# conda activate /home/thdida_group/thdida/data/qiansm/fengwu-env
+module load intel/intelcompiler/2020.4 intel/netcdf/4.8.1/intel2020.4_impi2020.4 intel/pnetcdf/1.12.2/intel2020.4_impi2020.4 intel/cmake/3.27.9/gcc13.2.0-6224qr7

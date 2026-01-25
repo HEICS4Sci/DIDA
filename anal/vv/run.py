@@ -28,22 +28,25 @@ def update_ini(ini_path, section, updates):
 if __name__ == "__main__":
     # please modify cases and pwdcase
     cases = ["zyx_16mem-4"]
-    cases = ["zyx_16mem_1"]
     cases = ["zyx_16mem"]
     cases = ["collect_vert"]
     cases = ["collect_vert_16"]
     cases = ["collect_vert_153"]
     cases = ["collect_novert_16"]
-    cases = ["collect_novert_153"]
     cases = ["collect_vert_153"]
-    cases = ["validate"]
     cases = ["collect_novert_16-3"]
+    cases = ["collect_novert_153-3"]
+    cases = ["validate"]
+    cases = ["zyx_16mem_1"]
+    cases = ["nc-test-baseline-double"]
+    cases = ["nc-test-baseline"]
     for case in cases:
         pwdcase = f"/home/export/online1/mdt00/shisuan/swthhpca/jxt/dida_2024_merge/test/{case}/"
         pwdcase = f"/home/export/online1/mdt00/shisuan/swthhpca/zyx/dida/test/{case}/"
         pwdcase = f"/home/thdida_group/thdida/data/zzz/DIDA_TEST/25/{case}/"
         pwdcase = f"/home/thdida_group/thdida/data/jxt/dida-code/test/{case}/"
         pwdcase = f"/home/thdida_group/thdida/data/zzz/DIDA_TEST/25/{case}/"
+        pwdcase = f"/online1/thdida_group/thdida/zyx/dida/test/{case}/"
         pwdcase = f"/home/thdida_group/zhouyx/data/DIDA/test/{case}/"
         #pwdcase = f"/home/thdida_group/thdida/data/zzz/DIDA_TEST/25/{case}/"
         # obsstat_end_time = "2018,01,01,00,00"
@@ -53,8 +56,8 @@ if __name__ == "__main__":
         # obsstat_end_time = "2018,01,01,06,00"
         # obsstat_end_time = "2018,01,02,18,00"
         # obsstat_end_time = "2018,01,02,18,00"
-        # use_nc = 1  # nc filess
         use_nc = 0  # binary files
+        use_nc = 1  # nc filess
 
         ini = "./namelist/initial_for_obstat.input"
         nl = f90nml.read(f"{pwdcase}namelists.input")
