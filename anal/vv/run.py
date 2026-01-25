@@ -40,6 +40,8 @@ if __name__ == "__main__":
     cases = ["zyx_16mem_1"]
     cases = ["nc-test-baseline-double"]
     cases = ["nc-test-baseline"]
+    cases = ["nc-test-double"]
+    cases = ["nc-test-single"]
     for case in cases:
         pwdcase = f"/home/export/online1/mdt00/shisuan/swthhpca/jxt/dida_2024_merge/test/{case}/"
         pwdcase = f"/home/export/online1/mdt00/shisuan/swthhpca/zyx/dida/test/{case}/"

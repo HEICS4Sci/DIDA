@@ -7,7 +7,7 @@ module da_output_mod
   !use redis_mod
   use flogger
   use string
-#ifndef DIDA_X86
+#ifdef DIDA_X86
   use mpi
   use pnetcdf
 #else
@@ -21,7 +21,7 @@ contains
 
   logical function must_use_double(varname)
     character(len=*), intent(in) :: varname
-    select case (trim(varname))
+    select case (trim(adjustl(varname)))
     case ('q')
       must_use_double = .true.
     case default
@@ -29,7 +29,7 @@ contains
     end select
   end function
 
-#ifndef DIDA_X86
+#ifdef DIDA_X86
 #warning "using pnetcdf on x86"
   subroutine da_output_nc(pid, MPI_DA_GROUP, latids, latide, lonids, lonide, &
                           da_2d_num, da_3d_num, da_var_name_list, date_char, axb, axa, spread_b, spread_a)
@@ -50,12 +50,12 @@ contains
 
     ! netcdf var
     integer, intent(in) :: MPI_DA_GROUP
-    integer(8) start1(3), count1(3)
-    integer(8) start2(2), count2(2)
-    integer(8) start3(1), count3(1)
-    integer(8) :: num_lon_out, num_lat_out, num_lev_out
-    integer(8) :: latids_out, latide_out, lonids_out, lonide_out
-    integer(8) :: latids_out_loc, latide_out_loc, lonids_out_loc, lonide_out_loc
+    integer(kind=MPI_OFFSET_KIND) start1(3), count1(3)
+    integer(kind=MPI_OFFSET_KIND) start2(2), count2(2)
+    integer(kind=MPI_OFFSET_KIND) start3(1), count3(1)
+    integer(kind=MPI_OFFSET_KIND) :: num_lon_out, num_lat_out, num_lev_out
+    integer(kind=MPI_OFFSET_KIND) :: latids_out, latide_out, lonids_out, lonide_out
+    integer(kind=MPI_OFFSET_KIND) :: latids_out_loc, latide_out_loc, lonids_out_loc, lonide_out_loc
 
     integer :: ncid_amb, ncid_axb
     integer :: cmode
@@ -77,14 +77,14 @@ contains
     integer, allocatable, dimension(:) :: levdeg
 
     call GPTLstart("da_output_nc_prepare")
-    do i = 1, da_2d_num + da_3d_num*num_lev
-      do j = 1, latide - latids + 1
-        do k = 1, lonide - lonids + 1
-          if (isnan(axb(i, j, k))) print *, "pid=", pid, 'bg nan'
-          if (isnan(axa(i, j, k))) print *, "pid=", pid, 'an nan'
-        end do
-      end do
-    end do
+    ! do i = 1, da_2d_num + da_3d_num*num_lev
+    !   do j = 1, latide - latids + 1
+    !     do k = 1, lonide - lonids + 1
+    !       if (isnan(axb(i, j, k))) print *, "pid=", pid, 'bg nan'
+    !       if (isnan(axa(i, j, k))) print *, "pid=", pid, 'an nan'
+    !     end do
+    !   end do
+    ! end do
     lonids_out = int(ceiling((float(lonids) - 1.0)/float(lonstep))) + 1
     lonids_out_loc = (lonids_out - 1)*lonstep + 1 - lonids + 1
     if (lonide == num_lon .and. (mod((float(num_lon) - 1.0), float(lonstep)) .ne. 0)) then
@@ -139,79 +139,68 @@ contains
     call log_print_root("ztep: "//to_str(zstep))
 
     ! pnetcdf prepare
-    cmode = IOR(NF_CLOBBER, NF_64BIT_OFFSET)
-    ierr = nfmpi_create(MPI_DA_GROUP, trim(hash_key_amb), cmode, MPI_INFO_NULL, ncid_amb)
-    ierr = nfmpi_create(MPI_DA_GROUP, trim(hash_key_axb), cmode, MPI_INFO_NULL, ncid_axb)
+    cmode = IOR(NF90_CLOBBER, NF90_64BIT_OFFSET)
+    ierr = nf90mpi_create(MPI_DA_GROUP, trim(adjustl(hash_key_amb)), cmode, MPI_INFO_NULL, ncid_amb)
+    ierr = nf90mpi_create(MPI_DA_GROUP, trim(adjustl(hash_key_axb)), cmode, MPI_INFO_NULL, ncid_axb)
     ! amb attrs
-    ival(1) = num_lon
-    ierr = nfmpi_put_att_int(ncid_amb, NF_GLOBAL, "num_lon", NF_INT, 1, ival)
-    ival(1) = num_lat
-    ierr = nfmpi_put_att_int(ncid_amb, NF_GLOBAL, "num_lat", NF_INT, 1, ival)
-    ival(1) = num_lev
-    ierr = nfmpi_put_att_int(ncid_amb, NF_GLOBAL, "num_lev", NF_INT, 1, ival)
-    ival(1) = zstep
-    ierr = nfmpi_put_att_int(ncid_amb, NF_GLOBAL, "num_lev_stride", NF_INT, 1, ival)
-    ival(1) = num_lev_out
-    ierr = nfmpi_put_att_int(ncid_amb, NF_GLOBAL, "output_num_lev", NF_INT, 1, ival)
-    ival(1) = da_2d_num
-    ierr = nfmpi_put_att_int(ncid_amb, NF_GLOBAL, "da_2d_num", NF_INT, 1, ival)
-    ival(1) = da_3d_num
-    ierr = nfmpi_put_att_int(ncid_amb, NF_GLOBAL, "da_3d_num", NF_INT, 1, ival)
+    ierr = nf90mpi_put_att(ncid_amb, NF90_GLOBAL, "num_lon", num_lon)
+    ierr = nf90mpi_put_att(ncid_amb, NF90_GLOBAL, "num_lat", num_lat)
+    ierr = nf90mpi_put_att(ncid_amb, NF90_GLOBAL, "num_lev", num_lev)
+    ierr = nf90mpi_put_att(ncid_amb, NF90_GLOBAL, "num_lev_stride", zstep)
+    ierr = nf90mpi_put_att(ncid_amb, NF90_GLOBAL, "output_num_lev", num_lev_out)
+    ierr = nf90mpi_put_att(ncid_amb, NF90_GLOBAL, "da_2d_num", da_2d_num)
+    ierr = nf90mpi_put_att(ncid_amb, NF90_GLOBAL, "da_3d_num", da_3d_num)
     ! axb attrs
-    ival(1) = num_lon
-    ierr = nfmpi_put_att_int(ncid_axb, NF_GLOBAL, "num_lon", NF_INT, 1, ival)
-    ival(1) = num_lat
-    ierr = nfmpi_put_att_int(ncid_axb, NF_GLOBAL, "num_lat", NF_INT, 1, ival)
-    ival(1) = num_lev
-    ierr = nfmpi_put_att_int(ncid_axb, NF_GLOBAL, "num_lev", NF_INT, 1, ival)
-    ival(1) = zstep
-    ierr = nfmpi_put_att_int(ncid_axb, NF_GLOBAL, "num_lev_stride", NF_INT, 1, ival)
-    ival(1) = num_lev_out
-    ierr = nfmpi_put_att_int(ncid_axb, NF_GLOBAL, "output_num_lev", NF_INT, 1, ival)
-    ival(1) = da_2d_num
-    ierr = nfmpi_put_att_int(ncid_axb, NF_GLOBAL, "da_2d_num", NF_INT, 1, ival)
-    ival(1) = da_3d_num
-    ierr = nfmpi_put_att_int(ncid_axb, NF_GLOBAL, "da_3d_num", NF_INT, 1, ival)
+    ierr = nf90mpi_put_att(ncid_axb, NF90_GLOBAL, "num_lon", num_lon)
+    ierr = nf90mpi_put_att(ncid_axb, NF90_GLOBAL, "num_lat", num_lat)
+    ierr = nf90mpi_put_att(ncid_axb, NF90_GLOBAL, "num_lev", num_lev)
+    ierr = nf90mpi_put_att(ncid_axb, NF90_GLOBAL, "num_lev_stride", zstep)
+    ierr = nf90mpi_put_att(ncid_axb, NF90_GLOBAL, "output_num_lev", num_lev_out)
+    ierr = nf90mpi_put_att(ncid_axb, NF90_GLOBAL, "da_2d_num", da_2d_num)
+    ierr = nf90mpi_put_att(ncid_axb, NF90_GLOBAL, "da_3d_num", da_3d_num)
 
     ! amb dims
-    ierr = nfmpi_def_dim(ncid_amb, "lon", num_lon_out, dim_lon)
-    ierr = nfmpi_def_dim(ncid_amb, "lat", num_lat_out, dim_lat)
-    ierr = nfmpi_def_dim(ncid_amb, "lev", num_lev_out, dim_lev)
+    ierr = nf90mpi_def_dim(ncid_amb, "lon", num_lon_out, dim_lon)
+    ierr = nf90mpi_def_dim(ncid_amb, "lat", num_lat_out, dim_lat)
+    ierr = nf90mpi_def_dim(ncid_amb, "lev", num_lev_out, dim_lev)
     ! axb dims
-    ierr = nfmpi_def_dim(ncid_axb, "lon", num_lon_out, dim_lon)
-    ierr = nfmpi_def_dim(ncid_axb, "lat", num_lat_out, dim_lat)
-    ierr = nfmpi_def_dim(ncid_axb, "lev", num_lev_out, dim_lev)
+    ierr = nf90mpi_def_dim(ncid_axb, "lon", num_lon_out, dim_lon)
+    ierr = nf90mpi_def_dim(ncid_axb, "lat", num_lat_out, dim_lat)
+    ierr = nf90mpi_def_dim(ncid_axb, "lev", num_lev_out, dim_lev)
 
     ! 2d var
     dimids2 = (/dim_lon, dim_lat/)
     do i = 1, da_2d_num
-      if (da_nc_use_fp32 .and. .not. must_use_double(trim(da_var_name_list(i)))) then
-        nc_dtype = NF_FLOAT
+      if (da_nc_use_fp32 .and. .not. must_use_double(trim(adjustl(da_var_name_list(i))))) then
+        nc_dtype = NF90_FLOAT
       else
-        nc_dtype = NF_DOUBLE
+        nc_dtype = NF90_DOUBLE
       end if
-      ierr = nfmpi_def_var(ncid_amb, trim(adjustl(da_var_name_list(i))), nc_dtype, 2, dimids2, varid_amb(i))
-      ierr = nfmpi_def_var(ncid_axb, trim(adjustl(da_var_name_list(i))), nc_dtype, 2, dimids2, varid_axb(i))
-      ierr = nfmpi_def_var(ncid_axb, 'spread_b_'//trim(adjustl(da_var_name_list(i))), nc_dtype, 2, dimids2, varid_sb(i))
-      ierr = nfmpi_def_var(ncid_axb, 'spread_a_'//trim(adjustl(da_var_name_list(i))), nc_dtype, 2, dimids2, varid_sa(i))
+      ierr = nf90mpi_def_var(ncid_amb, trim(adjustl(da_var_name_list(i))), nc_dtype, dimids2, varid_amb(i))
+      ierr = nf90mpi_def_var(ncid_axb, trim(adjustl(da_var_name_list(i))), nc_dtype, dimids2, varid_axb(i))
+      ierr = nf90mpi_def_var(ncid_axb, 'spread_b_'//trim(adjustl(da_var_name_list(i))), nc_dtype, dimids2, varid_sb(i))
+      ierr = nf90mpi_def_var(ncid_axb, 'spread_a_'//trim(adjustl(da_var_name_list(i))), nc_dtype, dimids2, varid_sa(i))
     end do
 
     ! 3d var
     dimids3 = (/dim_lon, dim_lat, dim_lev/)
     do i = 1, da_3d_num
-      if (da_nc_use_fp32 .and. .not. must_use_double(trim(da_var_name_list(da_2d_num + i)))) then
-        nc_dtype = NF_FLOAT
+      if (da_nc_use_fp32 .and. .not. must_use_double(trim(adjustl(da_var_name_list(da_2d_num + i))))) then
+        nc_dtype = NF90_FLOAT
       else
-        nc_dtype = NF_DOUBLE
+        nc_dtype = NF90_DOUBLE
       end if
-      ierr = nfmpi_def_var(ncid_amb, trim(da_var_name_list(da_2d_num + i)), nc_dtype, 3, dimids3, varid_amb(da_2d_num + i))
-      ierr = nfmpi_def_var(ncid_axb, trim(da_var_name_list(da_2d_num + i)), nc_dtype, 3, dimids3, varid_axb(da_2d_num + i))
-   ierr = nfmpi_def_var(ncid_axb, 'spread_b_'//trim(da_var_name_list(da_2d_num + i)), nc_dtype, 3, dimids3, varid_sb(da_2d_num + i))
-   ierr = nfmpi_def_var(ncid_axb, 'spread_a_'//trim(da_var_name_list(da_2d_num + i)), nc_dtype, 3, dimids3, varid_sa(da_2d_num + i))
+      ierr = nf90mpi_def_var(ncid_amb, trim(adjustl(da_var_name_list(da_2d_num + i))), nc_dtype, dimids3, varid_amb(da_2d_num + i))
+      if (ierr /= 0) then
+        call log_error(to_str(ierr))
+      end if
+      ierr = nf90mpi_def_var(ncid_axb, trim(adjustl(da_var_name_list(da_2d_num + i))), nc_dtype, dimids3, varid_axb(da_2d_num + i))
+      ierr = nf90mpi_def_var(ncid_axb, 'spread_b_'//trim(adjustl(da_var_name_list(da_2d_num + i))), nc_dtype, dimids3, varid_sb(da_2d_num + i))
+      ierr = nf90mpi_def_var(ncid_axb, 'spread_a_'//trim(adjustl(da_var_name_list(da_2d_num + i))), nc_dtype, dimids3, varid_sa(da_2d_num + i))
     end do
     ! end def
-    ierr = nfmpi_enddef(ncid_amb)
-    ierr = nfmpi_enddef(ncid_axb)
+    ierr = nf90mpi_enddef(ncid_amb)
+    ierr = nf90mpi_enddef(ncid_axb)
 
     ! mem alloc
     fp64_cast_to_fp32 = yb_size == 8 .and. da_nc_use_fp32
@@ -235,7 +224,7 @@ contains
     ! end do
     ! start_arr(1) = 0
     ! count_arr(1) = num_lev_out
-    ! ierr =  nfmpi_put_vara_all(ncid_amb, varid_lev, start_arr, count_arr, levdeg, ierr)
+    ! ierr =  nf90mpi_put_var_all(ncid_amb, varid_lev, start_arr, count_arr, levdeg, ierr)
 
     ! call fiona_output(fid0, 'lev', levdeg(1:num_lev_out))
     ! call fiona_output(fid1, 'lev', levdeg(1:num_lev_out))
@@ -243,7 +232,7 @@ contains
     ! write into nc
     do i = 1, da_2d_num
       start2 = [lonids_out, latids_out]
-      count2 = [lonide_out - lonids_out + 1_8, latide_out - latids_out + 1_8]
+      count2 = [lonide_out - lonids_out + int(1, kind=8), latide_out - latids_out + int(1, kind=8)]
       do ii = 1, lonide_out - lonids_out + 1
         do jj = 1, latide_out - latids_out + 1
           tmp_2d(ii, jj) = axa(i, jj, ii) - axb(i, jj, ii)
@@ -251,9 +240,9 @@ contains
       end do
       if (fp64_cast_to_fp32 .and. .not. must_use_double(trim(adjustl(da_var_name_list(i))))) then
         tmp_2d_fp32 = real(tmp_2d, kind=4)
-        ierr = nfmpi_put_vara_all(ncid_amb, varid_amb(i), start2, count2, tmp_2d_fp32)
+        ierr = nf90mpi_put_var_all(ncid_amb, varid_amb(i), tmp_2d_fp32, start2, count2)
       else
-        ierr = nfmpi_put_vara_all(ncid_amb, varid_amb(i), start2, count2, tmp_2d)
+        ierr = nf90mpi_put_var_all(ncid_amb, varid_amb(i), tmp_2d, start2, count2)
       end if
 
       do ii = 1, lonide_out - lonids_out + 1
@@ -263,9 +252,9 @@ contains
       end do
       if (fp64_cast_to_fp32 .and. .not. must_use_double(trim(adjustl(da_var_name_list(i))))) then
         tmp_2d_fp32 = real(tmp_2d, kind=4)
-        ierr = nfmpi_put_vara_all(ncid_axb, varid_axb(i), start2, count2, tmp_2d_fp32)
+        ierr = nf90mpi_put_var_all(ncid_axb, varid_axb(i), tmp_2d_fp32, start2, count2)
       else
-        ierr = nfmpi_put_vara_all(ncid_axb, varid_axb(i), start2, count2, tmp_2d)
+        ierr = nf90mpi_put_var_all(ncid_axb, varid_axb(i), tmp_2d, start2, count2)
       end if
 
       do ii = 1, lonide_out - lonids_out + 1
@@ -275,9 +264,9 @@ contains
       end do
       if (fp64_cast_to_fp32 .and. .not. must_use_double(trim(adjustl(da_var_name_list(i))))) then
         tmp_2d_fp32 = real(tmp_2d, kind=4)
-        ierr = nfmpi_put_vara_all(ncid_axb, varid_sb(i), start2, count2, tmp_2d_fp32)
+        ierr = nf90mpi_put_var_all(ncid_axb, varid_sb(i), tmp_2d_fp32, start2, count2)
       else
-        ierr = nfmpi_put_vara_all(ncid_axb, varid_sb(i), start2, count2, tmp_2d)
+        ierr = nf90mpi_put_var_all(ncid_axb, varid_sb(i), tmp_2d, start2, count2)
       end if
 
       do ii = 1, lonide_out - lonids_out + 1
@@ -287,17 +276,17 @@ contains
       end do
       if (fp64_cast_to_fp32 .and. .not. must_use_double(trim(adjustl(da_var_name_list(i))))) then
         tmp_2d_fp32 = real(tmp_2d, kind=4)
-        ierr = nfmpi_put_vara_all(ncid_axb, varid_sa(i), start2, count2, tmp_2d_fp32)
+        ierr = nf90mpi_put_var_all(ncid_axb, varid_sa(i), tmp_2d_fp32, start2, count2)
       else
-        ierr = nfmpi_put_vara_all(ncid_axb, varid_sa(i), start2, count2, tmp_2d)
+        ierr = nf90mpi_put_var_all(ncid_axb, varid_sa(i), tmp_2d, start2, count2)
       end if
     end do
     call GPTLstop("da_output_nc_2d")
 
     call GPTLstart("da_output_nc_3d")
     do i = 1, da_3d_num
-      start1 = [lonids_out, latids_out, 1_8]
-      count1 = [lonide_out - lonids_out + 1_8, latide_out - latids_out + 1_8, num_lev_out]
+      start1 = [lonids_out, latids_out, int(1, kind=8)]
+      count1 = [lonide_out - lonids_out + int(1, kind=8), latide_out - latids_out + int(1, kind=8), num_lev_out]
       do ii = 1, lonide_out - lonids_out + 1
         do jj = 1, latide_out - latids_out + 1
           k = 1
@@ -310,9 +299,9 @@ contains
       end do
       if (fp64_cast_to_fp32 .and. .not. must_use_double(trim(adjustl(da_var_name_list(da_2d_num + i))))) then
         tmp_3d_fp32 = real(tmp_3d, kind=4)
-        ierr = nfmpi_put_vara_all(ncid_amb, varid_amb(da_2d_num + i), start1, count1, tmp_3d_fp32)
+        ierr = nf90mpi_put_var_all(ncid_amb, varid_amb(da_2d_num + i), tmp_3d_fp32, start1, count1)
       else
-        ierr = nfmpi_put_vara_all(ncid_amb, varid_amb(da_2d_num + i), start1, count1, tmp_3d)
+        ierr = nf90mpi_put_var_all(ncid_amb, varid_amb(da_2d_num + i), tmp_3d, start1, count1)
       end if
 
       do ii = 1, lonide_out - lonids_out + 1
@@ -326,9 +315,9 @@ contains
       end do
       if (fp64_cast_to_fp32 .and. .not. must_use_double(trim(adjustl(da_var_name_list(da_2d_num + i))))) then
         tmp_3d_fp32 = real(tmp_3d, kind=4)
-        ierr = nfmpi_put_vara_all(ncid_axb, varid_axb(da_2d_num + i), start1, count1, tmp_3d_fp32)
+        ierr = nf90mpi_put_var_all(ncid_axb, varid_axb(da_2d_num + i), tmp_3d_fp32, start1, count1)
       else
-        ierr = nfmpi_put_vara_all(ncid_axb, varid_axb(da_2d_num + i), start1, count1, tmp_3d)
+        ierr = nf90mpi_put_var_all(ncid_axb, varid_axb(da_2d_num + i), tmp_3d, start1, count1)
       end if
 
       do ii = 1, lonide_out - lonids_out + 1
@@ -342,9 +331,9 @@ contains
       end do
       if (fp64_cast_to_fp32 .and. .not. must_use_double(trim(adjustl(da_var_name_list(da_2d_num + i))))) then
         tmp_3d_fp32 = real(tmp_3d, kind=4)
-        ierr = nfmpi_put_vara_all(ncid_axb, varid_sb(da_2d_num + i), start1, count1, tmp_3d_fp32)
+        ierr = nf90mpi_put_var_all(ncid_axb, varid_sb(da_2d_num + i), tmp_3d_fp32, start1, count1)
       else
-        ierr = nfmpi_put_vara_all(ncid_axb, varid_sb(da_2d_num + i), start1, count1, tmp_3d)
+        ierr = nf90mpi_put_var_all(ncid_axb, varid_sb(da_2d_num + i), tmp_3d, start1, count1)
       end if
 
       do ii = 1, lonide_out - lonids_out + 1
@@ -358,15 +347,15 @@ contains
       end do
       if (fp64_cast_to_fp32 .and. .not. must_use_double(trim(adjustl(da_var_name_list(da_2d_num + i))))) then
         tmp_3d_fp32 = real(tmp_3d, kind=4)
-        ierr = nfmpi_put_vara_all(ncid_axb, varid_sa(da_2d_num + i), start1, count1, tmp_3d_fp32)
+        ierr = nf90mpi_put_var_all(ncid_axb, varid_sa(da_2d_num + i), tmp_3d_fp32, start1, count1)
       else
-        ierr = nfmpi_put_vara_all(ncid_axb, varid_sa(da_2d_num + i), start1, count1, tmp_3d)
+        ierr = nf90mpi_put_var_all(ncid_axb, varid_sa(da_2d_num + i), tmp_3d, start1, count1)
       end if
     end do
     call GPTLstop("da_output_nc_3d")
 
-    ierr = nfmpi_close(ncid_amb)
-    ierr = nfmpi_close(ncid_axb)
+    ierr = nf90mpi_close(ncid_amb)
+    ierr = nf90mpi_close(ncid_axb)
     deallocate (levdeg)
     deallocate (tmp_3d)
     deallocate (tmp_2d)
@@ -418,14 +407,14 @@ contains
 
     call fiona_init()
     call GPTLstart("da_output_nc_prepare")
-    do i = 1, da_2d_num + da_3d_num*num_lev
-      do j = 1, latide - latids + 1
-        do k = 1, lonide - lonids + 1
-          if (isnan(axb(i, j, k))) print *, "pid=", pid, 'bg nan'
-          if (isnan(axa(i, j, k))) print *, "pid=", pid, 'an nan'
-        end do
-      end do
-    end do
+    ! do k = 1, lonide - lonids + 1
+    !   do j = 1, latide - latids + 1
+    !     do i = 1, da_2d_num + da_3d_num*num_lev
+    !       if (isnan(axb(i, j, k))) print *, "pid=", pid, 'bg nan'
+    !       if (isnan(axa(i, j, k))) print *, "pid=", pid, 'an nan'
+    !     end do
+    !   end do
+    ! end do
     lonids_out = int(ceiling((float(lonids) - 1.0)/float(lonstep))) + 1
     lonids_out_loc = (lonids_out - 1)*lonstep + 1 - lonids + 1
     if (lonide == num_lon .and. (mod((float(num_lon) - 1.0), float(lonstep)) .ne. 0)) then
@@ -483,7 +472,7 @@ contains
 
     ! invoke before in dafatm_coupling
     ! call fiona_init()
-    call fiona_create_dataset(fid0, file_path=trim(hash_key_amb), mpi_comm=MPI_DA_GROUP)
+    call fiona_create_dataset(fid0, file_path=trim(adjustl(hash_key_amb), mpi_comm=MPI_DA_GROUP)
     call fiona_add_att(fid0, 'num_lon', num_lon)
     call fiona_add_att(fid0, 'num_lat', num_lat)
     call fiona_add_att(fid0, 'num_lev', num_lev)
@@ -495,7 +484,7 @@ contains
     call fiona_add_dim(fid0, 'lat', size=num_lat_out, add_var=.true., decomp=.true.)
     call fiona_add_dim(fid0, 'lev', size=num_lev_out, add_var=.true., decomp=.false.)
 
-    call fiona_create_dataset(fid1, file_path=trim(hash_key_axb), mpi_comm=MPI_DA_GROUP)
+    call fiona_create_dataset(fid1, file_path=trim(adjustl(hash_key_axb), mpi_comm=MPI_DA_GROUP)
     call fiona_add_att(fid1, 'num_lon', num_lon)
     call fiona_add_att(fid1, 'num_lat', num_lat)
     call fiona_add_att(fid1, 'num_lev', num_lev)
@@ -1174,7 +1163,7 @@ contains
 !         call log_print_root("ztep: "//to_str(zstep))
 
 !         call fiona_init()
-!         call fiona_create_dataset(fid0, file_path=trim(hash_key_amb), mpi_comm=MPI_DA_GROUP)
+!         call fiona_create_dataset(fid0, file_path=trim(adjustl(hash_key_amb), mpi_comm=MPI_DA_GROUP)
 !         call fiona_add_att(fid0, 'num_lon', num_lon)
 !         call fiona_add_att(fid0, 'num_lat', num_lat)
 !         call fiona_add_att(fid0, 'num_lev', num_lev)
@@ -1186,7 +1175,7 @@ contains
 !         call fiona_add_dim(fid0, 'lat', size=num_lat_out, add_var=.true., decomp=.true.)
 !         call fiona_add_dim(fid0, 'lev', size=num_lev_out, add_var=.true., decomp=.false.)
 
-!         call fiona_create_dataset(fid1, file_path=trim(hash_key_axb), mpi_comm=MPI_DA_GROUP)
+!         call fiona_create_dataset(fid1, file_path=trim(adjustl(hash_key_axb), mpi_comm=MPI_DA_GROUP)
 !         call fiona_add_att(fid1, 'num_lon', num_lon)
 !         call fiona_add_att(fid1, 'num_lat', num_lat)
 !         call fiona_add_att(fid1, 'num_lev', num_lev)

@@ -203,7 +203,7 @@ def run(recv_router, recv_vec, send_router, send_vec, iternum):
             start_time = time.perf_counter()
             with torch.no_grad():
                 opt = model(ipt)
-            # Record the end time
+            # opt = torch.randn(1, 138, 721, 1440, dtype=torch.float32, device="cpu")
             end_time = time.perf_counter()
             print(
                 f"[Fengwu] END: inference, local_rank={new_comm_rank}, elapsed {end_time - start_time:.6f} s",
