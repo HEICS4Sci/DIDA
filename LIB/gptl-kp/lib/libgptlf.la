@@ -5,10 +5,10 @@
 # It is necessary for linking the library.
 
 # The name that we can dlopen(3).
-dlname=''
+dlname='libgptlf.so.0'
 
 # Names of this library.
-library_names=''
+library_names='libgptlf.so.0.0.0 libgptlf.so.0 libgptlf.so'
 
 # The name of the static archive.
 old_library='libgptlf.a'
@@ -17,7 +17,7 @@ old_library='libgptlf.a'
 inherited_linker_flags=' -fopenmp'
 
 # Libraries that this one depends upon.
-dependency_libs=''
+dependency_libs=' -lm'
 
 # Names of additional weak libraries provided by this library
 weak_library_names=''
@@ -38,4 +38,4 @@ dlopen=''
 dlpreopen=''
 
 # Directory that this library needs to be installed in:
-libdir='/home/share/huangdongqiang/tempdata/bisheng_gptl/lib'
+libdir='/home/share/zhouyongxiao/gptl-8.1.1/install/lib'

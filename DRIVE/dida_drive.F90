@@ -85,7 +85,7 @@ program dida
   end if
   call GPTLstop("da")
   call GPTLpr(myglobalrank)
-  call GPTLpr_summary(atm_groupmember%atm_subcomm)
+  !call GPTLpr_summary(atm_groupmember%atm_subcomm)
 #endif
 
   if (.not. ai_use_python) then

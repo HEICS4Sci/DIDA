@@ -560,7 +560,7 @@ contains
       !end do
 
       !call fiona_open_dataset('i0', file_paths=init_data_paths)
-      nc_data(:, :, :, :) = 0
+      nc_data(:, :, :, :) = 1
       ! do i = 1, nc_mem
 
       !   da_size = 4*dnn_max*num_lon*num_lat
@@ -833,7 +833,8 @@ contains
 
       call GPTLstart("letkf_cycles")
       call log_notice("BEGIN: LETKF Cycle "//to_str(ts))
-
+      
+      call GPTLstart("letkf_re_back")
       if (ts > 1) then
 
         n_start = 0
@@ -898,6 +899,7 @@ contains
         end do
 
       end if
+      call GPTLstop("letkf_re_back")
 
       call GPTLstart("run_da_parallel")
       call run_da_parallel(da_nmax, ny, nx, ts - 1, da_data, result_data, spread_b, spread_a)
@@ -939,7 +941,10 @@ contains
         call AttrVect_importRAttr(DA_AV_PY, "val", py_data, py_size)
         call GPTLstop("letkf_mct_send_pack")
 
+        call GPTLstart("letkf_barrier_before_mct_send")
         call MPI_Barrier(MPI_DA_GROUP, ierr)
+        call GPTLstop("letkf_barrier_before_mct_send")
+
         call GPTLstart("letkf_mct_send")
         call MCT_Send(DA_AV_PY, R_DA2PY)
         call GPTLstop("letkf_mct_send")
@@ -1246,7 +1251,7 @@ contains
       call GPTLstop("letkf_cycles")
 
       call GPTLpr(myglobalrank)
-      call GPTLpr_summary(MPI_DA_GROUP)
+      ! call GPTLpr_summary(MPI_DA_GROUP)
     end do
 
     deallocate (da_data)

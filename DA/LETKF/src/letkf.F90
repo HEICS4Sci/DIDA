@@ -201,6 +201,10 @@ contains
     call gen_obs_struct(ntimes, xb, axb)
     call GPTLstop("gen_obs_struct")
 
+    call GPTLstart("barrier_before_comm_obs_data")
+    call MPI_Barrier(comm_letkf, ierr)
+    call GPTLstop("barrier_before_comm_obs_data")
+
     call GPTLstart("comm_obs_data")
     call comm_obs_data(ntimes)
     call GPTLstop("comm_obs_data")

@@ -81,22 +81,24 @@ if (( $# == 2)); then
     if [ $mo_num -gt "0" ]; then
         mo_num=1
     fi
-    node_num=`expr $num_proc / $ntasks_per_node + $mo_num`
-    echo "[INFO] $OMP_NUM_THREADS/proc, $ntasks_per_node procs/node, $node_num nodes"
+    num_nodes=`expr $num_proc / $ntasks_per_node + $mo_num`
+    echo "[INFO] $OMP_NUM_THREADS/proc, $ntasks_per_node procs/node, $num_nodes nodes"
 
-    sbatch --exclusive -J $work_dir -N $node_num -n $num_proc  -p intel --ntasks-per-node=$ntasks_per_node -o log.out -e log.err x86.sh
+    sbatch --exclusive -J $work_dir -N $num_nodes -n $num_proc  -p intel --ntasks-per-node=$ntasks_per_node -o log.out -e log.err x86.sh
   elif [[ "$DIDA_PLATFORM" == "kp" ]]; then
     export OMP_NUM_THREADS=38  # 根据需要设置
-    ntasks_per_node=`expr 608 / $OMP_NUM_THREADS`
-    mo_num=`expr $num_proc % $ntasks_per_node`
-    if [ $mo_num -gt "0" ]; then
-        mo_num=1
-    fi
-    node_num=`expr $num_proc / $ntasks_per_node + $mo_num`
-    echo "[INFO] $OMP_NUM_THREADS cores/proc, $ntasks_per_node procs/node, $node_num nodes"
+    export ntasks_per_node_da=16
+    export ntasks_per_node_ai=16
+    export num_nodes_da=$(( (num_proc_da + ntasks_per_node_da - 1) / ntasks_per_node_da ))
+    export num_nodes_ai=$(( (num_proc_ai + ntasks_per_node_ai - 1) / ntasks_per_node_ai ))
+    export num_nodes=$((num_nodes_da + num_nodes_ai))
+    echo "[INFO] $OMP_NUM_THREADS cores/proc"
+    echo "[INFO] DA: $ntasks_per_node_da procs/node, $num_nodes_da nodes"
+    echo "[INFO] AI: $ntasks_per_node_ai procs/node, $num_nodes_ai nodes"
 
-    dsub -q q_genuser -nn $node_num -rpn $ntasks_per_node -n $work_dir -x job -o log.out -e log.err ./kp.sh
-    # dsub -q q_qingh -nn $node_num -rpn $ntasks_per_node -n $work_dir -x job -o log.out -e log.err ./kp.sh
+    dsub -q q_genuser -nn $num_nodes --replica $num_nodes -n $work_dir -x job -o log.out -e log.err ./kp.sh
+    # dsub -q q_qingh -nn $num_nodes --replica $num_nodes -n $work_dir -x job -o log.out -e log.err ./kp.sh
+    watch -n 1 'djob; tail -n 30 log.out'
   elif [[ "$DIDA_PLATFORM" == "sw" ]]; then
     cd $work_dir
     if [[ "$ai_use_python" == "true" ]]; then

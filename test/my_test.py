@@ -16,8 +16,9 @@ from python_mct.PyAttrVect import AttrVectInit
 from python_mct.PyTransfer import PyMCTRecv, PyMCTSend
 import gc
 import time
+from datetime import datetime
 
-num_cycles = 2  # 同化周期数
+num_cycles = 1  # 同化周期数
 total_num = 153  # 总member数
 group_num = total_num  # 组数
 
@@ -39,7 +40,7 @@ newGroup = comm.group.Excl([x for x in range(bias_rank)])
 new_comm = comm.Create_group(newGroup)
 
 # hostname = MPI.Get_processor_name()
-# print(f"[rank {comm_rank}] hostname = {hostname}", flush=True)
+# t p ri n t(f"[rank {comm_rank}] hostname = {hostname}", flush=True)
 
 new_comm_rank = new_comm.Get_rank()
 new_comm_size = new_comm.Get_size()
@@ -53,15 +54,20 @@ if group_rank % gather_cyc == 0:
         inf_mem = total_num - group_rank
 
 
+def tprint(msg, *, flush=True):
+    ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S.%f")
+    print(f"[{ts}] {msg}", flush=flush)
+
+
 def mct_init():
-    print(
+    tprint(
         f"[Fengwu] BEGIN: mct init, global_rank={comm_rank}, local_rank={new_comm_rank}"
     )
     py_root = bias_rank
     # py_comm = new_comm
     # (mem, lev, lat, lon)  -> (mem, lat, lon, lev)
     MCTWorldInit(mct_rank, comm, new_comm, mct_rank)
-    # print("done world init", comm_rank, flush=True)
+    # tprint("done world init", comm_rank, flush=True)
 
     member_id = group_rank * member_per_group
 
@@ -71,25 +77,25 @@ def mct_init():
     py_map_recv = MapInit(
         recv_st, recv_ln, new_comm, total_num * lev_num * lat_num * lon_num, mct_rank
     )
-    # print("done recv map init", comm_rank, flush=True)
+    # tprint("done recv map init", comm_rank, flush=True)
     router_recv = RouterInit(mct_rank - 1, py_map_recv, new_comm)
-    # print("done recv router init", comm_rank, flush=True)
+    # tprint("done recv router init", comm_rank, flush=True)
     vector_size_recv = py_map_recv.Getlsize(new_comm_rank)
-    # print("done recv vector init", comm_rank, flush=True)
+    # tprint("done recv vector init", comm_rank, flush=True)
     vec_recv = AttrVectInit(avsize=vector_size_recv, rList="val")
 
     bias_pos = group_rank * member_per_group * lev_num * lat_num * lon_num
     send_st = [bias_pos + 1]
     send_ln = [member_per_group * lev_num * lat_num * lon_num]
-    # print(new_comm_rank, send_st, send_ln, flush=True)
+    # tprint(new_comm_rank, send_st, send_ln, flush=True)
     # py_map_send = MapInit(send_st, send_ln, new_comm, total_num*lev_num*lat_num*lon_num, mct_rank)
-    # print("done send map init", comm_rank, flush=True)
+    # tprint("done send map init", comm_rank, flush=True)
     # router_send = RouterInit(mct_rank-1, py_map_send, new_comm)
-    # print("done send router init", comm_rank, flush=True)
+    # tprint("done send router init", comm_rank, flush=True)
     # vector_size_send = py_map_send.Getlsize(new_comm_rank)
-    # print("done send vector init", comm_rank, flush=True)
+    # tprint("done send vector init", comm_rank, flush=True)
     # vec_send = AttrVectInit(avsize=vector_size_send, rList='val')
-    print(
+    tprint(
         f"[Fengwu] END: mct init, global_rank={comm_rank}, local_rank={new_comm_rank}",
         flush=True,
     )
@@ -107,12 +113,12 @@ def denormalization(field, mean, std):
 
 def run(model, mean, std, recv_router, recv_vec, send_router, send_vec, iternum):
     new_comm.barrier()
-    print(
+    tprint(
         f"[Fengwu] BEGIN: Fengwu<-LETKF, local_rank={new_comm_rank}, iter={iternum}",
         flush=True,
     )
     PyMCTRecv(recv_router, recv_vec)
-    print(
+    tprint(
         f"[Fengwu] END: Fengwu<-LETKF, local_rank={new_comm_rank}, iter={iternum}",
         flush=True,
     )
@@ -130,23 +136,23 @@ def run(model, mean, std, recv_router, recv_vec, send_router, send_vec, iternum)
             tmp_rsv = rsv[mem_i : mem_i + 1]
             tmp_rsv = normalization(mean=mean, std=std, field=tmp_rsv)
 
-            # print(rsv.shape, rsv.dtype)
+            # tprint(rsv.shape, rsv.dtype)
 
             tmp_rsv = tmp_rsv.astype("float32")
             device = "cpu"
             ipt = torch.tensor(tmp_rsv).to(device)
 
             # Record the start time
-            print(
+            tprint(
                 f"[Fengwu] BEGIN: inference, local_rank={new_comm_rank}, iter={iternum}",
                 flush=True,
             )
             start_time = time.perf_counter()
-            with torch.no_grad():
-                opt = model(ipt)
-            # Record the end time
+            # with torch.no_grad():
+            #     opt = model(ipt)
+            opt = torch.randn(1, 138, 721, 1440, dtype=torch.float32, device="cpu")
             end_time = time.perf_counter()
-            print(
+            tprint(
                 f"[Fengwu] END: inference, local_rank={new_comm_rank}, iter={iternum}, elapsed {end_time - start_time:.6f} s",
                 flush=True,
             )
@@ -155,7 +161,7 @@ def run(model, mean, std, recv_router, recv_vec, send_router, send_vec, iternum)
 
             has_nan = np.isnan(tmp_result).any()
             if has_nan:
-                print(
+                tprint(
                     f"[Fengwu] Error: nan!!! local_rank={new_comm_rank}, iter={iternum}",
                     flush=True,
                 )
@@ -169,17 +175,17 @@ def run(model, mean, std, recv_router, recv_vec, send_router, send_vec, iternum)
         result = np.transpose(result, (0, 2, 3, 1))
 
         result = result.reshape(inf_mem * lev_num * lat_num * lon_num).astype("float64")
-        # print(result.dtype, flush=True)
+        # tprint(result.dtype, flush=True)
         send_vec.importRAttr("val", result)
 
-    print(
+    tprint(
         f"[Fengwu] BEGIN: Fengwu->LETKF, local_rank={new_comm_rank}, iter={iternum}",
         flush=True,
     )
     start_time = time.perf_counter()
     PyMCTSend(send_router, send_vec)
     end_time = time.perf_counter()
-    print(
+    tprint(
         f"[Fengwu] END: Fengwu->LETKF, local_rank={new_comm_rank}, iter={iternum}, elapsed {end_time - start_time:.6f} s",
         flush=True,
     )
@@ -188,19 +194,19 @@ def run(model, mean, std, recv_router, recv_vec, send_router, send_vec, iternum)
     # ipt_npy = np.load("/ddnstor/xuewei/jiaqilong/era5/13level/2018-01-01-00:00:00.npy").astype(np.float32)
     # ipt_npy = normalization(field=ipt_npy, mean=mean, std=std)
     # ipt_npy = np.expand_dims(ipt_npy, 0).astype(np.float32)
-    # print(ipt_npy.shape)
+    # tprint(ipt_npy.shape)
     # ipt = torch.tensor(ipt_npy).to(device)
 
     # for test
     # opt = model(ipt)
     # opt = opt[:, :69].detach().numpy()
     # opt = denormalization(field=opt, mean=mean, std=std)
-    # print(opt.shape)
+    # tprint(opt.shape)
     # np.save('output.npy', opt)
 
 
 def model_init():
-    print(
+    tprint(
         f"[Fengwu] BEGIN: model_init, local_rank={new_comm_rank}",
         flush=True,
     )
@@ -234,14 +240,14 @@ def model_init():
     std = np.load(std_npy_path)
 
     if group_rank % gather_cyc == 0:
-        # print(model_checkpoint, flush=True)
+        # tprint(model_checkpoint, flush=True)
         if os.path.exists(model_checkpoint):
             checkpoint_dict = torch.load(
                 model_checkpoint, map_location=torch.device("cpu")
             )
         else:
             # self.logger.info("checkpoint is not exist")
-            print("checkpoint is not exist")
+            tprint("checkpoint is not exist")
             checkpoint_dict = None
         checkpoint_model = checkpoint_dict
         # del checkpoint_dict['model']['max_logvar']
@@ -253,12 +259,12 @@ def model_init():
             else:
                 name = k
             new_state_dict[name] = v
-        # print(new_state_dict)
+        # tprint(new_state_dict)
         model.load_state_dict(new_state_dict)
         device = "cpu"
         model.to(device)
         model.eval()
-    print(
+    tprint(
         f"[Fengwu] END: model_init, local_rank={new_comm_rank}",
         flush=True,
     )
@@ -266,6 +272,7 @@ def model_init():
 
 
 def main():
+    tprint(f"[Fengwu] torch threads: {torch.get_num_threads()}")
     recv_router, recv_vec, send_router, send_vec = mct_init()
     model, mean, std = model_init()
     for x in range(num_cycles):

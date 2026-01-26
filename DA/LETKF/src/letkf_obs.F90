@@ -339,7 +339,6 @@ subroutine comm_obs_data(ntimes)
 
   integer :: ierr
   integer :: requests, id
-  integer :: current_requests
   integer, allocatable, dimension(:) :: request
   integer, allocatable, dimension(:, :) :: status
 
@@ -554,13 +553,7 @@ subroutine comm_obs_data(ntimes)
       end do
     end do
 
-    if (requests > 64) then
-      do i = 1, requests, 64
-        current_requests = min(requests - i + 1, 64)
-        call mpi_waitall(current_requests, request(i:i + current_requests - 1), status(:, i:i + current_requests - 1), ierr)
-      end do
-    end if
-    ! call mpi_waitall(requests, request(1:requests), status(:, 1:requests), ierr)
+    call mpi_waitall(requests, request(1:requests), status(:, 1:requests), ierr)
 
   end do
 
