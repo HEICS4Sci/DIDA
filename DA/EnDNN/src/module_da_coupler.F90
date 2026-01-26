@@ -41,7 +41,7 @@ module da_coupler
   use splitchar
   use var_info_mod
   use flogger
-  use fiona_mod
+  ! use fiona_mod
   !use process_mod
 
   implicit none
@@ -378,7 +378,7 @@ contains
     integer :: groupid
     character(12) :: curr_time_str
 
-    real*4, allocatable, dimension(:, :, :) :: temp_data !has to be real(4), directed read from bin file
+    real(4), allocatable, dimension(:, :, :) :: temp_data !has to be real(4), directed read from bin file
     axb_type, allocatable, dimension(:, :, :, :) :: nc_data
     axb_type, allocatable, dimension(:, :, :, :) :: da_data_t
     axb_type, allocatable, dimension(:, :, :, :) :: da_data
@@ -528,10 +528,6 @@ contains
 
     call MPI_COMM_RANK(MPI_DA_GROUP, myrank, ierr)
     call MPI_COMM_RANK(MPI_COMM_WORLD, myglobalrank, ierr)
-
-    if (da_nc_enabled) then
-      call fiona_init()
-    end if
 
     ens_step = 1
     lth = len_trim(init_root_path)

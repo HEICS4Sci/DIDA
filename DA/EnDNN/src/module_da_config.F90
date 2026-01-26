@@ -1,12 +1,13 @@
+! not used
 module da_config
   implicit none
 
   !namelist total
    character(30)  :: da_varname
-   real*4         :: da_loc_distance
+   real(4)         :: da_loc_distance
    integer        :: da_inflation_on
-   real*4         :: da_inflation_factor
-   real*4         :: da_polar_letkf_lat
+   real(4)         :: da_inflation_factor
+   real(4)         :: da_polar_letkf_lat
    integer        :: da_block_interval
    integer        :: da_block_overlap
    integer        :: da_var_num
@@ -16,8 +17,8 @@ module da_config
    integer        :: da_pc_f
    integer        :: da_pc_p1
    integer        :: da_pc_p2
-   real*4         :: da_proc_f
-   real*4         :: da_proc_p
+   real(4)         :: da_proc_f
+   real(4)         :: da_proc_p
 
 contains
   subroutine init_config_da()

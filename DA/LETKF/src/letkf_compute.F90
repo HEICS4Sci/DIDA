@@ -12,6 +12,7 @@
 ! Without vertical localization
 subroutine letkf_compute_nooverlap(xb, axb, xa, axa, ntimes)
   use string
+  use, intrinsic :: ieee_arithmetic
 
   ! background
   xb_type, intent(in) :: xb(ens, n, 1 - halo:nx + halo, 1 - halo:ny + halo)
@@ -58,7 +59,6 @@ subroutine letkf_compute_nooverlap(xb, axb, xa, axa, ntimes)
   integer :: rk
 #if (DEBUG == 1)
   integer :: debugi, debugj
-  real(8) :: debug_sum
   integer :: pflag
 #endif
   logical :: debug_print
@@ -118,7 +118,7 @@ subroutine letkf_compute_nooverlap(xb, axb, xa, axa, ntimes)
       ! call MPI_Abort(comm_letkf, 1, ierr)
       call GPTLstart("letkf_core")
       if (precision .ge. 52) then
-               !!! only once, yb will change after this call
+        !!! only once, yb will change after this call
         call letkf_core(ens, nobsl, yb(1:ens, 1:nobsl), rdiaginv(1:nobsl), &
                         dis(1:nobsl), rloc(1:nobsl), trans, overline_w, inflation_factor, pflag, evd_mat, da_collect_matrix)
       else
@@ -154,16 +154,14 @@ subroutine letkf_compute_nooverlap(xb, axb, xa, axa, ntimes)
       do debugi = 1, ens
         do debugj = 1, ens
           if (isnan(trans(debugj, debugi))) then
-            print *, "pid", pid, i, j, "nan!!"
             !calc_again = .true.
             !goto 20
-            call log_error("trans nan")
+            call log_error("trans nan at("//to_str(i)//","//to_str(j)//")")
           end if
         end do
         if (isnan(overline_w(debugi))) then
-          print *, "pid", pid, i, j, "nan!!"
           !calc_again = .true.
-          call log_error("overline_w nan ")
+          call log_error("overline_w nan at("//to_str(i)//","//to_str(j)//")")
         end if
         !print *, "trans", trans
       end do
@@ -688,7 +686,7 @@ subroutine xb_2_xa_batch(batch, si_array, ei_array, sj_array, ej_array, xb, axb,
   ! character(1), allocatable, dimension(:) :: transb_array
   ! integer, allocatable, dimension(:) :: m_array, n_array, k_array
   ! integer, allocatable, dimension(:) :: lda_array, ldb_array, ldc_array
-  ! real(8), allocatable, dimension(:) :: alpha_array, beta_array
+  ! allocatable, dimension(:) :: alpha_array, beta_array
   ! integer(8), allocatable, dimension(:) :: a_array, b_array, c_array
   ! integer, allocatable, dimension(:) :: group_size
 

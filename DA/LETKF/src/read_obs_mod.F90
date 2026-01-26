@@ -22,6 +22,7 @@ module read_obs_mod
     character(3),allocatable :: obs_varname(:)  ! variable name of obs; obs_varname(obs_nvar)
     integer, allocatable     :: obs_npos(:)     ! obs start position in background n; obs_npos(obs_nvar)
     integer, allocatable     :: index_obs(:), index_type(:), index_lat(:), index_lon(:) !! index for obs_ordered to save memory
+    ! TODO: fixed lat lon in double
     real(8), allocatable     :: lat(:), lon(:)  ! latitude and longitude of obs; lat/lon(obs_num)
     real(8), allocatable     :: ph(:,:)         ! pressure of obs; ph(obs_nz, obs_num)
     ayb_type, allocatable    :: dis_yo(:,:,:)   ! obs variable value(obs_nvar, obs_nz, obs_num)
@@ -658,6 +659,7 @@ contains
     obs_err_path = trim(obs_root_path) // 'era5_obserr.bin'
     allocate(temp_err(ov_max))
     if (myrk == 0) then
+      ! TODO: 单精度观测场
       obs_size = 4 * ov_max
       open(10, file=obs_err_path, access='direct', form='unformatted', status='old', recl=obs_size)
       read(10,rec=1) temp_err
@@ -737,6 +739,7 @@ contains
     allocate(randn_1d(obsinfo%obs_num), randn_3d(obsinfo%obs_nvar, obsinfo%obs_nz, obsinfo%obs_num))
 
     if (myrk == 0) then
+      ! TODO: 单精度观测场
       obs_size = 4 * ov_max * num_lat * num_lon
       open(10, file=obs_data_path, access='direct', form='unformatted', status='old', recl=obs_size)
       read(10,rec=1) src_data
