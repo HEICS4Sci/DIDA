@@ -107,6 +107,9 @@ subroutine letkf_compute_nooverlap(xb, axb, xa, axa, ntimes)
       if (sj < 1) sj = 1
       if (ej > nx) ej = nx
 
+      ! if (letkf_rk == 3) then
+      !   print *, "rank 3 processing cube i,j:", i, j
+      ! end if
       call GPTLstart("gen_yb_dis")
       call gen_yb_dis(sj, si, ej, ei, nobsl, yb, dis, rdiaginv, rloc, debug_print)
       call GPTLstop("gen_yb_dis")

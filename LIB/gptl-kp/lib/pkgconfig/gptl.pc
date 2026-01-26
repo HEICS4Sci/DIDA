@@ -1,9 +1,9 @@
-prefix=/home/share/huangdongqiang/tempdata/bisheng_gptl
+prefix=/home/share/zhouyongxiao/gptl-8.1.1/install
 exec_prefix=${prefix}
 libdir=${exec_prefix}/lib
 includedir=${prefix}/include
-ccompiler=mpicc
-fcompiler=mpifort
+ccompiler=clang
+fcompiler=flang
 
 Name: gptl
 Description: GPTL profiling library

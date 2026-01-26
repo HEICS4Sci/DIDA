@@ -18,33 +18,55 @@ export OMPI_MCA_rmaps_base_display_map=0            # 打印绑定信息
 
 ulimit -s unlimited
 ulimit -c unlimited
-    
-RANK=0
-RFPATH=${CCS_JOB_ID}-rankfile
-for NODE in `awk '{print $1}'  ${CCS_ALLOC_FILE} | sort  ` 
-do
-    for NUMA in {0..15}
-    do
-        echo rank $RANK=$NODE slot=$(($NUMA * 38))-$((NUMA * 38 + 37))
-        RANK=$(($RANK + 1))
-    done
-done >  ${RFPATH}
 
+# 获取所有节点列表并存入数组
+nodes=($(awk '{print $1}' ${CCS_ALLOC_FILE} | sort -u))
+
+# 初始化 Rankfile
 LETKF_RFPATH=${CCS_JOB_ID}-letkf-rankfile
 AI_RFPATH=${CCS_JOB_ID}-ai-rankfile
+> ${LETKF_RFPATH}
+> ${AI_RFPATH}
 
-awk -v n=${num_proc_da} '
-NR <= n { print > "'"${LETKF_RFPATH}"'" }
-NR >  n { print > "'"${AI_RFPATH}"'" }
-' ${RFPATH}
+GLOBAL_RANK=0
 
-# MPI_RUN_ARGS="--mca rmaps_rank_file_physical true \
-# MPI_RUN_ARGS="--rankfile $RFPATH  \
-# LETKF_MPI_RUN_ARGS="--rankfile $LETKF_RFPATH  \
-# LETKF_MPI_RUN_ARGS="--rankfile $LETKF_RFPATH  \
-# LETKF_MPI_RUN_ARGS="--rankfile $RFPATH  \
-LETKF_MPI_RUN_ARGS="\
-    --mca rmaps_rank_file_physical true \
+# --- 1. 生成 LETKF Rankfile ---
+curr_node_idx=0
+da_count=0
+while [ $da_count -lt $num_proc_da ]; do
+    NODE=${nodes[$curr_node_idx]}
+    STEP=$(( 16 / ntasks_per_node_da ))
+    
+    for (( i=0; i<$ntasks_per_node_da && $da_count<$num_proc_da; i++ )); do
+        TARGET_NUMA=$(( i * STEP ))
+        echo "rank $GLOBAL_RANK=$NODE slot=$(($TARGET_NUMA * 38))-$((TARGET_NUMA * 38 + 37))" >> ${LETKF_RFPATH}
+        GLOBAL_RANK=$((GLOBAL_RANK + 1))
+        da_count=$((da_count + 1))
+    done
+    curr_node_idx=$((curr_node_idx + 1))
+done
+
+# --- 2. 生成 AI Rankfile ---
+# 注意：AI 的起始节点索引紧接在 DA 节点之后
+ai_count=0
+while [ $ai_count -lt $num_proc_ai ]; do
+    NODE=${nodes[$curr_node_idx]}
+    STEP=$(( 16 / ntasks_per_node_ai ))
+    
+    for (( i=0; i<$ntasks_per_node_ai && $ai_count<$num_proc_ai; i++ )); do
+        TARGET_NUMA=$(( i * STEP ))
+        echo "rank $GLOBAL_RANK=$NODE slot=$(($TARGET_NUMA * 38))-$((TARGET_NUMA * 38 + 37))" >> ${AI_RFPATH}
+        GLOBAL_RANK=$((GLOBAL_RANK + 1))
+        ai_count=$((ai_count + 1))
+    done
+    curr_node_idx=$((curr_node_idx + 1))
+done
+
+# echo "Rankfiles generated: DA nodes: $num_nodes_da, AI nodes: $num_nodes_ai"
+RFPATH=${CCS_JOB_ID}-rankfile
+cat ${LETKF_RFPATH} ${AI_RFPATH} > ${RFPATH}
+
+COMMON_ARGS="--mca rmaps_rank_file_physical true \
     --mca grpcomm_direct_priority 100 \
     --mca coll_tuned_use_dynamic_rules true \
     --mca coll_tuned_alltoallv_algorithm 1\
@@ -57,27 +79,22 @@ LETKF_MPI_RUN_ARGS="\
     -x UCX_RNDV_THRESH=512K \
     -x BINDPROCNIC_NOSHOW=1"
 
-# AI_MPI_RUN_ARGS="--rankfile $AI_RFPATH  \
-# AI_MPI_RUN_ARGS="--rankfile $RFPATH  \
-    # --mca grpcomm_direct_priority 100 \
-AI_MPI_RUN_ARGS="--mca grpcomm_direct_priority 100 \
-    --mca rmaps_rank_file_physical true \
-    --mca coll_tuned_use_dynamic_rules true \
-    --mca coll_tuned_alltoallv_algorithm 1\
-    --mca plm_rsh_agent /usr/bin/ssh \
-    -x PATH \
-    -x LD_LIBRARY_PATH \
-    -x UCX_TLS=rc \
-    -x UCX_RC_VERBS_ROCE_LOCAL_SUBNET=y \
-    -x UCX_UD_VERBS_ROCE_LOCAL_SUBNET=y \
-    -x UCX_RNDV_THRESH=512K \
-    -x BINDPROCNIC_NOSHOW=1"
+LETKF_MPI_RUN_ARGS=""
+AI_MPI_RUN_ARGS=""
 
+# --- 构造运行命令 ---
 if [[ "$ai_use_python" == "true" ]]; then
-    echo "mpirun -n $num_proc_da $LETKF_MPI_RUN_ARGS ./dida.exe ./namelists.input : -n $num_proc_ai  $AI_MPI_RUN_ARGS /home/share/zhouyongxiao/miniconda3/envs/py310/bin/python ./$py_script $num_proc_da"
-    mpirun -n $num_proc_da $LETKF_MPI_RUN_ARGS ./dida.exe ./namelists.input : -n $num_proc_ai  $AI_MPI_RUN_ARGS /home/share/zhouyongxiao/miniconda3/envs/py310/bin/python ./$py_script $num_proc_da
+    # MPMD 模式：DA + AI
+    # 注意：--rankfile 放在全局位置
+    CMD="mpirun --rankfile ${RFPATH} \
+        -n $num_proc_da $LETKF_MPI_RUN_ARGS $COMMON_ARGS ./dida.exe ./namelists.input : \
+        -n $num_proc_ai $AI_MPI_RUN_ARGS $COMMON_ARGS /home/share/zhouyongxiao/miniconda3/envs/py310/bin/python ./$py_script $num_proc_da"
 else
-    echo "mpirun -n $num_proc $MPI_RUN_ARGS ./dida.exe ./namelists.input"
-    mpirun -n $num_proc $MPI_RUN_ARGS ./dida.exe ./namelists.input
+    # 纯 DA 模式
+    # 如果此时 num_proc 对应的 rankfile 不同，请确保 RFPATH 正确
+    CMD="mpirun --rankfile ${LETKF_RFPATH} -n $num_proc $COMMON_ARGS ./dida.exe ./namelists.input"
 fi
+
+echo "$CMD"
+eval $CMD
 
