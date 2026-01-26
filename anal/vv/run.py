@@ -1,6 +1,7 @@
 import os
 import f90nml
 import configparser
+import shutil
 
 
 def update_ini(ini_path, section, updates):
@@ -26,55 +27,47 @@ def update_ini(ini_path, section, updates):
 
 
 if __name__ == "__main__":
-    # please modify cases and pwdcase
-    cases = ["zyx_16mem-4"]
-    cases = ["zyx_16mem"]
-    cases = ["collect_vert"]
-    cases = ["collect_vert_16"]
-    cases = ["collect_vert_153"]
-    cases = ["collect_novert_16"]
-    cases = ["collect_vert_153"]
-    cases = ["collect_novert_16-3"]
-    cases = ["collect_novert_153-3"]
-    cases = ["zyx_16mem_1"]
-    cases = ["nc-test-baseline-double"]
-    cases = ["nc-test-baseline"]
-    cases = ["nc-test-double"]
-    cases = ["nc-test-single"]
-    cases = ["validate"]
-    cases = ["dida-double", "dida-single"]
-    for case in cases:
-        pwdcase = f"/home/export/online1/mdt00/shisuan/swthhpca/jxt/dida_2024_merge/test/{case}/"
-        pwdcase = f"/home/export/online1/mdt00/shisuan/swthhpca/zyx/dida/test/{case}/"
-        pwdcase = f"/home/thdida_group/thdida/data/zzz/DIDA_TEST/25/{case}/"
-        pwdcase = f"/home/thdida_group/thdida/data/jxt/dida-code/test/{case}/"
-        pwdcase = f"/home/thdida_group/thdida/data/zzz/DIDA_TEST/25/{case}/"
-        pwdcase = f"/online1/thdida_group/thdida/zyx/dida/test/{case}/"
-        pwdcase = f"/home/thdida_group/zhouyx/data/DIDA/test/{case}/"
-        #pwdcase = f"/home/thdida_group/thdida/data/zzz/DIDA_TEST/25/{case}/"
-        # obsstat_end_time = "2018,01,01,00,00"
-        obsstat_end_time = "2018,01,01,06,00"
-        # obsstat_end_time = "2018,01,07,18,00"
-        # obsstat_end_time = "2018,01,02,18,00"
-        # obsstat_end_time = "2018,01,01,06,00"
-        # obsstat_end_time = "2018,01,02,18,00"
-        # obsstat_end_time = "2018,01,02,18,00"
-        use_nc = 0  # binary files
-        use_nc = 1  # nc filess
 
-        ini = "./namelist/initial_for_obstat.input"
-        nl = f90nml.read(f"{pwdcase}namelists.input")
+    # ===== 基础路径（DIDA test路径）=====
+    base_root = "/home/thdida_group/zhouyx/data/DIDA/test/"
+    cases = ["collect_vert_16"]
+    cases = ["zzz-repeat"]
+    for case in cases:
+        obsstat_end_time = "2018,01,01,06,00"
+        use_nc = 0  # binary files
+        use_nc = 1  # nc files
+
+        # ===== 文件路径 =====
+        pwdcase = os.path.join(base_root, case)
+        pwdcase = os.path.abspath(pwdcase) + os.sep   # 保证以 / 结尾
+        namelist_file = os.path.join(pwdcase, "namelists.input")
+        ini = os.path.join("namelist", "initial_for_obstat.input")
+
+        # ===== 读取 namelist =====
+        nl = f90nml.read(namelist_file)
         std_path = nl["namelist_total"]["obs_root_path"]
-        # std_path = "/home/thdida_group/thdida/data/zyx/obs-sw/"
+
+        # ===== 更新 ini =====
         update_ini(
             ini,
             "obstat_ini",
             {
                 "path_nc": f"'{pwdcase}'",
-                "namelist_file": f"'{pwdcase}namelists.input'",
+                "namelist_file": f"'{namelist_file}'",
                 "obsstat_end_time": f"'{obsstat_end_time}'",
                 "std_path": f"'{std_path}'",
             },
         )
-        pwd = f"sh launch.sh output/{case} {use_nc}"
-        os.system(pwd)
+        # ===== 输出目录 =====
+        out_dir = os.path.join("output", case)
+        os.makedirs(out_dir, exist_ok=True)
+
+        # ===== 保存配置文件 =====
+        shutil.copy(namelist_file, os.path.join(out_dir, "namelists.input"))
+        shutil.copy(ini, os.path.join(out_dir, "initial_for_obstat.input"))
+
+        print(f"[INFO] namelist & ini saved to {out_dir}", flush=True)
+
+        # ===== 启动任务（只保留一次）=====
+        cmd = f"sh launch.sh {out_dir} {use_nc}"
+        os.system(cmd)
