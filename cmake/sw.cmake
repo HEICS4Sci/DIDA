@@ -298,6 +298,7 @@ link_directories(/usr/sw/yyzlib/hgemm)
 link_directories(DA/LLM/c_model-sw/libs)
 link_directories(LIB/sw_evd)
 
+add_subdirectory(LIB/perlin)
 add_subdirectory(LIB/MCT)
 #add_subdirectory(LIB/REDIS)
 add_subdirectory(LIB/flogger/)

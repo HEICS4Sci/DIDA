@@ -313,6 +313,7 @@ link_directories(LIB/gptl-x86/lib)
 link_directories(LIB/mpal-x86/lib)
 link_directories(DA/LLM/c_model-x86/libs)
 
+add_subdirectory(LIB/perlin)
 add_subdirectory(LIB/MCT)
 #add_subdirectory(LIB/REDIS)
 add_subdirectory(LIB/flogger/)

@@ -289,6 +289,8 @@ contains
     nc_size = GlobalSegMap_lsize(NC_MAP, MPI_DA_GROUP)
     call AttrVect_init(NC_AV, rList="val", lsize=nc_size)
 
+    call log_notice("nc_size="//to_str(nc_size))
+
     call Rearranger_init(NC_MAP, DA_PY_MAP, MPI_DA_GROUP, R_NC2DA)
     if (da_nc_enabled) then
       call Rearranger_init(DA_PY_MAP, NC_MAP, MPI_DA_GROUP, R_DA2NC)
@@ -557,87 +559,146 @@ contains
     lth = len_trim(init_root_path)
 
     ! era5-dataset-init-member: 69*721*1440
+    ! nc_data(:, :, :, :) = 1
+
+    ! 1. perlin version
     call GPTLstart("generate_members_main")
     call generate_members_main(MPI_DA_GROUP, init_root_path, perlin_data)
     call GPTLstop("generate_members_main")
-    
+
+    ! TODO: fixed nc_mem=1
     if (nc_mem > 0) then
-      call mycheck_nan_1d(perlin_data, num_lon*num_lat*dnn_max, "perlin_data before nc import")
-      recv_ncdata = perlin_data
-      call mycheck_nan_1d(recv_ncdata, num_lon*num_lat*dnn_max, "recv_ncdata before nc import")
+      debug_int = 0
+      do iz = 1, dnn_max
+        do iy = 1, num_lat
+          do ix = 1, num_lon
+            nc_data(ix, iy, iz, 1) = perlin_data(debug_int + 1)
+            debug_int = debug_int + 1
+          end do
+        end do
+      end do
+
+      debug_int = 0
+      do mem_i = 1, nc_mem
+        do iy = 1, num_lat
+          do ix = 1, num_lon
+            do iz = 1, dnn_max
+              recv_ncdata(debug_int + 1) = nc_data(ix, iy, iz, mem_i)
+              debug_int = debug_int + 1
+            end do
+          end do
+        end do
+      end do
       call AttrVect_importRAttr(NC_AV, "val", recv_ncdata)
-      !   ens_id = 0 + (nc_memst - 1)*ens_step
-      !era5
-      ! do i = 1, nc_mem
-      !   init_data_paths(i) = init_root_path
-      !   write (s_id, "(i0)") ens_id
-      !   lens = len_trim(s_id)
-
-      !   init_data_paths(i) (lth - 4:lth - 4 + lens - 1) = s_id
-      !   init_data_paths(i) (lth - 4 + lens:lth - 4 + lens + 3) = '.bin'
-      !   ens_id = ens_id + ens_step
-      ! end do
-
-      !GMCORE
-      !do i = 1, nc_mem
-      !  init_data_paths(i) = init_root_path
-      !  write(s_id,"(i3.3)") ens_id
-      !  init_data_paths(i)(lth-5:lth-3) = s_id
-      !  ens_id = ens_id + ens_step
-      !end do
-
-      !call fiona_open_dataset('i0', file_paths=init_data_paths)
-      ! nc_data(:, :, :, :) = 1
-
-      ! do i = 1, nc_mem
-
-      !   da_size = 4*dnn_max*num_lon*num_lat
-
-      !   open (10, file=init_data_paths(i), access='direct', form='unformatted', status='old', recl=da_size)
-      !   read (10, rec=1) temp_data
-      !   nc_data(:, :, :, i) = temp_data(:, :, :)
-      !   close (10)
-      !   do is = 1, num_lon
-      !     do js = 1, num_lat
-      !       do ks = 1, dnn_max
-      !         if (isnan(temp_data(is, js, ks))) then
-      !           print *, nc_memst + i, "nc nan!!!"
-      !           stop
-      !         end if
-      !       end do
-      !     end do
-      !   end do
-
-      !   !     !call fiona_start_input('i0', file_idx=i)
-
-      !   !     !is = 1; ie = num_lon
-      !   !     !js = 1; je = num_lat
-      !   !     !ks = 1; ke = num_lev
-      !   !     !nc_start = [is,js,ks]
-      !   !     !nc_count = [ie,je,ke]
-
-      !   !     !call fiona_input('i0', 'phs', nc_data(is:ie,js:je,1,i), start=nc_start, count=nc_count)
-      !   !     !call fiona_input('i0', 'pt' , nc_data(is:ie,js:je,65+ks:65+ke,i), start=nc_start, count=nc_count)
-      !   !     !call fiona_input('i0', 'u_Agrid', nc_data(is:ie,js:je,1+ks:1+ke,i), start=nc_start, count=nc_count)
-      !   !     !call fiona_input('i0', 'v_Agrid', nc_data(is:ie,js:je,33+ks:33+ke,i), start=nc_start, count=nc_count)
-      !   !     !call fiona_end_input('i0')
-
-      ! end do
-
-      ! print *, "nc_read_data", myrank, nc_data(1, 10, 1, 1), nc_data(1, 11, 1, 1), nc_data(1, 12, 1, 1), nc_data(1, 13, 1, 1)
-
-      !   debug_int = 0
-      !   do mem_i = 1, nc_mem
-      !     do iy = 1, num_lat
-      !       do ix = 1, num_lon
-      !         do iz = 1, dnn_max
-      !           recv_ncdata(debug_int + 1) = nc_data(ix, iy, iz, mem_i)
-      !           debug_int = debug_int + 1
-      !         end do
-      !       end do
-      !     end do
-      !   end do
     end if
+
+    ! ! 2. offline version
+    ! if (nc_mem > 0) then
+    !   ens_id = 0 + (nc_memst - 1)*ens_step
+    !   do i = 1, nc_mem
+    !     init_data_paths(i) = init_root_path
+    !     write (s_id, "(i0)") ens_id
+    !     lens = len_trim(s_id)
+
+    !     init_data_paths(i) (lth - 4:lth - 4 + lens - 1) = s_id
+    !     init_data_paths(i) (lth - 4 + lens:lth - 4 + lens + 3) = '.bin'
+    !     ens_id = ens_id + ens_step
+    !   end do
+
+    !   do i = 1, nc_mem
+    !     da_size = 4*dnn_max*num_lon*num_lat
+    !     open (10, file=init_data_paths(i), access='direct', form='unformatted', status='old', recl=da_size)
+    !     read (10, rec=1) temp_data
+    !     nc_data(:, :, :, i) = temp_data(:, :, :)
+    !     close (10)
+    !     do is = 1, num_lon
+    !       do js = 1, num_lat
+    !         do ks = 1, dnn_max
+    !           if (isnan(temp_data(is, js, ks))) then
+    !             print *, nc_memst + i, "nc nan!!!"
+    !             stop
+    !           end if
+    !         end do
+    !       end do
+    !     end do
+    !   end do
+
+    !   debug_int = 0
+    !   do mem_i = 1, nc_mem
+    !     do iy = 1, num_lat
+    !       do ix = 1, num_lon
+    !         do iz = 1, dnn_max
+    !           recv_ncdata(debug_int + 1) = nc_data(ix, iy, iz, mem_i)
+    !           debug_int = debug_int + 1
+    !         end do
+    !       end do
+    !     end do
+    !   end do
+
+    !   call AttrVect_importRAttr(NC_AV, "val", recv_ncdata)
+    ! end if
+
+    !era5
+    ! do i = 1, nc_mem
+    !   init_data_paths(i) = init_root_path
+    !   write (s_id, "(i0)") ens_id
+    !   lens = len_trim(s_id)
+
+    !   init_data_paths(i) (lth - 4:lth - 4 + lens - 1) = s_id
+    !   init_data_paths(i) (lth - 4 + lens:lth - 4 + lens + 3) = '.bin'
+    !   ens_id = ens_id + ens_step
+    ! end do
+
+    !GMCORE
+    !do i = 1, nc_mem
+    !  init_data_paths(i) = init_root_path
+    !  write(s_id,"(i3.3)") ens_id
+    !  init_data_paths(i)(lth-5:lth-3) = s_id
+    !  ens_id = ens_id + ens_step
+    !end do
+
+    !call fiona_open_dataset('i0', file_paths=init_data_paths)
+    ! nc_data(:, :, :, :) = 1
+
+    ! do i = 1, nc_mem
+
+    !   da_size = 4*dnn_max*num_lon*num_lat
+
+    !   open (10, file=init_data_paths(i), access='direct', form='unformatted', status='old', recl=da_size)
+    !   read (10, rec=1) temp_data
+    !   nc_data(:, :, :, i) = temp_data(:, :, :)
+    !   close (10)
+    !   do is = 1, num_lon
+    !     do js = 1, num_lat
+    !       do ks = 1, dnn_max
+    !         if (isnan(temp_data(is, js, ks))) then
+    !           print *, nc_memst + i, "nc nan!!!"
+    !           stop
+    !         end if
+    !       end do
+    !     end do
+    !   end do
+
+    !   !     !call fiona_start_input('i0', file_idx=i)
+
+    !   !     !is = 1; ie = num_lon
+    !   !     !js = 1; je = num_lat
+    !   !     !ks = 1; ke = num_lev
+    !   !     !nc_start = [is,js,ks]
+    !   !     !nc_count = [ie,je,ke]
+
+    !   !     !call fiona_input('i0', 'phs', nc_data(is:ie,js:je,1,i), start=nc_start, count=nc_count)
+    !   !     !call fiona_input('i0', 'pt' , nc_data(is:ie,js:je,65+ks:65+ke,i), start=nc_start, count=nc_count)
+    !   !     !call fiona_input('i0', 'u_Agrid', nc_data(is:ie,js:je,1+ks:1+ke,i), start=nc_start, count=nc_count)
+    !   !     !call fiona_input('i0', 'v_Agrid', nc_data(is:ie,js:je,33+ks:33+ke,i), start=nc_start, count=nc_count)
+    !   !     !call fiona_end_input('i0')
+
+    ! end do
+
+    ! print *, "nc_read_data", myrank, nc_data(1, 10, 1, 1), nc_data(1, 11, 1, 1), nc_data(1, 12, 1, 1), nc_data(1, 13, 1, 1)
+
+    ! end if
+
     !call log_notice("nc read data end")
     call Rearranger_rearrange(NC_AV, DA_AV_PY, R_NC2DA)
     !call log_notice("nc rearrange")

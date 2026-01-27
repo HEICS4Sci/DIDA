@@ -259,6 +259,7 @@ link_directories(${KML_ROOT}/sve512) # klapack_full
 link_directories(${KML_ROOT}/sme/kblas/multi) # kblas
 link_directories(LIB/perlin-kp)
 
+add_subdirectory(LIB/perlin)
 add_subdirectory(LIB/MCT)
 #add_subdirectory(LIB/REDIS)
 add_subdirectory(LIB/flogger/)
