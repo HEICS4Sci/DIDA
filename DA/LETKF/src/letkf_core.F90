@@ -55,7 +55,8 @@ subroutine check_nan_2d(arr, n1, n2, tag)
 end subroutine check_nan_2d
 
 subroutine letkf_core(nanals, nobsl, hxens_in, rdiaginv, dep, rloc, trans, overline_w, inflation_factor, pflag, evd_mat, da_collect_matrix)
-  USE omp_lib
+  use omp_lib
+  use flogger
 
   implicit none
   integer, intent(in) :: nanals
@@ -192,12 +193,14 @@ subroutine letkf_core(nanals, nobsl, hxens_in, rdiaginv, dep, rloc, trans, overl
     print *, "syev* failed, ierr=", ierr
   end if
 
+  print *, "before update", eival(:)
   call GPTLstart("eigenvals+(k-1)")
   do nanal = 1, nanals
     !work1(nanal,nanal) = work1(nanal,nanal) + real(nanals-1, 8) / inflation_factor
     eival(nanal) = eival(nanal) + real(nanals - 1, 8)/inflation_factor
   end do
   call GPTLstop("eigenvals+(k-1)")
+  print *, "after update", eival(:)
 
   call check_nan_1d(eival, nanals, "eival")
 
@@ -324,6 +327,10 @@ subroutine letkf_core(nanals, nobsl, hxens_in, rdiaginv, dep, rloc, trans, overl
   !$acc PARALLEL LOOP TILE(acc_tile) COPYIN(eival(j),eivec(*,j),nanals,acc_tile) COPYOUT(work1(*,j)) LOCAL(rho)
 #endif
   do j = 1, nanals
+    if (real(nanals - 1, 8)/eival(j)) then
+      call log_notice("Division by zero in letkf_core: eival")
+      print *, real(nanals - 1, 8)/eival(j)
+    end if
     rho = sqrt(real(nanals - 1, 8)/eival(j))
     call check_nan_1d(rho, 1, "rho in work1")
     do i = 1, nanals

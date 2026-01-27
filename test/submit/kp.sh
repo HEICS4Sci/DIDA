@@ -4,6 +4,7 @@
 # source /work_ssd/software/HPCKit/latest/setvars.sh --use-bisheng --force
 #echo `/usr/bin/env`
 
+export OMP_NUM_THREADS=38  # 根据需要设置
 export OMP_PROC_BIND=close
 export OMP_PLACES=cores
 export OMP_MAX_ACTIVE_LEVELS=1
@@ -77,6 +78,7 @@ COMMON_ARGS="--mca rmaps_rank_file_physical true \
     -x UCX_RC_VERBS_ROCE_LOCAL_SUBNET=y \
     -x UCX_UD_VERBS_ROCE_LOCAL_SUBNET=y \
     -x UCX_RNDV_THRESH=512K \
+    -x OMP_NUM_THREADS \
     -x BINDPROCNIC_NOSHOW=1"
 
 LETKF_MPI_RUN_ARGS=""

@@ -89,7 +89,7 @@ if (( $# == 2)); then
   elif [[ "$DIDA_PLATFORM" == "kp" ]]; then
     export OMP_NUM_THREADS=38  # 根据需要设置
     export ntasks_per_node_da=16
-    export ntasks_per_node_ai=16
+    export ntasks_per_node_ai=4
     export num_nodes_da=$(( (num_proc_da + ntasks_per_node_da - 1) / ntasks_per_node_da ))
     export num_nodes_ai=$(( (num_proc_ai + ntasks_per_node_ai - 1) / ntasks_per_node_ai ))
     export num_nodes=$((num_nodes_da + num_nodes_ai))
@@ -97,6 +97,7 @@ if (( $# == 2)); then
     echo "[INFO] DA: $ntasks_per_node_da procs/node, $num_nodes_da nodes"
     echo "[INFO] AI: $ntasks_per_node_ai procs/node, $num_nodes_ai nodes"
 
+    # dsub -q q_eapp -nn $num_nodes --replica $num_nodes -n $work_dir -x job -o log.out -e log.err ./kp.sh
     dsub -q q_genuser -nn $num_nodes --replica $num_nodes -n $work_dir -x job -o log.out -e log.err ./kp.sh
     # dsub -q q_qingh -nn $num_nodes --replica $num_nodes -n $work_dir -x job -o log.out -e log.err ./kp.sh
     watch -n 1 'djob; tail -n 30 log.out'

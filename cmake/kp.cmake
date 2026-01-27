@@ -257,6 +257,7 @@ link_directories(LIB/gptl-kp/lib)
 link_directories(DA/LLM/c_model-x86/libs)
 link_directories(${KML_ROOT}/sve512) # klapack_full
 link_directories(${KML_ROOT}/sme/kblas/multi) # kblas
+link_directories(LIB/perlin-kp)
 
 add_subdirectory(LIB/MCT)
 #add_subdirectory(LIB/REDIS)

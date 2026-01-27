@@ -35,6 +35,9 @@ set (dnn_files
   ../EnDNN/src/module_da_config.F90
   ../EnDNN/src/module_da_coupler.F90
   ../EnDNN/src/module_da_parallel.F90
+  ../perlin/perlin_c_interface.F90
+  ../perlin/perlin_config.F90
+  ../perlin/perlin_ensemble.F90
   ../LLM/c_model-x86/main.c
 #  ../LLM/c_model-x86/model/layers.c
 #  ../LLM/c_model-x86/model/utils.c
@@ -53,4 +56,4 @@ target_link_libraries(letkf letkf_core atm utils atm coupler  ${MPI_Fortran_LIBR
 add_library(da ${dnn_files})
 #target_link_libraries(letkf atm utils coupler  ${MPI_Fortran_LIBRARIES} )
 # target_link_libraries(da letkf letkf_core utils atm flogger coupler  mpal rpe cadnaF ${MPI_Fortran_LIBRARIES})
-target_link_libraries(da letkf letkf_core utils atm flogger coupler ${MPI_Fortran_LIBRARIES})
+target_link_libraries(da letkf letkf_core utils atm flogger coupler perlin ${MPI_Fortran_LIBRARIES})

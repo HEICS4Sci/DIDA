@@ -472,7 +472,7 @@ contains
 
     ! invoke before in dafatm_coupling
     ! call fiona_init()
-    call fiona_create_dataset(fid0, file_path=trim(adjustl(hash_key_amb), mpi_comm=MPI_DA_GROUP)
+    call fiona_create_dataset(fid0, file_path=trim(adjustl(hash_key_amb)), mpi_comm=MPI_DA_GROUP)
     call fiona_add_att(fid0, 'num_lon', num_lon)
     call fiona_add_att(fid0, 'num_lat', num_lat)
     call fiona_add_att(fid0, 'num_lev', num_lev)
@@ -484,7 +484,7 @@ contains
     call fiona_add_dim(fid0, 'lat', size=num_lat_out, add_var=.true., decomp=.true.)
     call fiona_add_dim(fid0, 'lev', size=num_lev_out, add_var=.true., decomp=.false.)
 
-    call fiona_create_dataset(fid1, file_path=trim(adjustl(hash_key_axb), mpi_comm=MPI_DA_GROUP)
+    call fiona_create_dataset(fid1, file_path=trim(adjustl(hash_key_axb)), mpi_comm=MPI_DA_GROUP)
     call fiona_add_att(fid1, 'num_lon', num_lon)
     call fiona_add_att(fid1, 'num_lat', num_lat)
     call fiona_add_att(fid1, 'num_lev', num_lev)

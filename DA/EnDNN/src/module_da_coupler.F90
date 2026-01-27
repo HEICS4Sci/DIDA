@@ -339,11 +339,32 @@ contains
 
   end subroutine
 
+  subroutine mycheck_nan_1d(arr, n, tag)
+    use, intrinsic :: ieee_arithmetic
+    use flogger
+    use string
+    implicit none
+
+    integer, intent(in) :: n
+    yb_type, intent(in) :: arr(n)
+    character(len=*), intent(in) :: tag
+
+    integer :: i
+
+    do i = 1, n
+      if (ieee_is_nan(arr(i))) then
+        call log_notice("[NaN] "//tag//" index=("//to_str(i)//")")
+        return
+      end if
+    end do
+  end subroutine mycheck_nan_1d
+
   subroutine dafatm_coupling(MPI_DA_GROUP)
 
     use datetime
     use coupler_config, only: da_start_time_array => da_start_time, end_time_array => end_time, &
                               da_in_seconds
+    use perlin_ensemble
 
     implicit none
     integer, intent(in) :: MPI_DA_GROUP
@@ -394,6 +415,8 @@ contains
     ! xb_type, allocatable, dimension(:, :, :, :) :: data_to_svr_all
     xb_type, allocatable, dimension(:, :, :, :) :: data_from_svr
     ! xb_type, allocatable, dimension(:, :, :, :) :: data_from_svr_sep
+    real(4), allocatable, dimension(:) :: perlin_data
+
     integer :: data_info(10)
     integer :: send_data_sz, recv_data_sz, da_size
     integer :: istat(mpi_status_size)
@@ -492,6 +515,7 @@ contains
     ! allocate(data_to_svr_all(svr_ensemble,n_max,1:ny,1:nx))
     allocate (data_from_svr(svr_ensemble, dnn_max, 1:ny, 1:nx))
     ! allocate(data_from_svr_sep(svr_ensemble/svr_proc_num,n_max,1:ny,1:nx))
+    allocate (perlin_data(num_lon*num_lat*dnn_max))
     if (nc_mem > 0) then
       allocate (nc_data(num_lon, num_lat, dnn_max, nc_mem))
       allocate (temp_data(num_lon, num_lat, dnn_max))
@@ -533,19 +557,26 @@ contains
     lth = len_trim(init_root_path)
 
     ! era5-dataset-init-member: 69*721*1440
+    call GPTLstart("generate_members_main")
+    call generate_members_main(MPI_DA_GROUP, init_root_path, perlin_data)
+    call GPTLstop("generate_members_main")
+    
     if (nc_mem > 0) then
-
-      ens_id = 0 + (nc_memst - 1)*ens_step
+      call mycheck_nan_1d(perlin_data, num_lon*num_lat*dnn_max, "perlin_data before nc import")
+      recv_ncdata = perlin_data
+      call mycheck_nan_1d(recv_ncdata, num_lon*num_lat*dnn_max, "recv_ncdata before nc import")
+      call AttrVect_importRAttr(NC_AV, "val", recv_ncdata)
+      !   ens_id = 0 + (nc_memst - 1)*ens_step
       !era5
-      do i = 1, nc_mem
-        init_data_paths(i) = init_root_path
-        write (s_id, "(i0)") ens_id
-        lens = len_trim(s_id)
+      ! do i = 1, nc_mem
+      !   init_data_paths(i) = init_root_path
+      !   write (s_id, "(i0)") ens_id
+      !   lens = len_trim(s_id)
 
-        init_data_paths(i) (lth - 4:lth - 4 + lens - 1) = s_id
-        init_data_paths(i) (lth - 4 + lens:lth - 4 + lens + 3) = '.bin'
-        ens_id = ens_id + ens_step
-      end do
+      !   init_data_paths(i) (lth - 4:lth - 4 + lens - 1) = s_id
+      !   init_data_paths(i) (lth - 4 + lens:lth - 4 + lens + 3) = '.bin'
+      !   ens_id = ens_id + ens_step
+      ! end do
 
       !GMCORE
       !do i = 1, nc_mem
@@ -556,7 +587,8 @@ contains
       !end do
 
       !call fiona_open_dataset('i0', file_paths=init_data_paths)
-      nc_data(:, :, :, :) = 1
+      ! nc_data(:, :, :, :) = 1
+
       ! do i = 1, nc_mem
 
       !   da_size = 4*dnn_max*num_lon*num_lat
@@ -594,20 +626,17 @@ contains
 
       ! print *, "nc_read_data", myrank, nc_data(1, 10, 1, 1), nc_data(1, 11, 1, 1), nc_data(1, 12, 1, 1), nc_data(1, 13, 1, 1)
 
-      debug_int = 0
-      do mem_i = 1, nc_mem
-        do iy = 1, num_lat
-          do ix = 1, num_lon
-            do iz = 1, dnn_max
-              recv_ncdata(debug_int + 1) = nc_data(ix, iy, iz, mem_i)
-              debug_int = debug_int + 1
-            end do
-          end do
-        end do
-      end do
-
-      call AttrVect_importRAttr(NC_AV, "val", recv_ncdata)
-
+      !   debug_int = 0
+      !   do mem_i = 1, nc_mem
+      !     do iy = 1, num_lat
+      !       do ix = 1, num_lon
+      !         do iz = 1, dnn_max
+      !           recv_ncdata(debug_int + 1) = nc_data(ix, iy, iz, mem_i)
+      !           debug_int = debug_int + 1
+      !         end do
+      !       end do
+      !     end do
+      !   end do
     end if
     !call log_notice("nc read data end")
     call Rearranger_rearrange(NC_AV, DA_AV_PY, R_NC2DA)
@@ -829,7 +858,7 @@ contains
 
       call GPTLstart("letkf_cycles")
       call log_notice("BEGIN: LETKF Cycle "//to_str(ts))
-      
+
       call GPTLstart("letkf_re_back")
       if (ts > 1) then
 
@@ -1261,6 +1290,7 @@ contains
     deallocate (spread_a)
     deallocate (data_to_svr)
     deallocate (data_from_svr)
+    deallocate (perlin_data)
 
   end subroutine
 

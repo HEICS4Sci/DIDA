@@ -2,7 +2,7 @@
     case_name = 'fengwu_test'
     redis_address = '172.16.149.1:6401,172.16.149.1:6402'
     atm_mpas_sceneid = 'e1801'
-    init_root_path = '/home/share/eapp_data/202601071527/datacopy_20260103/10240_member/2018010100_0.bin'
+    init_root_path = '/home/share/weihao/member_test'
     obs_root_path = '/home/share/eapp_data/202601071527/datacopy_20260103/era5_13level_201801/'
     checkpoint_path = '/home/xuewei/ddn/jxt/dida_chk/'
     wr_checkpoint = 0
@@ -15,7 +15,7 @@
     atm_phase_diff = 1800
     da_endnn_in_seconds = 30
     da_start_time = 2018, 1, 1, 0, 0
-    end_time = 2018, 1, 1, 6, 0
+    end_time = 2018, 1, 1, 12, 0
     da_in_seconds = 21600
     atm_ensemble_total = 16
     atm_ensemble_group = 0
@@ -34,11 +34,11 @@
     ai_parameter_path         = "/home/thdida_group/thdida/data/zyx/dida/DA/LLM/parameters_bin"
     atm_group = 0
     atm_group_num = 0
-    atm_stride = 512
+    atm_stride = 128
     atm_root = 0
-    da_group = 512
+    da_group = 128
     da_group_num = 1
-    da_stride = 512
+    da_stride = 128
     da_root = 0
     da_nc_enabled = .false.
     da_nc_force_fp32 = .false.
