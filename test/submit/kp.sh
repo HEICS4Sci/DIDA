@@ -1,5 +1,6 @@
 #!/bin/bash
 #DSUB --mpi hmpi
+#DSUB -R "cpu=38"
 
 # source /work_ssd/software/HPCKit/latest/setvars.sh --use-bisheng --force
 #echo `/usr/bin/env`

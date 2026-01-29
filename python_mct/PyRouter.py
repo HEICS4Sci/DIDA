@@ -39,7 +39,6 @@ def RouterInit(otherid: int, myMap: SegmentMap, myComm: MPI.Comm) -> Router:
         MPI.Request.Wait(req, sts)
     myComm.Bcast([rbuf, 1, MPI.INT], 0)
     RemoteSegs = rbuf[0]
-
     #print ("python_remote_segs", RemoteRootId, RemoteSegs)
     tlim = 10000000
     

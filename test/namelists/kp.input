@@ -34,11 +34,11 @@
     ai_parameter_path         = "/home/thdida_group/thdida/data/zyx/dida/DA/LLM/parameters_bin"
     atm_group = 0
     atm_group_num = 0
-    atm_stride = 128
+    atm_stride = 256
     atm_root = 0
-    da_group = 128
+    da_group = 256
     da_group_num = 1
-    da_stride = 128
+    da_stride = 256
     da_root = 0
     da_nc_enabled = .false.
     da_nc_force_fp32 = .false.

@@ -12,51 +12,10 @@
 #include "../../../prec_config.inc"
 #define DEBUG 1
 
-subroutine check_nan_1d(arr, n, tag)
-  use, intrinsic :: ieee_arithmetic
-  use flogger
-  use string
-  implicit none
-
-  integer, intent(in) :: n
-  yb_type, intent(in) :: arr(n)
-  character(len=*), intent(in) :: tag
-
-  integer :: i
-
-  do i = 1, n
-    if (ieee_is_nan(arr(i))) then
-      call log_notice("[NaN] "//tag//" index=("//to_str(i)//")")
-      return
-    end if
-  end do
-end subroutine check_nan_1d
-
-subroutine check_nan_2d(arr, n1, n2, tag)
-  use, intrinsic :: ieee_arithmetic
-  use flogger
-  use string
-  implicit none
-
-  integer, intent(in) :: n1, n2
-  yb_type, intent(in) :: arr(n1, n2)
-  character(len=*), intent(in) :: tag
-
-  integer :: i, j
-
-  do j = 1, n2
-    do i = 1, n1
-      if (ieee_is_nan(arr(i, j))) then
-        call log_notice("[NaN] "//tag//" index=("//to_str(i)//", "//to_str(j)//")")
-        return
-      end if
-    end do
-  end do
-end subroutine check_nan_2d
-
 subroutine letkf_core(nanals, nobsl, hxens_in, rdiaginv, dep, rloc, trans, overline_w, inflation_factor, pflag, evd_mat, da_collect_matrix)
   use omp_lib
   use flogger
+  use check_nan
 
   implicit none
   integer, intent(in) :: nanals
@@ -145,7 +104,7 @@ subroutine letkf_core(nanals, nobsl, hxens_in, rdiaginv, dep, rloc, trans, overl
 #endif
   call GPTLstop("Yb'*sqrt(R^-1)")
 
-  !call check_nan_2d(hxens, nanals, nobsl, "hxens updated")
+  !call check_nan(hxens, nanals, nobsl, "hxens updated")
 
   call GPTLstart("Yb'*Yb")
   if (yb_size == kind(1.d0)) then
@@ -157,7 +116,7 @@ subroutine letkf_core(nanals, nobsl, hxens_in, rdiaginv, dep, rloc, trans, overl
   end if
   call GPTLstop("Yb'*Yb")
 
-  !call check_nan_2d(work1, nanals, nanals, "work11111")
+  !call check_nan(work1, nanals, nanals, "work11111")
 
   ! eig decomposition
   if (da_collect_matrix) then
@@ -202,7 +161,7 @@ subroutine letkf_core(nanals, nobsl, hxens_in, rdiaginv, dep, rloc, trans, overl
   call GPTLstop("eigenvals+(k-1)")
   ! print *, "after update", eival(:)
 
-  !call check_nan_1d(eival, nanals, "eival")
+  !call check_nan(eival, nanals, "eival")
 
   ! TODO:
   ! if(pflag .ne. 0) then
@@ -256,7 +215,7 @@ subroutine letkf_core(nanals, nobsl, hxens_in, rdiaginv, dep, rloc, trans, overl
   end if
   call GPTLstop("pa")
 
-  !call check_nan_2d(pa, nanals, nanals, "pa after GEMM")
+  !call check_nan(pa, nanals, nanals, "pa after GEMM")
 
   call GPTLstart("Yb'*R^-1")
   ! convert hxens * Rinv^T from hxens * sqrt(Rinv)^T
@@ -288,7 +247,7 @@ subroutine letkf_core(nanals, nobsl, hxens_in, rdiaginv, dep, rloc, trans, overl
   end if
   call GPTLstop("pa*(Yb'*R^-1)")
 
-  !call check_nan_2d(work2, nanals, nobsl, "work2 after GEMM")
+  !call check_nan(work2, nanals, nobsl, "work2 after GEMM")
 
   ! over-write hxens with Pa hdxb_rinv
   ! (pre-multiply with ensemble perts to compute Kalman gain -
@@ -303,9 +262,8 @@ subroutine letkf_core(nanals, nobsl, hxens_in, rdiaginv, dep, rloc, trans, overl
   ! end do
   !overline_w(:) = 0d0
 
-  !call check_nan_2d(work2, nanals, nobsl, "work2 before gemv")
-  !call check_nan_1d(overline_w, nanals, "overline_w before gemv")
-  !call check_nan_1d(dep, nobsl, "dep before gemv")
+  !call check_nan(work2, nanals, nobsl, "work2 before gemv")
+  !call check_nan(dep, nobsl, "dep before gemv")
 
   call GPTLstart("wa")
   if (yb_size == kind(1.d0)) then
@@ -315,10 +273,10 @@ subroutine letkf_core(nanals, nobsl, hxens_in, rdiaginv, dep, rloc, trans, overl
   end if
   call GPTLstop("wa")
 
-  !call check_nan_1d(overline_w, nanals, "overline_w after gemv")
+  !call check_nan(overline_w, nanals, "overline_w after gemv")
 
-  !call check_nan_2d(eivec, nanals, nanals, "eivec before work1")
-  !call check_nan_1d(eival, nanals, "eival before work1")
+  !call check_nan(eivec, nanals, nanals, "eivec before work1")
+  !call check_nan(eival, nanals, "eival before work1")
 
   ! trans = sqrt[(m-1)Pa]
   call GPTLstart("Q*(sqrt(k-1)/val)")
@@ -327,12 +285,11 @@ subroutine letkf_core(nanals, nobsl, hxens_in, rdiaginv, dep, rloc, trans, overl
   !$acc PARALLEL LOOP TILE(acc_tile) COPYIN(eival(j),eivec(*,j),nanals,acc_tile) COPYOUT(work1(*,j)) LOCAL(rho)
 #endif
   do j = 1, nanals
-    ! if (real(nanals - 1, 8)/eival(j) < 0) then
-    !   call log_notice("Division by zero in letkf_core: eival")
-    !   print *, real(nanals - 1, 8)/eival(j)
-    ! end if
+    if (real(nanals - 1, 8)/eival(j) < 0) then
+      call log_notice("Division by zero in letkf_core: eival")
+      print *, real(nanals - 1, 8)/eival(j)
+    end if
     rho = sqrt(real(nanals - 1, 8)/eival(j))
-    !call check_nan_1d(rho, 1, "rho in work1")
     do i = 1, nanals
       work1(i, j) = eivec(i, j)*rho
     end do
@@ -343,7 +300,7 @@ subroutine letkf_core(nanals, nobsl, hxens_in, rdiaginv, dep, rloc, trans, overl
 #endif
   call GPTLstop("Q*(sqrt(k-1)/val)")
 
-  !call check_nan_2d(work1, nanals, nanals, "work1")
+  !call check_nan(work1, nanals, nanals, "work1")
 
   call GPTLstart("Wa")
   if (yb_size == kind(1.d0)) then
@@ -355,7 +312,7 @@ subroutine letkf_core(nanals, nobsl, hxens_in, rdiaginv, dep, rloc, trans, overl
   end if
   call GPTLstop("Wa")
 
-  !call check_nan_2d(trans, nanals, nanals, "trans after GEMM")
+  !call check_nan(trans, nanals, nanals, "trans after GEMM")
   !do j=1,nanals
   !   do i=1,nanals
   !      trans(i,j) = work1(i,1) * eivec(j,1)
@@ -373,9 +330,7 @@ subroutine letkf_core(nanals, nobsl, hxens_in, rdiaginv, dep, rloc, trans, overl
 #endif
   do j = 1, nanals
     do i = 1, nanals
-      !debug_tmp = trans(i,j)
       trans(i, j) = trans(i, j) + overline_w(i)
-      !if (isnan(trans(i,j))) print *, "[i,j] = " , i, j, " old trans = " , debug_tmp , " overline = " , overline_w(i) , "new trans = " , trans(i,j)
       !if (i == j) trans(i,j) = trans(i,j) + (1 - trans_rate)
     end do
   end do

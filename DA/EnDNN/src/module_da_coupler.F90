@@ -289,7 +289,7 @@ contains
     nc_size = GlobalSegMap_lsize(NC_MAP, MPI_DA_GROUP)
     call AttrVect_init(NC_AV, rList="val", lsize=nc_size)
 
-    call log_notice("nc_size="//to_str(nc_size))
+    ! call log_notice("nc_size="//to_str(nc_size))
 
     call Rearranger_init(NC_MAP, DA_PY_MAP, MPI_DA_GROUP, R_NC2DA)
     if (da_nc_enabled) then
@@ -341,26 +341,6 @@ contains
 
   end subroutine
 
-  subroutine mycheck_nan_1d(arr, n, tag)
-    use, intrinsic :: ieee_arithmetic
-    use flogger
-    use string
-    implicit none
-
-    integer, intent(in) :: n
-    yb_type, intent(in) :: arr(n)
-    character(len=*), intent(in) :: tag
-
-    integer :: i
-
-    do i = 1, n
-      if (ieee_is_nan(arr(i))) then
-        call log_notice("[NaN] "//tag//" index=("//to_str(i)//")")
-        return
-      end if
-    end do
-  end subroutine mycheck_nan_1d
-
   subroutine dafatm_coupling(MPI_DA_GROUP)
 
     use datetime
@@ -388,7 +368,7 @@ contains
     ! n = num of n dimension (2d + 3d * lev)
     integer :: dnn_max, da_nmax
     integer :: mid
-    integer :: n_start, ens_start, obs_num_2d, obs_num_3d
+    integer :: n_start, obs_num_2d, obs_num_3d
 
     integer, allocatable, dimension(:) :: var_lev
     integer, allocatable, dimension(:) :: da_var_lev
@@ -561,6 +541,7 @@ contains
     ! era5-dataset-init-member: 69*721*1440
     ! nc_data(:, :, :, :) = 1
 
+#if 1
     ! 1. perlin version
     call GPTLstart("generate_members_main")
     call generate_members_main(MPI_DA_GROUP, init_root_path, perlin_data)
@@ -591,113 +572,43 @@ contains
       end do
       call AttrVect_importRAttr(NC_AV, "val", recv_ncdata)
     end if
+#else
+    ! 2. offline version
+    if (nc_mem > 0) then
+      ens_id = 0 + (nc_memst - 1)*ens_step
+      do i = 1, nc_mem
+        init_data_paths(i) = init_root_path
+        write (s_id, "(i0)") ens_id
+        lens = len_trim(s_id)
 
-    ! ! 2. offline version
-    ! if (nc_mem > 0) then
-    !   ens_id = 0 + (nc_memst - 1)*ens_step
-    !   do i = 1, nc_mem
-    !     init_data_paths(i) = init_root_path
-    !     write (s_id, "(i0)") ens_id
-    !     lens = len_trim(s_id)
+        init_data_paths(i) (lth - 4:lth - 4 + lens - 1) = s_id
+        init_data_paths(i) (lth - 4 + lens:lth - 4 + lens + 3) = '.bin'
+        ens_id = ens_id + ens_step
+      end do
 
-    !     init_data_paths(i) (lth - 4:lth - 4 + lens - 1) = s_id
-    !     init_data_paths(i) (lth - 4 + lens:lth - 4 + lens + 3) = '.bin'
-    !     ens_id = ens_id + ens_step
-    !   end do
+      do i = 1, nc_mem
+        da_size = 4*dnn_max*num_lon*num_lat
+        open (10, file=init_data_paths(i), access='direct', form='unformatted', status='old', recl=da_size)
+        read (10, rec=1) temp_data
+        nc_data(:, :, :, i) = temp_data(:, :, :)
+        close (10)
+      end do
 
-    !   do i = 1, nc_mem
-    !     da_size = 4*dnn_max*num_lon*num_lat
-    !     open (10, file=init_data_paths(i), access='direct', form='unformatted', status='old', recl=da_size)
-    !     read (10, rec=1) temp_data
-    !     nc_data(:, :, :, i) = temp_data(:, :, :)
-    !     close (10)
-    !     do is = 1, num_lon
-    !       do js = 1, num_lat
-    !         do ks = 1, dnn_max
-    !           if (isnan(temp_data(is, js, ks))) then
-    !             print *, nc_memst + i, "nc nan!!!"
-    !             stop
-    !           end if
-    !         end do
-    !       end do
-    !     end do
-    !   end do
+      debug_int = 0
+      do mem_i = 1, nc_mem
+        do iy = 1, num_lat
+          do ix = 1, num_lon
+            do iz = 1, dnn_max
+              recv_ncdata(debug_int + 1) = nc_data(ix, iy, iz, mem_i)
+              debug_int = debug_int + 1
+            end do
+          end do
+        end do
+      end do
 
-    !   debug_int = 0
-    !   do mem_i = 1, nc_mem
-    !     do iy = 1, num_lat
-    !       do ix = 1, num_lon
-    !         do iz = 1, dnn_max
-    !           recv_ncdata(debug_int + 1) = nc_data(ix, iy, iz, mem_i)
-    !           debug_int = debug_int + 1
-    !         end do
-    !       end do
-    !     end do
-    !   end do
-
-    !   call AttrVect_importRAttr(NC_AV, "val", recv_ncdata)
-    ! end if
-
-    !era5
-    ! do i = 1, nc_mem
-    !   init_data_paths(i) = init_root_path
-    !   write (s_id, "(i0)") ens_id
-    !   lens = len_trim(s_id)
-
-    !   init_data_paths(i) (lth - 4:lth - 4 + lens - 1) = s_id
-    !   init_data_paths(i) (lth - 4 + lens:lth - 4 + lens + 3) = '.bin'
-    !   ens_id = ens_id + ens_step
-    ! end do
-
-    !GMCORE
-    !do i = 1, nc_mem
-    !  init_data_paths(i) = init_root_path
-    !  write(s_id,"(i3.3)") ens_id
-    !  init_data_paths(i)(lth-5:lth-3) = s_id
-    !  ens_id = ens_id + ens_step
-    !end do
-
-    !call fiona_open_dataset('i0', file_paths=init_data_paths)
-    ! nc_data(:, :, :, :) = 1
-
-    ! do i = 1, nc_mem
-
-    !   da_size = 4*dnn_max*num_lon*num_lat
-
-    !   open (10, file=init_data_paths(i), access='direct', form='unformatted', status='old', recl=da_size)
-    !   read (10, rec=1) temp_data
-    !   nc_data(:, :, :, i) = temp_data(:, :, :)
-    !   close (10)
-    !   do is = 1, num_lon
-    !     do js = 1, num_lat
-    !       do ks = 1, dnn_max
-    !         if (isnan(temp_data(is, js, ks))) then
-    !           print *, nc_memst + i, "nc nan!!!"
-    !           stop
-    !         end if
-    !       end do
-    !     end do
-    !   end do
-
-    !   !     !call fiona_start_input('i0', file_idx=i)
-
-    !   !     !is = 1; ie = num_lon
-    !   !     !js = 1; je = num_lat
-    !   !     !ks = 1; ke = num_lev
-    !   !     !nc_start = [is,js,ks]
-    !   !     !nc_count = [ie,je,ke]
-
-    !   !     !call fiona_input('i0', 'phs', nc_data(is:ie,js:je,1,i), start=nc_start, count=nc_count)
-    !   !     !call fiona_input('i0', 'pt' , nc_data(is:ie,js:je,65+ks:65+ke,i), start=nc_start, count=nc_count)
-    !   !     !call fiona_input('i0', 'u_Agrid', nc_data(is:ie,js:je,1+ks:1+ke,i), start=nc_start, count=nc_count)
-    !   !     !call fiona_input('i0', 'v_Agrid', nc_data(is:ie,js:je,33+ks:33+ke,i), start=nc_start, count=nc_count)
-    !   !     !call fiona_end_input('i0')
-
-    ! end do
-
-    ! print *, "nc_read_data", myrank, nc_data(1, 10, 1, 1), nc_data(1, 11, 1, 1), nc_data(1, 12, 1, 1), nc_data(1, 13, 1, 1)
-
-    ! end if
+      call AttrVect_importRAttr(NC_AV, "val", recv_ncdata)
+    end if
+#endif
 
     !call log_notice("nc read data end")
     call Rearranger_rearrange(NC_AV, DA_AV_PY, R_NC2DA)
@@ -833,90 +744,6 @@ contains
     call GPTLstop("initial_members")
 
     do ts = 1, da_time
-
-      ens_start = 1
-
-#if defined ATM_COUPLING
-      if (ts == 1) then
-        do groupid = 1, atm_ensemble_group
-          !print *, n_var, groupid
-          call MCT_Recv(DA_AV, R_DA2ATM(groupid))
-          !print *, mem_num_local
-
-          n_start = 1
-          do i = 1, n_var
-
-            !print *, trim_len(var_name_ordered(i))
-            tname = trim(var_name_ordered(i))
-
-            call log_notice(tname)
-
-            !print *, myrank, "len", len_trim(tname)
-            call AttrVect_exportRAttr(DA_AV, &
-                                      static_string(tname, len_trim(tname)), &
-                                      recvdata, ls)
-            !call AttrVect_exportRAttr(DA_AV, "u", recvdata, ls)
-
-            !da_data_t(lxst:lxed, lyst:lyed, :) = recvdata(1:ls)
-            !print *, ls, mem_num_local*(lxed-lxst+1)*(lyed-lyst+1)*var_lev(i)
-
-            !if (i == 1) then
-            !  open(12,file='test_out_'//to_str(myrank)//'.txt')
-            !end if
-
-            debug_int = 0
-            do iz = 1, var_lev(i)
-              do iy = lyst, lyed
-                do ix = lxst, lxed
-                  da_data_t(1:mem_num_local, ix, iy, iz) = recvdata(debug_int + 1:debug_int + mem_num_local)
-                  if (isnan(da_data_t(1, ix, iy, iz))) print *, rank, ix, iy, iz, "recv data nan"
-                  debug_int = debug_int + mem_num_local
-                  !if (i == 1) then
-                  !  write (12,*), iz, iy, ix, da_data_t(1,ix,iy,iz)
-                  !end if
-                end do
-              end do
-            end do
-            !if (i == 1) then
-            !  close(12)
-            !end if
-
-            ! da_data_t(1:mem_num, lxst:lxed, lyst:lyed, 1:var_lev(i)) = &
-            ! reshape(recvdata(1:ls), (/mem_num,lxed-lxst+1,lyed-lyst+1,var_lev(i)/))
-
-            ! (ens_num, lon_num, lat_num, n_2d + lev_num * n_3d)
-            ! transform to
-            !(ens_num, n_2d + lev_num * n_3d, lat_num, lon_num)
-            ! call log_notice(to_str(mem_num_local)//' '//to_str(mem_num))
-
-            call struct_atm2endnn(mem_num_local, var_lev(i), ny + halo2, nx + halo2, mem_num, n_max, ens_start, n_start, &
-                                  da_data_t(:, :, :, :), data_middle(:, :, :, :))
-            !result_data(:, :, :, :) = data_middle(:, :, :, :)
-
-            n_start = n_start + var_lev(i)
-
-          end do
-
-          ens_start = ens_start + mem_num_local
-
-        end do
-        do iz = 1, n_max
-          do iy = 1, ny
-            do ix = 1, nx
-              if (iz == 1) then !ps -> ps
-                niz = iz
-              else if (iz >= 2 .and. iz <= 33) then ! pt(svr)
-                niz = iz + 64
-              else !u,v(svr)
-                niz = iz - 32
-              end if
-              data_to_svr(1:mem_num, iz, iy, ix) = data_middle(1:mem_num, niz, iy, ix)
-            end do
-          end do
-        end do
-      end if
-#endif
-
       call GPTLstart("letkf_cycles")
       call log_notice("BEGIN: LETKF Cycle "//to_str(ts))
 
@@ -1060,76 +887,6 @@ contains
         call log_notice("END: LETKF<-Fengwu, Cycle "//to_str(ts))
         call GPTLstop("letkf_mct_recv_unpack")
       end if
-
-#if defined ATM_COUPLING
-      ens_start = 1
-
-      do groupid = 1, atm_ensemble_group
-        n_start = 1
-
-        do i = 1, n_var
-
-          da_data_t(:, :, :, :) = 0
-
-          call struct_endnn2atm(mem_num_local, var_lev(i), ny + halo2, nx + halo2, mem_num, n_max, ens_start, n_start, &
-                                data_middle(:, :, :, :), da_data_t(:, :, :, :))
-
-          !da_data_t(:, lxst:lxed, lyst:lyed, :) = 0
-
-          debug_int = 0
-          do iz = 1, var_lev(i)
-            do iy = lyst, lyed
-              do ix = lxst, lxed
-                recvdata(debug_int + 1:debug_int + mem_num_local) = da_data_t(1:mem_num_local, ix, iy, iz)
-                debug_int = debug_int + mem_num_local
-              end do
-            end do
-          end do
-
-          !recvdata(1:ls) = &
-          !reshape(da_data_t(1:mem_num, lxst:lxed, lyst:lyed, 1:var_lev(i)), (/ls/))
-          tname = trim(var_name_ordered(i))
-          call AttrVect_importRAttr(DA_AV, &
-                                    static_string(tname, len_trim(tname)), &
-                                    recvdata)
-
-          n_start = n_start + var_lev(i)
-
-        end do
-
-        ! call log_notice("before_rearrange_1")
-        ! call Rearranger_rearrange(DA_AV, DA_AV_N, DA_Re, sum=.true.)
-        ! call log_notice("rearrange_1_ccomplete")
-        ! do i = 1, n_var
-
-        !   !recvdata(1:ls) = &
-        !   !reshape(da_data_t(1:mem_num, lxst:lxed, lyst:lyed, 1:var_lev(i)), (/ls/))
-        !   tname = trim(var_name_ordered(i))
-        !   call AttrVect_exportRAttr(DA_AV_N, &
-        !   static_string(tname, len_trim(tname)), &
-        !   recv_nooverlap, ls)
-
-        !   ! do j = 1, ls
-        !   !   recv_nooverlap(j) = recv_nooverlap(j) / area_count_no_overlap(j)
-        !   ! end do
-
-        !   call AttrVect_importRAttr(DA_AV_N, &
-        !   static_string(tname, len_trim(tname)), &
-        !   recv_nooverlap)
-
-        ! end do
-        ! call log_notice("before_rearrange_2")
-        ! call Rearranger_rearrange(DA_AV_N, DA_AV, DA_Re_back)
-        ! call log_notice("rearrange_2_ccomplete")
-
-        if (ts == 1) then
-          call MCT_Send(DA_AV, R_DA2ATM(groupid))
-        end if
-
-        ens_start = ens_start + mem_num_local
-
-      end do
-#endif
 
       call GPTLstart("letkf_output")
       call log_notice("BEGIN: LETKF output, Cycle "//to_str(ts))

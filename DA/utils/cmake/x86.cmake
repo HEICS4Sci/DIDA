@@ -24,6 +24,7 @@ set(letkf_core_file
   ../LETKF/src/letkf_core_mpal.F90)
 
 set(letkf_files
+  ../LETKF/src/check_nan.F90
   ../LETKF/src/letkf.F90
   ../LETKF/src/read_obs_mod.F90
 #  ../LETKF/src/obsmaker_mod.F90

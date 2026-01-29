@@ -19,3 +19,10 @@ target_include_directories(perlin
   PUBLIC
   ./include
 )
+
+# === 关键这一句：等价于 -lm ===
+# TODO: libm可能有问题（kp）
+target_link_libraries(perlin
+  PRIVATE
+    m
+)
