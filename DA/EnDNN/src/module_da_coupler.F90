@@ -83,7 +83,6 @@ module da_coupler
 contains
 
   subroutine init_da_coupler(MPI_DA_GROUP)
-
     implicit none
     integer, intent(in) :: MPI_DA_GROUP
     integer :: i, j, k, mem_num, mem_num_local, ij
@@ -338,7 +337,6 @@ contains
 
     deallocate (bin_start)
     deallocate (bin_length)
-
     ! call log_notice("Da Output Rearrange init ")
 
   end subroutine
@@ -458,7 +456,6 @@ contains
 
     real(4), allocatable, dimension(:, :, :) :: temp_data !has to be real(4), directed read from bin file
     axb_type, allocatable, dimension(:, :, :, :) :: nc_data
-    axb_type, allocatable, dimension(:, :, :, :) :: da_data_t
     axb_type, allocatable, dimension(:, :, :, :) :: da_data
     axb_type, allocatable, dimension(:, :, :, :) :: result_data
     axb_type, allocatable, dimension(:, :, :) :: da_data_mean
@@ -467,11 +464,8 @@ contains
     axb_type, allocatable, dimension(:, :, :) :: spread_b
     axb_type, allocatable, dimension(:, :, :) :: spread_a
 
-    xb_type, allocatable, dimension(:, :, :, :) :: data_middle
     xb_type, allocatable, dimension(:, :, :, :) :: data_to_svr
-    ! xb_type, allocatable, dimension(:, :, :, :) :: data_to_svr_all
     xb_type, allocatable, dimension(:, :, :, :) :: data_from_svr
-    ! xb_type, allocatable, dimension(:, :, :, :) :: data_from_svr_sep
     real(4), allocatable, dimension(:) :: perlin_data
 
     integer :: data_info(10)
@@ -498,7 +492,6 @@ contains
 
     call GPTLstart("initial_members")
     call log_notice("BEGIN: initial_members")
-
     checkpoint_fid = 0
     nx = xed - xst + 1
     ny = yed - yst + 1
@@ -587,11 +580,8 @@ contains
     allocate (spread_b(da_nmax, 1:ny, 1:nx))
     allocate (spread_a(da_nmax, 1:ny, 1:nx))
 
-    !allocate(data_middle(mem_num,n_max,1-da_halo:ny+da_halo,1-da_halo:nx+da_halo))
     allocate (data_to_svr(mem_num, dnn_max, 1:ny, 1:nx))
-    ! allocate(data_to_svr_all(svr_ensemble,n_max,1:ny,1:nx))
     allocate (data_from_svr(svr_ensemble, dnn_max, 1:ny, 1:nx))
-    ! allocate(data_from_svr_sep(svr_ensemble/svr_proc_num,n_max,1:ny,1:nx))
     allocate (perlin_data(num_lon*num_lat*dnn_max))
     if (nc_mem > 0) then
       allocate (nc_data(num_lon, num_lat, dnn_max, nc_mem))
@@ -630,7 +620,7 @@ contains
     ens_step = 1
     lth = len_trim(init_root_path)
 
-    !
+    ! IO
     ! era5-dataset-init-member: 69*721*1440
     ! nc_data(:, :, :, :) = 1
 #if 1
@@ -727,73 +717,9 @@ contains
       call GPTLstart("letkf_cycles")
       call log_notice("BEGIN: LETKF Cycle "//to_str(ts))
 
-      call GPTLstart("letkf_re_back")
+      call GPTLstart("extract_da_vars_and_fill_halo")
       call extract_da_vars_and_fill_halo(mem_num,da_halo, da_nmax, da_nvar,dnn_max, ny, nx,lyst,lyed,lxst, lxed, da_var_lev, da_var_lev_start,d_var_name, data_from_svr, recvdata, recv_nooverlap,da_data)
-      ! if (ts > 1) then
-
-      !   n_start = 0
-      !   do i = 1, da_nvar
-      !     do iz = 1, da_var_lev(i)
-      !       do iy = 1, ny
-      !         do ix = 1, nx
-      !           da_data(1:svr_ensemble, n_start + iz, iy, ix) = data_from_svr(1:svr_ensemble, da_var_lev_start(i) + iz - 1, iy, ix)
-      !         end do
-      !       end do
-      !     end do
-      !     n_start = n_start + da_var_lev(i)
-      !   end do
-
-      !   call AttrVect_zero(DA_AV_N, .true., .true.)
-
-      !   mem_n = svr_ensemble/mem_num_local
-      !   do mem_i = 1, mem_n
-      !     recv_nooverlap(:) = 0
-      !     mem_st = (mem_i - 1)*mem_num_local + 1
-      !     mem_ed = mem_st + mem_num_local - 1
-      !     ! gmcore[ens, lon_with_halo, lat_with_halo, lev]
-      !     ! letkf[ens, lev, lat, lon]
-      !     n_start = 0
-      !     do i = 1, da_nvar
-      !       tname = trim(d_var_name(i))
-      !       debug_int = 0
-      !       do iz = 1, da_var_lev(i)
-      !         do iy = 1, ny
-      !           do ix = 1, nx
-      !             recv_nooverlap(debug_int + 1:debug_int + mem_num_local) = da_data(mem_st:mem_ed, n_start + iz, iy, ix)
-      !             debug_int = debug_int + mem_num_local
-      !           end do
-      !         end do
-      !       end do
-      !       n_start = n_start + da_var_lev(i)
-      !       call AttrVect_importRAttr(DA_AV_N, &
-      !                                 static_string(tname, len_trim(tname)), &
-      !                                 recv_nooverlap)
-      !     end do
-      !     call Rearranger_rearrange(DA_AV_N, DA_AV, DA_Re_back)
-      !     n_start = 0
-      !     do i = 1, da_nvar
-      !       tname = trim(d_var_name(i))
-      !       call AttrVect_exportRAttr(DA_AV, &
-      !                                 static_string(tname, len_trim(tname)), &
-      !                                 recvdata, ls)
-      !       debug_int = 0
-      !       do iz = 1, da_var_lev(i)
-      !         do iy = lyst, lyed
-      !           do ix = lxst, lxed
-      !             da_data(mem_st:mem_ed, n_start + iz, iy, ix) = recvdata(debug_int + 1:debug_int + mem_num_local)
-      !             debug_int = debug_int + mem_num_local
-      !             if (isnan(da_data(mem_st, n_start + iz, iy, ix))) then
-      !               call log_error("receive nan data from svr!")
-      !             end if
-      !           end do
-      !         end do
-      !       end do
-      !       n_start = n_start + da_var_lev(i)
-      !     end do
-      !   end do
-
-      ! end if
-      call GPTLstop("letkf_re_back")
+      call GPTLstop("extract_da_vars_and_fill_halo")
 
       call GPTLstart("run_da_parallel")
       call run_da_parallel(da_nmax, ny, nx, ts - 1, da_data, result_data, spread_b, spread_a)
@@ -1013,7 +939,7 @@ contains
           close (10)
         end if
 
-        !call da_output_redis(myrank, MPI_DA_GROUP,yst, yed, xst, xed, obs_num_2d, obs_num_3d, var_name_ordered, &
+        !call da_output_redis(myrank, MPI_DA_GROUP, yst, yed, xst, xed, obs_num_2d, obs_num_3d, var_name_ordered, &
         ! curr_time_str, da_data_mean, result_data_mean, spread_b, spread_a)
         call log_print_root("END: da_output_binary")
       end if
@@ -1029,7 +955,6 @@ contains
     end do
 
     deallocate (da_data)
-    !dallocate(da_data_t)
     deallocate (result_data)
     deallocate (da_data_mean)
     deallocate (result_data_mean)
@@ -1040,7 +965,6 @@ contains
     deallocate (data_to_svr)
     deallocate (data_from_svr)
     deallocate (perlin_data)
-
   end subroutine
 
   subroutine clean_da_coupler()
