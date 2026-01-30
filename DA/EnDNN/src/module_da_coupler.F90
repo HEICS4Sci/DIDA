@@ -63,7 +63,7 @@ module da_coupler
   type(AttrVect) :: DA_AV_NN          ! DA segmap (without halo)
 
   ! NN <-> LETKF (Router)
-  type(Router) :: R_DA2NN, R_NN2DA
+  type(Router) :: R_DA2NN
 
   ! Unused
   type(Router), allocatable, dimension(:) :: R_DA2ATM
@@ -301,15 +301,7 @@ contains
     deallocate (length_n)
 
     ! Router init (DA -> NN)
-    ! call log_notice("nc_size "//to_str(nc_size)//" "//to_str(nn_size))
-    if (ai_use_python) then
-      call Router_init_py(DA_Id + 1, DA_NN_MAP, MPI_DA_GROUP, R_DA2NN)
-      !in this case only one router
-      !call Router_init_py(DA_Id+1,DA_NN_MAP,MPI_DA_GROUP,R_NN2DA)
-      ! call log_notice("DA2NN router init "//to_str(R_DA2NN%locsize(1)))
-    else if (.not. ai_share_process) then
-      call Router_init_py(NN_Id, DA_NN_MAP, MPI_DA_GROUP, R_DA2NN)
-    end if
+    call Router_init_py(NN_Id, DA_NN_MAP, MPI_DA_GROUP, R_DA2NN)
 
     ! Rearranger (LETKF -> binary output)
     allocate (bin_start(yed - yst + 1))
@@ -341,8 +333,8 @@ contains
 
   end subroutine
 
-  subroutine extract_da_vars_and_fill_halo(mem_num, da_halo, da_nmax,da_nvar,dnn_max, ny, nx,lyst,lyed,lxst, lxed, da_var_lev, da_var_lev_start,d_var_name, data_from_svr, recvdata, recv_nooverlap,da_data)
-    integer, intent(in) :: mem_num, da_halo, da_nmax, da_nvar, dnn_max, ny, nx, lyst, lyed, lxst, lxed
+  subroutine extract_da_vars_and_fill_halo(mem_num, da_halo, da_nmax,da_nvar,dnn_max, ny, nx,lat_st,lat_ed, lon_st, lon_ed, da_var_lev, da_var_lev_start,d_var_name, data_from_svr, recvdata, recv_nooverlap,da_data)
+    integer, intent(in) :: mem_num, da_halo, da_nmax, da_nvar, dnn_max, ny, nx, lat_st, lat_ed, lon_st, lon_ed
     integer, intent(in) :: da_var_lev(da_nvar)
     integer, intent(in) :: da_var_lev_start(da_nvar)
     character(len=20), intent(in) :: d_var_name(da_nvar)
@@ -399,8 +391,8 @@ contains
                                 recvdata, avsize)
       debug_int = 0
       do iz = 1, da_var_lev(i)
-        do iy = lyst, lyed
-          do ix = lxst, lxed
+        do iy = lat_st, lat_ed
+          do ix = lon_st, lon_ed
             da_data(1:mem_num, n_start + iz, iy, ix) = recvdata(debug_int + 1:debug_int + mem_num)
             debug_int = debug_int + mem_num
           end do
@@ -427,7 +419,7 @@ contains
     integer :: t_mem_num
     ! x : longitude, y : latitude
     integer :: nx, ny
-    integer :: lxst, lxed, lyst, lyed
+    integer :: lon_st, lon_ed, lat_st, lat_ed
     integer :: ix, iy, iz, debug_int, niz
     integer :: mem_i, mem_st, mem_ed, mem_n
 
@@ -496,11 +488,11 @@ contains
     nx = xed - xst + 1
     ny = yed - yst + 1
     mid = nx/2
-    lxst = 1 - da_halo; lxed = nx + da_halo
-    lyst = 1 - da_halo; lyed = ny + da_halo
+    lon_st = 1 - da_halo; lon_ed = nx + da_halo
+    lat_st = 1 - da_halo; lat_ed = ny + da_halo
     ! TODO:??
-    if (yst == 1) lyst = 1
-    if (yed == num_lat) lyed = ny
+    if (yst == 1) lat_st = 1
+    if (yed == num_lat) lat_ed = ny
 
     mem_num = svr_ensemble
     mem_num_local = svr_ensemble
@@ -708,7 +700,7 @@ contains
     data_from_svr = reshape(nn_data_4dview(1:dnn_max, 1:nx, 1:ny, 1:mem_num), &
                             shape=[mem_num, dnn_max, ny, nx], &
                             order=[2, 4, 3, 1])
-    ! call extract_da_vars_and_fill_halo(mem_num,da_halo, da_nmax, da_nvar,dnn_max, ny, nx,lyst,lyed,lxst, lxed, da_var_lev, da_var_lev_start,d_var_name, data_from_svr, recvdata, recv_nooverlap,da_data)
+    ! call extract_da_vars_and_fill_halo(mem_num,da_halo, da_nmax, da_nvar,dnn_max, ny, nx,lat_st,lat_ed,lon_st, lon_ed, da_var_lev, da_var_lev_start,d_var_name, data_from_svr, recvdata, recv_nooverlap,da_data)
 
     call log_notice("END: initial_members")
     call GPTLstop("initial_members")
@@ -718,15 +710,15 @@ contains
       call log_notice("BEGIN: LETKF Cycle "//to_str(ts))
 
       call GPTLstart("extract_da_vars_and_fill_halo")
-      call extract_da_vars_and_fill_halo(mem_num,da_halo, da_nmax, da_nvar,dnn_max, ny, nx,lyst,lyed,lxst, lxed, da_var_lev, da_var_lev_start,d_var_name, data_from_svr, recvdata, recv_nooverlap,da_data)
+      call extract_da_vars_and_fill_halo(mem_num,da_halo, da_nmax, da_nvar,dnn_max, ny, nx,lat_st,lat_ed,lon_st, lon_ed, da_var_lev, da_var_lev_start,d_var_name, data_from_svr, recvdata, recv_nooverlap,da_data)
       call GPTLstop("extract_da_vars_and_fill_halo")
 
       call GPTLstart("run_da_parallel")
-      call run_da_parallel(da_nmax, ny, nx, ts - 1, da_data, result_data, spread_b, spread_a)
+      ! call run_da_parallel(da_nmax, ny, nx, ts - 1, da_data, result_data, spread_b, spread_a)
       call GPTLstop("run_da_parallel")
 
       call GPTLstart("letkf_mct_send_pack")
-      call log_notice("BEGIN: LETKF->Fengwu, Cycle "//to_str(ts))
+      call log_notice("BEGIN: LETKF->NN, Cycle "//to_str(ts))
       ! copy non-da variables
       data_to_svr(:, 1:da_var_lev_start(1) - 1, :, :) = data_from_svr(:, 1:da_var_lev_start(1) - 1, :, :)
       ! copy da variables
@@ -755,9 +747,9 @@ contains
       call GPTLstart("letkf_mct_send")
       call MCT_Send(DA_AV_NN, R_DA2NN)
       call GPTLstop("letkf_mct_send")
-      call log_notice("END: LETKF->Fengwu, Cycle "//to_str(ts))
+      call log_notice("END: LETKF->NN, Cycle "//to_str(ts))
 
-      call log_notice("BEGIN: LETKF<-Fengwu, Cycle "//to_str(ts))
+      call log_notice("BEGIN: LETKF<-NN, Cycle "//to_str(ts))
       call GPTLstart("letkf_mct_recv")
       call MCT_Recv(DA_AV_NN, R_DA2NN)
       call GPTLstop("letkf_mct_recv")
@@ -769,7 +761,17 @@ contains
                               shape=[mem_num, dnn_max, ny, nx], &
                               order=[2, 4, 3, 1])
       call GPTLstop("letkf_mct_recv_unpack")
-      call log_notice("END: LETKF<-Fengwu, Cycle "//to_str(ts))
+      call log_notice("END: LETKF<-NN, Cycle "//to_str(ts))
+
+      ! check recv data
+      open (10, &
+            file='letkf_cycle_'//to_str(ts)//'_rank_'//to_str(myrank)//'.bin', &
+            access='direct', &
+            form='unformatted', &
+            status='replace', &
+            recl=mem_num*dnn_max*ny*nx*yb_size)
+      write (10, rec=1) data_from_svr
+      close (10)
 
       call GPTLstart("letkf_output")
       call log_notice("BEGIN: LETKF output, Cycle "//to_str(ts))

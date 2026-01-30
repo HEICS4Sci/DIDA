@@ -61,17 +61,18 @@ program dida
 
 #if defined DA_COUPLING
   if (atm_gcolor(cinfo%globalrank) .eq. DA_Color) then
-    call log_notice("I'm one DA process")
     call GPTLstart("da")
-    call GPTLstart("init_da_parallel+init_da_coupler")
+    call GPTLstart("init_da_parallel")
     call log_notice("BEGIN: init_da_parallel")
     call init_da_parallel(namelist_path_dida, atm_groupmember%atm_subcomm)
     call log_notice("END: init_da_parallel")
+    call GPTLstop("init_da_parallel")
 
+    call GPTLstart("init_da_coupler")
     call log_notice("BEGIN: init_da_coupler")
     call init_da_coupler(atm_groupmember%atm_subcomm)
     call log_notice("END: init_da_coupler")
-    call GPTLstop("init_da_parallel+init_da_coupler")
+    call GPTLstop("init_da_coupler")
 
     call log_notice("BEGIN: dafatm_coupling")
     call dafatm_coupling(atm_groupmember%atm_subcomm)
@@ -82,16 +83,23 @@ program dida
 
   if (.not. ai_use_python) then
     if (atm_gcolor(cinfo%globalrank) .eq. NN_Color .and. .not. ai_share_process) then
-      call log_notice("I'm one AI process")
+      call GPTLstart("nn_init")
       call log_notice("BEGIN: nn_init")
       call nn_init(atm_groupmember%atm_subcomm)
       call log_notice("END: nn_init")
+      call GPTLstop("nn_init")
+
+      call GPTLstart("nn_run")
       call log_notice("BEGIN: nn_run")
       call nn_run(atm_groupmember%atm_subcomm)
       call log_notice("END: nn_run")
+      call GPTLstop("nn_run")
+
+      call GPTLstart("nn_final")
       call log_notice("BEGIN: nn_final")
       call nn_final()
       call log_notice("END: nn_final")
+      call GPTLstop("nn_final")
     end if
   else
     if (atm_gcolor(cinfo%globalrank) .eq. DEFAULT_Color) then

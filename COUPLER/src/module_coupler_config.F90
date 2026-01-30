@@ -41,8 +41,8 @@ module coupler_config
 
   !coupler constant
   integer :: DEFAULT_Id = 0
-  integer :: DA_Id = 2 ! now we use DA_Id=1
-  integer :: NN_Id = 3 ! now we use NN_Id=2
+  integer :: DA_Id = 1 ! now we use DA_Id=1
+  integer :: NN_Id = 2 ! now we use NN_Id=2
   integer :: ATM_Id = 1
   integer :: DEFAULT_Color = 9998
   integer :: ATM_Color = 9999
