@@ -273,7 +273,7 @@ include_directories(build/DA/LETKF)
 include_directories(build/ATM)
 include_directories(build/OBS)
 include_directories(LIB/mpal-sw/include)
-include_directories(DA/LLM/c_model-sw/include)
+include_directories(DA/NN/c_model-sw/include)
 
 ####################################################################################
 # 8. Subdirectories
@@ -295,7 +295,7 @@ link_directories(LIB/mpal-sw/lib)
 #link_directories(DA/LETKF/src/letkf_half)
 #link_directories(DA/LETKF/src/letkf_yb)
 link_directories(/usr/sw/yyzlib/hgemm)
-link_directories(DA/LLM/c_model-sw/libs)
+link_directories(DA/NN/c_model-sw/libs)
 link_directories(LIB/sw_evd)
 
 add_subdirectory(LIB/perlin)

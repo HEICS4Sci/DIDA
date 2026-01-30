@@ -39,10 +39,10 @@ set (dnn_files
   ../perlin/perlin_c_interface.F90
   # ../perlin/perlin_config.F90
   ../perlin/perlin_ensemble.F90
-  ../LLM/c_model-x86/main.c
-  ../LLM/c_model-x86/model/layers.c
-#  ../LLM/c_model-x86/model/utils.c
-  ../LLM/src/module_cnn_coupler.F90
+  ../NN/c_model-x86/main.c
+  ../NN/c_model-x86/model/layers.c
+#  ../NN/c_model-x86/model/utils.c
+  ../NN/src/module_nn_coupler.F90
 )
 
 add_library(utils ${utils_files})

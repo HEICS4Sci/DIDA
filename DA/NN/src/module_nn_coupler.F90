@@ -1,6 +1,6 @@
 #include "../../../prec_config.inc"
 
-module cnn_coupler
+module nn_coupler
     use iso_c_binding
 
     use m_MCTWorld, only: MCTWorld_init => init
@@ -38,24 +38,24 @@ module cnn_coupler
     use mpi
     implicit none
 
-    integer :: cnn_rk, cnn_group, cnn_halo
+    integer :: nn_rk, nn_group, nn_halo
     integer :: lon_st, lon_ed, lat_st, lat_ed, mem_st, mem_ed, lev_max
     integer :: lon_sec, lon_res, lat_sec, lat_res, mem_sec, mem_res
-    type(GlobalSegMap)   :: CNN_Map
-    type(AttrVect) :: CNN_AV
+    type(GlobalSegMap)   :: NN_Map
+    type(AttrVect) :: NN_AV
     type(Router) :: R_CNN2DA
-    integer :: cnn_lsize, n_mem
+    integer :: nn_lsize, n_mem
     integer :: nlon, nlat
 
     interface
-        subroutine cnn_c_init(dir, index_st, index_len, my_ens, my_lev, my_lat, my_lon) bind(c, name='ModuleCnnInit')
+        subroutine nn_c_init(dir, index_st, index_len, my_ens, my_lev, my_lat, my_lon) bind(c, name='ModuleCnnInit')
             use iso_c_binding
             ! character(c_char) :: dir(*)
             character(c_char) :: dir(1000)
             integer(c_int), intent(in) :: index_st, index_len, my_ens, my_lev, my_lat, my_lon
         end subroutine
 
-        subroutine cnn_c_predict(my_ens, my_lev, my_lat, my_lon, my_index, input_val, output_val, rk) &
+        subroutine nn_c_predict(my_ens, my_lev, my_lat, my_lon, my_index, input_val, output_val, rk) &
             bind(c, name='ModuleCnnPredict')
             use iso_c_binding
             integer(c_int), intent(in) :: my_ens, my_lev, my_lat, my_lon, my_index
@@ -63,7 +63,7 @@ module cnn_coupler
             integer(c_int), intent(in) :: rk
         end subroutine
 
-        subroutine cnn_c_destroy() bind(c, name='ModuleCnnDestroy')
+        subroutine nn_c_destroy() bind(c, name='ModuleCnnDestroy')
             use iso_c_binding
         end subroutine
 
@@ -71,8 +71,8 @@ module cnn_coupler
 
 contains
 
-    subroutine cnn_init(MPI_CNN_GROUP)
-        integer, intent(in) :: MPI_CNN_GROUP
+    subroutine nn_init(MPI_NN_GROUP)
+        integer, intent(in) :: MPI_NN_GROUP
         integer :: ierrs
         integer :: comm_cart
         integer :: dims(3), coords(3)
@@ -84,20 +84,20 @@ contains
         integer :: n_var, n_max, obs_num_2d, obs_num_3d
         character(len=20), allocatable, dimension(:) :: var_name_ordered
         integer :: i, j, k, ij
-        integer*8 :: cnn_gsize
+        integer*8 :: nn_gsize
         integer, allocatable, dimension(:) :: var_lev
 
-        call MPI_Comm_rank(MPI_CNN_GROUP, cnn_rk, ierrs)
-        call MPI_Comm_size(MPI_CNN_GROUP, cnn_group, ierrs)
+        call MPI_Comm_rank(MPI_NN_GROUP, nn_rk, ierrs)
+        call MPI_Comm_size(MPI_NN_GROUP, nn_group, ierrs)
 
-        mem_sec = svr_ensemble/cnn_group
-        mem_res = mod(svr_ensemble, cnn_group)
+        mem_sec = svr_ensemble/nn_group
+        mem_res = mod(svr_ensemble, nn_group)
 
-        if (cnn_rk < mem_res) then
-            mem_st = cnn_rk*(mem_sec + 1) + 1
+        if (nn_rk < mem_res) then
+            mem_st = nn_rk*(mem_sec + 1) + 1
             mem_ed = mem_st + mem_sec
         else
-            mem_st = cnn_rk*mem_sec + mem_res + 1
+            mem_st = nn_rk*mem_sec + mem_res + 1
             mem_ed = mem_st + mem_sec - 1
         end if
 
@@ -108,7 +108,7 @@ contains
         nlon = lon_ed - lon_st + 1
         nlat = lat_ed - lat_st + 1
         n_mem = mem_ed - mem_st + 1
-        cnn_halo = 0
+        nn_halo = 0
 
         call stringsplit(dnn_var_name, ':', 20, var_name, n_var)
         allocate (var_lev(n_var))
@@ -121,7 +121,7 @@ contains
 
         call log_notice("cnn init begin "//to_str(mem_st)//" "//to_str(mem_ed))
         call log_notice("cnn range "//to_str(lon_st)//" "//to_str(lon_ed)//" "//to_str(lat_st)//" "//to_str(lat_ed))
-        call MCTWorld_init(ncomps, MPI_COMM_WORLD, MPI_CNN_GROUP, CNN_Id)
+        call MCTWorld_init(ncomps, MPI_COMM_WORLD, MPI_NN_GROUP, NN_Id)
 
         ![lev,lon,lat,mem]
         allocate (start_t(1))
@@ -129,31 +129,31 @@ contains
         start_t(1) = 1
         start_t(1) = start_t(1)*(mem_st - 1)*num_lat*num_lon*n_max + 1
         length_t(1) = n_mem*num_lon*num_lat*n_max
-        cnn_gsize = 1
-        cnn_gsize = cnn_gsize*n_max*num_lat*num_lon*svr_ensemble
-        call GlobalSegMap_init(CNN_Map, start_t, length_t, 0, MPI_CNN_GROUP, CNN_Id, gsize=cnn_gsize)
-        cnn_lsize = GlobalSegMap_lsize(CNN_Map, MPI_CNN_GROUP)
-        call AttrVect_init(CNN_AV, rList="val", lsize=cnn_lsize)
+        nn_gsize = 1
+        nn_gsize = nn_gsize*n_max*num_lat*num_lon*svr_ensemble
+        call GlobalSegMap_init(NN_Map, start_t, length_t, 0, MPI_NN_GROUP, NN_Id, gsize=nn_gsize)
+        nn_lsize = GlobalSegMap_lsize(NN_Map, MPI_NN_GROUP)
+        call AttrVect_init(NN_AV, rList="val", lsize=nn_lsize)
 
-        call Router_init_py(DA_Id, CNN_Map, MPI_CNN_GROUP, R_CNN2DA)
+        call Router_init_py(DA_Id, NN_Map, MPI_NN_GROUP, R_CNN2DA)
 
-        call log_notice("cnn_mct_init_end")
+        call log_notice("nn_mct_init_end")
 
-        print *, "cnn_c_init called with path: ", trim(ai_parameter_path)
-        call cnn_c_init(trim(ai_parameter_path), mem_st, n_mem, 1, n_max, num_lat, num_lon)
-        call log_notice("cnn_c_init_end")
+        print *, "nn_c_init called with path: ", trim(ai_parameter_path)
+        call nn_c_init(trim(ai_parameter_path), mem_st, n_mem, 1, n_max, num_lat, num_lon)
+        call log_notice("nn_c_init_end")
 
         deallocate (start_t)
         deallocate (length_t)
 
-    end subroutine cnn_init
+    end subroutine nn_init
 
-    subroutine cnn_run(MPI_CNN_GROUP)
+    subroutine nn_run(MPI_NN_GROUP)
         use datetime
         use coupler_config, only: da_start_time_array => da_start_time, end_time_array => end_time, &
                                   da_in_seconds
 
-        integer, intent(in) :: MPI_CNN_GROUP
+        integer, intent(in) :: MPI_NN_GROUP
         integer :: da_time
         type(datetime_type) da_start_time
         type(datetime_type) end_time
@@ -185,7 +185,7 @@ contains
 
        da_time = ceiling((delta_time%days*86400 + delta_time%hours*3600 + delta_time%minutes*60 + delta_time%seconds)/da_in_seconds)
 
-        allocate (recvdata(cnn_lsize))
+        allocate (recvdata(nn_lsize))
 
         lxst = lon_st
         lxed = lon_ed
@@ -209,8 +209,8 @@ contains
 
         do ts = 1, da_time
 
-            call MCT_Recv(CNN_AV, R_CNN2DA)
-            call AttrVect_exportRAttr(CNN_AV, "val", recvdata)
+            call MCT_Recv(NN_AV, R_CNN2DA)
+            call AttrVect_exportRAttr(NN_AV, "val", recvdata)
 
             ![lev,lon,lat,mem]
             debug_int = 0
@@ -225,15 +225,15 @@ contains
                 end do
             end do
 
-            call log_notice("before cnn_predict")
+            call log_notice("before nn_predict")
             do ix = 1, n_mem
                 data_in_tmp(:, :, :) = data_in(:, :, :, ix)
-                print *, "cnn_c_predict disabled"
-                ! call cnn_predict(data_in_tmp, data_out_tmp, ix, cnn_rk)
+                print *, "nn_c_predict disabled"
+                ! call nn_predict(data_in_tmp, data_out_tmp, ix, nn_rk)
                 data_out(:, :, :, ix) = data_out_tmp(:, :, :)
             end do
 
-            call log_notice("after cnn_predict")
+            call log_notice("after nn_predict")
             debug_int = 0
             ![lev,lon,lat,mem]
             do mem_i = 1, n_mem
@@ -247,28 +247,28 @@ contains
                 end do
             end do
 
-            call AttrVect_importRAttr(CNN_AV, "val", recvdata)
-            call MCT_Send(CNN_AV, R_CNN2DA)
+            call AttrVect_importRAttr(NN_AV, "val", recvdata)
+            call MCT_Send(NN_AV, R_CNN2DA)
         end do
         deallocate (recvdata)
 
-    end subroutine cnn_run
+    end subroutine nn_run
 
-    ! subroutine cnn_predict(input_buf, output_buf, indx, rk)
+    ! subroutine nn_predict(input_buf, output_buf, indx, rk)
 
     !     type(*), target :: input_buf(*), output_buf(*)
     !     integer, intent(in) :: indx, rk
-    !     call cnn_c_predict(1, lev_max, num_lat, num_lon, indx, c_loc(input_buf), c_loc(output_buf), rk)
+    !     call nn_c_predict(1, lev_max, num_lat, num_lon, indx, c_loc(input_buf), c_loc(output_buf), rk)
 
     ! end subroutine
 
-    subroutine cnn_final()
+    subroutine nn_final()
         call Router_clean(R_CNN2DA)
-        call AttrVect_clean(CNN_AV)
-        call GlobalSegMap_clean(CNN_Map)
+        call AttrVect_clean(NN_AV)
+        call GlobalSegMap_clean(NN_Map)
         call MCTWorld_clean()
-        ! CNN_destroy_C_kernel
-        call cnn_c_destroy()
-    end subroutine cnn_final
+        ! NN_destroy_C_kernel
+        call nn_c_destroy()
+    end subroutine nn_final
 
-end module cnn_coupler
+end module nn_coupler

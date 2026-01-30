@@ -254,7 +254,7 @@ void ComplexUnet(swdnn4DTensor_t Input, swdnn4DTensor_t Output, swdnnReadData_t 
     //printf("UPSAMPLE time %lf \n", cost_time); 
 }
 
-void CNN_predict(float* input, int N, int C, int H, int W, float* output, int index){
+void NN_predict(float* input, int N, int C, int H, int W, float* output, int index){
     swdnn4DTensor input_tensor;
     input_tensor.N = N;
     input_tensor.C = C;

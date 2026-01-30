@@ -302,7 +302,7 @@ include_directories(build/DA/LETKF)
 include_directories(build/ATM)
 include_directories(build/OBS)
 include_directories(LIB/mpal-x86/include)
-include_directories(DA/LLM/c_model-x86/include)
+include_directories(DA/NN/c_model-x86/include)
 
 ####################################################################################
 # 8. Subdirectories
@@ -311,7 +311,7 @@ include_directories(LIB/gptl-x86/include)
 link_directories(LIB/gptl-x86/lib)
 #link_directories("DA/rpe/lib")
 link_directories(LIB/mpal-x86/lib)
-link_directories(DA/LLM/c_model-x86/libs)
+link_directories(DA/NN/c_model-x86/libs)
 
 add_subdirectory(LIB/perlin)
 add_subdirectory(LIB/MCT)

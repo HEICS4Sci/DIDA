@@ -31,7 +31,7 @@
     da_mode = 0
     ai_use_python             = .false.
     ai_share_process          = .false.
-    ai_parameter_path         = "/home/thdida_group/thdida/data/zyx/dida/DA/LLM/parameters_bin"
+    ai_parameter_path         = "/home/thdida_group/thdida/data/zyx/dida/DA/NN/parameters_bin"
     atm_group = 0
     atm_group_num = 0
     atm_stride = 128

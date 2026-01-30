@@ -426,7 +426,7 @@ void inverse_patch_embedding(float *x, float *output, float *W_fc, float *b_fc) 
     free(fc_output);
 }
 
-void llm_model (float* input, float* output, int rank, int size) {
+void NN_model (float* input, float* output, int rank, int size) {
     if (rank == 0) {
         float *patches = (float*)calloc(NUM_PATCHES * D_MODEL, sizeof(float)); 
         float *attn_output = (float*)calloc(NUM_PATCHES * D_MODEL, sizeof(float));
@@ -442,10 +442,10 @@ void llm_model (float* input, float* output, int rank, int size) {
 }
 
 
-void CNN_predict(float* input, int N, int C, int H, int W, float* output, int index){
+void NN_predict(float* input, int N, int C, int H, int W, float* output, int index){
     int sz;
     sz = N*C*H*W;
    
-    llm_model(input, output, index, sz);
+    NN_model(input, output, index, sz);
 
 }    

@@ -1,5 +1,6 @@
-//#include "include/layers.h"
-//#include "include/utils.h"
+#include "include/swdnn.h"
+#include "include/layers.h"
+#include "include/utils.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -10,16 +11,16 @@
 
 
 /*
-struct dnnReadDataStruct
+struct swdnnReadDataStruct
 {
     char * filename;
     int read_len;
     float * data;
 };
-typedef struct dnnReadDataStruct dnnReadData;
-typedef struct dnnReadDataStruct * dnnReadData_t;
+typedef struct swdnnReadDataStruct swdnnReadData;
+typedef struct swdnnReadDataStruct * swdnnReadData_t;
 
-struct dnn4DTensorStruct
+struct swdnn4DTensorStruct
 {	
 	  int N;
 		int C;
@@ -28,17 +29,19 @@ struct dnn4DTensorStruct
     float * data;
 };
 
-typedef struct dnn4DTensorStruct dnn4DTensor;
-typedef struct dnn4DTensorStruct * dnn4DTensor_t;
+typedef struct swdnn4DTensorStruct swdnn4DTensor;
+typedef struct swdnn4DTensorStruct * swdnn4DTensor_t;
 */
 void ModuleCnnInit(char *input_dir, int *st, int *Len, int *ens, int *lev, int *lat, int *lon)
 {
-	//printf("cnn_init_dir: %s\n", input_dir);
+	//printf("nn_init_dir: %s\n", input_dir);
 	char **my_dir;
 	char *tmp_dir;
 	char num_mem[10], num_lev[10];
 	int i,j,tot,L,tp;
 
+	CRTS_init();
+	SWDNN_INIT();
 	my_dir = (char**)malloc(sizeof(char*)*(*Len));
 	tot = 0;
 	for (i = (*st); i < (*st) + (*Len); i++) {
@@ -59,37 +62,32 @@ void ModuleCnnInit(char *input_dir, int *st, int *Len, int *ens, int *lev, int *
 		tmp_dir[L] = 0;
 		my_dir[tot] = tmp_dir;
 		
-		//printf("cnn_init_dir %d: %s\n", tot, my_dir[tot]);
+		//printf("nn_init_dir %d: %s\n", tot, my_dir[tot]);
 		
 		tot++;
 	}
 
-	//init_data(my_dir, (*ens),(*lev),(*lat),(*lon));
+	init_data(my_dir, (*ens),(*lev),(*lat),(*lon));
 }
 
 void ModuleCnnPredict(int *ens, int *lev, int *lat, int *lon, int *inx, float *in_val, float *out_val, int *rk)
 {
-	int N,C,H,W;
+	swdnn4DTensor tensor_in, tensor_out;
 	int indx = (*inx);
-	N = (*ens); //1
-	C = (*lev); //97
-	H = (*lat); //106
-	W = (*lon); //196
-	int i, lim;
-	lim = N*C*H*W;
-	for (i = 0; i < lim; i++) {
-		out_val[i] = in_val[i];
-	}
-	
-	// CNN_predict(in_val, N, C, H, W, out_val, indx);
-	/*
+	tensor_in.N = (*ens); //1
+	tensor_in.C = (*lev); //97
+	tensor_in.H = (*lat); //106
+	tensor_in.W = (*lon); //196
+	tensor_in.data = in_val;
+	tensor_out.data = out_val;
+	NN_predict(in_val, tensor_in.N, tensor_in.C, tensor_in.H, tensor_in.W, out_val, indx);
 	FILE *op;
 	char out_path[11] = "ino_";
 	out_path[4] = ((*rk)/10) + '0';
 	out_path[5] = ((*rk)%10) + '0';
 	strcpy(out_path + 6, ".txt");
 	out_path[10] = 0;
-	
+	/*
 	if (indx == 2) {
 	op = fopen(out_path, "w");
 	for (int ti = 0; ti < (*ens)*(*lat)*(*lon); ti++) {
@@ -102,7 +100,7 @@ void ModuleCnnPredict(int *ens, int *lev, int *lat, int *lon, int *inx, float *i
 
 void ModuleCnnDestroy()
 {
-	//free_data();
+	free_data();
 }
 
 
@@ -111,7 +109,7 @@ int main(int argc, char **argv) {
   //输入为input_tensor，包括形状input_tensor.N,C,H,W,以及数据input_tensor.data
 	//输出为output_tensor 包括形状output_tensor.N,C,H,W，C为1，以及数据output_tensor.data
 
-	dnn4DTensor input_tensor;
+	swdnn4DTensor input_tensor;
     input_tensor.N=2;
 	input_tensor.C=97;
 	input_tensor.H=190;
@@ -238,7 +236,7 @@ int main(int argc, char **argv) {
 	  float err=0;
 		int size = 2*190*370;
 		float * tmp0 = (float *)malloc(size*sizeof(float));
-		dnnReadData tmp;
+		swdnnReadData tmp;
 		tmp.filename="./mid_res/out.txt";
 		tmp.read_len=size;
 		tmp.data=tmp0;

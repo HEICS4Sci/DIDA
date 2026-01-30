@@ -46,25 +46,37 @@ module da_coupler
 
   implicit none
 
-  type(GlobalSegMap)   :: DA_GSMap, DA_N_GSMap, DA_PY_MAP            ! MCT defined type
-  type(AttrVect) :: DA_AV, DA_AV_N, DA_AV_PY                     ! MCT defined type
-  type(Rearranger) :: DA_Re_back
-  type(Router), allocatable, dimension(:) :: R_DA2ATM             ! MCT defined type
-  type(Router) :: R_DA2PY, R_PY2DA
+  ! LETKF data layout (Rearranger)
+  type(GlobalSegMap)   :: DA_GSMap    ! DA segmap (with halo)
+  type(AttrVect) :: DA_AV             ! DA attr vector (without halo)
+  type(GlobalSegMap)   :: DA_N_GSMap  ! DA segmap (without halo)
+  type(AttrVect) :: DA_AV_N           ! DA attr vector (without halo)
+  type(Rearranger) :: DA_Re_back      ! DA segmap (without halo) -> DA segmap (with halo)
 
+  ! LETKF NC IO layout <-> LETKF data layout (Rearranger)
   type(GlobalSegMap) :: NC_MAP, DA_IMAP, Bin_Map, Binout_Map
-  type(Rearranger) :: R_NC2DA, R_Binout
-  type(Rearranger) :: R_DA2NC
+  type(Rearranger) :: R_NC2DA, R_DA2NC, R_Binout
   type(AttrVect) :: NC_AV, Av_Bin, Av_Binout
+
+  ! Data layout for NN <-> LETKF data layout (Rearranger)
+  type(GlobalSegMap)   :: DA_NN_MAP   ! DA segmap (without halo)
+  type(AttrVect) :: DA_AV_NN          ! DA segmap (without halo)
+
+  ! NN <-> LETKF (Router)
+  type(Router) :: R_DA2NN, R_NN2DA
+
+  ! Unused
+  type(Router), allocatable, dimension(:) :: R_DA2ATM
+
   integer :: nc_memst, nc_memed, nc_sec, nc_res, nc_mem
   integer :: nc_size, da_isize
 
   !type(Router)          :: R_DA2ATM                      ! MCT defined type
 
   integer, allocatable, dimension(:) :: length, length_t, length_n, bin_length, bin_sum_ln, bin_start, bin_sum_st
-  integer*8, allocatable, dimension(:) :: py_start, start, start_t, start_n
+  integer*8, allocatable, dimension(:) :: nn_start, start, start_t, start_n
   axb_type, dimension(:), pointer :: avdata
-  integer :: avsize, av_nsize, size_nooverlap, py_size
+  integer :: avsize, av_nsize, size_nooverlap, nn_size
   !type(c_ptr) :: da_rc
   integer :: myid
 
@@ -77,7 +89,7 @@ contains
     integer :: i, j, k, mem_num, mem_num_local, ij
     integer :: ierr
     integer :: halo2
-    integer*8 :: py_gnum, gnum
+    integer*8 :: nn_gnum, gnum
     integer :: ylength_max
     integer :: groupid
     integer, allocatable, dimension(:) :: var_lev
@@ -103,6 +115,7 @@ contains
     mem_num_local = atm_ensemble_total/atm_ensemble_group
 #endif
 
+    ! Computing DA segmap (with halo)
     gnum = num_lev*num_lat*num_lon*mem_num_local
 
     ij = 0
@@ -175,19 +188,11 @@ contains
     allocate (length(ij))
     start(1:ij) = start_t(1:ij)
     length(1:ij) = length_t(1:ij)
-
-    ! call log_notice("before map_init")
     call GlobalSegMap_init(DA_GSMap, start, length, 0, MPI_DA_GROUP, DA_Id, gsize=gnum)
-    ! if (myid == 0) then
-    !   ! do i = 1, ij
-    !   !   print *, "Seg1Debug ", start(i), length(i)
-    !   ! end do
-    ! end if
-
     deallocate (start)
     deallocate (length)
-    ! call log_notice("segmap1 init")
 
+    ! Computing DA segmap (without halo)
     ij = 0
     do j = 1, num_lev
       do i = yst, yed
@@ -203,12 +208,9 @@ contains
     start_n(1:ij) = start_t(1:ij)
     length_n(1:ij) = length_t(1:ij)
     call GlobalSegMap_init(DA_N_GSMap, start_n, length_n, 0, MPI_DA_GROUP, DA_Id, gsize=gnum)
-    ! call log_notice("segmap2 init "//to_str(gnum))
 
-    !call Rearranger_init(DA_GSMap, DA_N_GSMAP, MPI_DA_GROUP, DA_Re)
-    ! call log_notice("rearranger1 init")
+    ! Rearranger: DA segmap (without halo) -> DA segmap (with halo)
     call Rearranger_init(DA_N_GSMAP, DA_GSMap, MPI_DA_GROUP, DA_Re_back)
-    ! call log_notice("rearranger2 init")
 
     deallocate (start_t)
     deallocate (length_t)
@@ -227,8 +229,6 @@ contains
       call Router_init(atm_subid(groupid), DA_GSMap, MPI_DA_GROUP, R_DA2ATM(groupid))
     end do
 #endif
-
-    ! call log_notice("router init "//to_str(gnum))
 
     call stringsplit(dnn_var_name, ':', 20, var_name, n_var)
     allocate (var_lev(n_var))
@@ -256,61 +256,63 @@ contains
     end if
     nc_mem = nc_memed - nc_memst + 1
 
-    py_gnum = 1
-    py_gnum = py_gnum*num_lon*num_lat*n_max*mem_num
+    nn_gnum = 1
+    nn_gnum = nn_gnum*num_lon*num_lat*n_max*mem_num
 
     allocate (start_t(1))
     allocate (length_t(1))
     start_t(1) = 1
     start_t(1) = start_t(1)*(nc_memst - 1)*num_lat*num_lon*n_max + 1
     length_t(1) = nc_mem*num_lon*num_lat*n_max
-    call GlobalSegMap_init(NC_MAP, start_t, length_t, 0, MPI_DA_GROUP, DA_Id, gsize=py_gnum)
+    call GlobalSegMap_init(NC_MAP, start_t, length_t, 0, MPI_DA_GROUP, DA_Id, gsize=nn_gnum)
 
     ! call log_notice("start_init_f2py "//to_str(nc_mem)//" "//to_str(n_max))
 
     !lev,lon,lat,mem
-    allocate (py_start(mem_num*(yed - yst + 1)))
+    allocate (nn_start(mem_num*(yed - yst + 1)))
     allocate (length_n(mem_num*(yed - yst + 1)))
     ij = 0
     do i = 1, mem_num
       do j = yst, yed
         ij = ij + 1
         length_n(ij) = (xed - xst + 1)*n_max
-        py_start(ij) = 1
-        py_start(ij) = (py_start(ij)*(i - 1)*num_lon*num_lat + (j - 1)*num_lon + xst - 1)*n_max + 1
+        nn_start(ij) = 1
+        nn_start(ij) = (nn_start(ij)*(i - 1)*num_lon*num_lat + (j - 1)*num_lon + xst - 1)*n_max + 1
       end do
     end do
-    call GlobalSegMap_init(DA_PY_MAP, py_start, length_n, 0, MPI_DA_GROUP, DA_Id, gsize=py_gnum)
-    py_size = GlobalSegMap_lsize(DA_PY_MAP, MPI_DA_GROUP)
-    call AttrVect_init(DA_AV_PY, rList="val", lsize=py_size)
+    call GlobalSegMap_init(DA_NN_MAP, nn_start, length_n, 0, MPI_DA_GROUP, DA_Id, gsize=nn_gnum)
+    nn_size = GlobalSegMap_lsize(DA_NN_MAP, MPI_DA_GROUP)
+    call AttrVect_init(DA_AV_NN, rList="val", lsize=nn_size)
 
-    ! call log_notice("DA2CNN map init "//to_str(py_gnum)//" "//to_str(py_start(ij)))
+    ! call log_notice("DA2NN map init "//to_str(nn_gnum)//" "//to_str(nn_start(ij)))
 
     nc_size = GlobalSegMap_lsize(NC_MAP, MPI_DA_GROUP)
     call AttrVect_init(NC_AV, rList="val", lsize=nc_size)
 
     ! call log_notice("nc_size="//to_str(nc_size))
 
-    call Rearranger_init(NC_MAP, DA_PY_MAP, MPI_DA_GROUP, R_NC2DA)
+    call Rearranger_init(NC_MAP, DA_NN_MAP, MPI_DA_GROUP, R_NC2DA)
     if (da_nc_enabled) then
-      call Rearranger_init(DA_PY_MAP, NC_MAP, MPI_DA_GROUP, R_DA2NC)
+      call Rearranger_init(DA_NN_MAP, NC_MAP, MPI_DA_GROUP, R_DA2NC)
     end if
 
     deallocate (start_t)
     deallocate (length_t)
-    deallocate (py_start)
+    deallocate (nn_start)
     deallocate (length_n)
 
-    ! call log_notice("nc_size "//to_str(nc_size)//" "//to_str(py_size))
+    ! Router init (DA -> NN)
+    ! call log_notice("nc_size "//to_str(nc_size)//" "//to_str(nn_size))
     if (ai_use_python) then
-      call Router_init_py(DA_Id + 1, DA_PY_MAP, MPI_DA_GROUP, R_DA2PY)
+      call Router_init_py(DA_Id + 1, DA_NN_MAP, MPI_DA_GROUP, R_DA2NN)
       !in this case only one router
-      !call Router_init_py(DA_Id+1,DA_PY_MAP,MPI_DA_GROUP,R_PY2DA)
-      ! call log_notice("DA2CNN router init "//to_str(R_DA2PY%locsize(1)))
+      !call Router_init_py(DA_Id+1,DA_NN_MAP,MPI_DA_GROUP,R_NN2DA)
+      ! call log_notice("DA2NN router init "//to_str(R_DA2NN%locsize(1)))
     else if (.not. ai_share_process) then
-      call Router_init_py(CNN_Id, DA_PY_MAP, MPI_DA_GROUP, R_DA2PY)
+      call Router_init_py(NN_Id, DA_NN_MAP, MPI_DA_GROUP, R_DA2NN)
     end if
 
+    ! Rearranger (LETKF -> binary output)
     allocate (bin_start(yed - yst + 1))
     allocate (bin_length(yed - yst + 1))
     ij = 0
@@ -362,7 +364,9 @@ contains
     integer :: ix, iy, iz, debug_int, niz
     integer :: mem_i, mem_st, mem_ed, mem_n
 
-    axb_type, dimension(:), pointer :: recvdata, recv_nooverlap, py_data, recv_ncdata, bin_data, binout_data
+    axb_type, dimension(:), pointer :: recvdata, recv_nooverlap, nn_data, recv_ncdata, bin_data, binout_data
+    axb_type, pointer :: nn_data_4dview(:, :, :, :)
+
     ! N = num of vars
     integer :: n_var, da_nvar
     ! n = num of n dimension (2d + 3d * lev)
@@ -527,7 +531,9 @@ contains
 
     allocate (recvdata(1:avsize))
     allocate (recv_nooverlap(1:av_nsize))
-    allocate (py_data(1:py_size))
+    allocate (nn_data(1:nn_size))
+    nn_data_4dview(1:dnn_max, 1:nx, 1:ny, 1:mem_num) => nn_data
+
     allocate (recv_ncdata(1:nc_size))
     allocate (bin_data(1:dnn_max*ny*nx))
     allocate (binout_data(1:num_grids))
@@ -547,12 +553,7 @@ contains
                                minute=end_time_array(5))
 
     delta_time = end_time - da_start_time
-    !call MCT_Recv(DA_AV, R_DA2ATM)
-    !print *, "Before receiving"
-
     da_time = ceiling((delta_time%days*86400 + delta_time%hours*3600 + delta_time%minutes*60 + delta_time%seconds)/da_in_seconds)
-    !da_time = da_time + 1
-    !da_time = 3 !Warning !
 
     call MPI_COMM_RANK(MPI_DA_GROUP, myrank, ierr)
     call MPI_COMM_RANK(MPI_COMM_WORLD, myglobalrank, ierr)
@@ -560,9 +561,9 @@ contains
     ens_step = 1
     lth = len_trim(init_root_path)
 
+    !
     ! era5-dataset-init-member: 69*721*1440
     ! nc_data(:, :, :, :) = 1
-
 #if 1
     ! 1. perlin version
     if (myrank == 0) then
@@ -640,25 +641,29 @@ contains
     end if
 #endif
 
-    !call log_notice("nc read data end")
-    call Rearranger_rearrange(NC_AV, DA_AV_PY, R_NC2DA)
-    !call log_notice("nc rearrange")
+    ! NC -> LETKF data layout
+    call Rearranger_rearrange(NC_AV, DA_AV_NN, R_NC2DA)
+    ! Export attr vector -> nn_data
+    call AttrVect_exportRAttr(DA_AV_NN, "val", nn_data, da_isize)
 
-    call AttrVect_exportRAttr(DA_AV_PY, "val", py_data, da_isize)
-
+    ! print *, "using reshape!!!"
+    ! data_from_svr = reshape(nn_data_4dview(1:dnn_max, 1:nx, 1:ny, 1:mem_num), &
+    !                         shape=[mem_num, dnn_max, ny, nx], &
+    !                         order=[4, 1, 3, 2])
+    ! TODO:
     debug_int = 0
-
     do mem_i = 1, mem_num
       do iy = 1, ny
         do ix = 1, nx
           do iz = 1, dnn_max
-            data_to_svr(mem_i, iz, iy, ix) = py_data(debug_int + 1)
+            data_to_svr(mem_i, iz, iy, ix) = nn_data(debug_int + 1)
             debug_int = debug_int + 1
           end do
         end do
       end do
     end do
 
+    ! remove non-da variables
     n_start = 0
     do i = 1, da_nvar
       do iz = 1, da_var_lev(i)
@@ -671,11 +676,8 @@ contains
       n_start = n_start + da_var_lev(i)
     end do
 
-    !print *, xst, yst, da_data(1, 1, 1, 1)
-
     ! rearrange halo for letkf at the first step
     call AttrVect_zero(DA_AV_N, .true., .true.)
-
     n_start = 0
     do i = 1, da_nvar
       debug_int = 0
@@ -693,9 +695,9 @@ contains
       call AttrVect_importRAttr(DA_AV_N, &
                                 static_string(tname, len_trim(tname)), &
                                 recv_nooverlap)
-
     end do
 
+    ! LETKF data layout (without halo) -> data layout (with halo)
     call Rearranger_rearrange(DA_AV_N, DA_AV, DA_Re_back)
     n_start = 0
     do i = 1, da_nvar
@@ -716,21 +718,8 @@ contains
     end do
 
     !call GPTLstop("Init_Distribute_time")
-
-    do ix = 1, nx
-      do iy = 1, ny
-        do iz = 1, da_nmax
-          da_data_mean(iz, iy, ix) = sum(da_data(1:mem_num, iz, iy, ix))/mem_num
-        end do
-      end do
-    end do
-
-    curr_time = da_start_time
-    curr_time_str = curr_time%format('%Y%m%d%H%M')
-    !call da_output_nc(myrank, MPI_DA_GROUP,yst, yed, xst, xed, obs_num_2d, obs_num_3d, d_var_name, &
-    !curr_time_str, da_data_mean, da_data_mean, spread_b, spread_a)
-
     data_from_svr(:, :, :, :) = data_to_svr(:, :, :, :)
+
     ! n_start = 0
     ! do i = 1, da_nvar
     !   debug_int = 0
@@ -852,7 +841,10 @@ contains
       call log_notice("BEGIN: LETKF->Fengwu, Cycle "//to_str(ts))
 
       data_to_svr(:, :, :, :) = data_from_svr(:, :, :, :)
+      ! TODO: copy non-da variables
+      ! data_to_svr(:, 1:da_var_lev_start(1) - 1, :, :) = data_from_svr(:, 1:da_var_lev_start(1) - 1, :, :)
 
+      ! copy da variables
       n_start = 0
       do i = 1, da_nvar
         do iz = 1, da_var_lev(i)
@@ -867,21 +859,24 @@ contains
 
       debug_int = 0
       if (ai_use_python .or. .not. ai_share_process) then
+        ! TODO:
+        ! nn_data_4dview = reshape(data_to_svr(1:svr_ensemble, 1:dnn_max, 1:ny, 1:nx), &
+        !                          shape=[dnn_max, nx, ny, mem_num], &
+        !                          order=[2, 4, 3, 1])
         do mem_i = 1, svr_ensemble
           do iy = 1, ny
             do ix = 1, nx
               do iz = 1, dnn_max
                 debug_int = debug_int + 1
-                py_data(debug_int) = data_to_svr(mem_i, iz, iy, ix)
-                if (isnan(py_data(debug_int))) then
+                nn_data(debug_int) = data_to_svr(mem_i, iz, iy, ix)
+                if (isnan(nn_data(debug_int))) then
                   call log_error("data_to_svr has nan!")
                 end if
               end do
             end do
           end do
         end do
-
-        call AttrVect_importRAttr(DA_AV_PY, "val", py_data, py_size)
+        call AttrVect_importRAttr(DA_AV_NN, "val", nn_data, nn_size)
         call GPTLstop("letkf_mct_send_pack")
 
         call GPTLstart("letkf_barrier_before_mct_send")
@@ -889,26 +884,30 @@ contains
         call GPTLstop("letkf_barrier_before_mct_send")
 
         call GPTLstart("letkf_mct_send")
-        call MCT_Send(DA_AV_PY, R_DA2PY)
+        call MCT_Send(DA_AV_NN, R_DA2NN)
         call GPTLstop("letkf_mct_send")
         call log_notice("END: LETKF->Fengwu, Cycle "//to_str(ts))
 
         call log_notice("BEGIN: LETKF<-Fengwu, Cycle "//to_str(ts))
         call GPTLstart("letkf_mct_recv")
-        call MCT_Recv(DA_AV_PY, R_DA2PY)
+        call MCT_Recv(DA_AV_NN, R_DA2NN)
         call GPTLstop("letkf_mct_recv")
 
         call GPTLstart("letkf_mct_recv_unpack")
-        call AttrVect_exportRAttr(DA_AV_PY, "val", py_data, ls)
+        call AttrVect_exportRAttr(DA_AV_NN, "val", nn_data, ls)
 
         !(lev,lon,lat,mem)
+        ! TODO:
+        ! data_from_svr = reshape(nn_data_4dview(1:dnn_max, 1:nx, 1:ny, 1:mem_num), &
+        !                         shape=[mem_num, dnn_max, ny, nx], &
+        !                         order=[4, 1, 3, 2])
         debug_int = 0
         do mem_i = 1, svr_ensemble
           do iy = 1, ny
             do ix = 1, nx
               do iz = 1, dnn_max
                 debug_int = debug_int + 1
-                data_from_svr(mem_i, iz, iy, ix) = py_data(debug_int)
+                data_from_svr(mem_i, iz, iy, ix) = nn_data(debug_int)
               end do
             end do
           end do
@@ -921,113 +920,99 @@ contains
       call GPTLstart("letkf_output")
       call log_notice("BEGIN: LETKF output, Cycle "//to_str(ts))
       ! (ens_num, n_2d + lev_num * n_3d, lat_num, lon_num)
-      do ix = 1, nx
-        do iy = 1, ny
-          do iz = 1, da_nmax
-            da_data_mean(iz, iy, ix) = sum(da_data(1:mem_num, iz, iy, ix))/mem_num
-          end do
-        end do
-      end do
-      do ix = 1, nx
-        do iy = 1, ny
-          do iz = 1, da_nmax
-            result_data_mean(iz, iy, ix) = sum(result_data(1:mem_num, iz, iy, ix))/mem_num
-          end do
-        end do
-      end do
+      da_data_mean = sum(da_data(1:mem_num, 1:da_nmax, 1:ny, 1:nx), dim=1)/mem_num
+      result_data_mean = sum(result_data(1:mem_num, 1:da_nmax, 1:ny, 1:nx), dim=1)/mem_num
+      
+      ! LETKF checkpoint
+      ! if (wr_checkpoint == 1 .and. mod(ts, checkpoint_freq) == 0) then
+      !   curr_time = da_start_time + create_timedelta(seconds=ts*da_in_seconds)
+      !   curr_time_str = curr_time%format('%Y%m%d%H%M')
+      !   call log_notice("write checkpoint "//curr_time_str)
 
-      curr_time = da_start_time + create_timedelta(seconds=ts*da_in_seconds)
-      curr_time_str = curr_time%format('%Y%m%d%H%M')
+      !   do mem_i = 1, mem_num
+      !     do iy = 1, ny
+      !       do ix = 1, nx
+      !         do iz = 1, dnn_max
+      !           nn_data(debug_int + 1) = data_from_svr(mem_i, iz, iy, ix)
+      !           debug_int = debug_int + 1
+      !         end do
+      !       end do
+      !     end do
+      !   end do
+      !   call AttrVect_importRAttr(DA_AV_NN, "val", nn_data)
+      !   call Rearranger_rearrange(DA_AV_NN, NC_AV, R_DA2NC)
 
-      if (wr_checkpoint == 1 .and. mod(ts, checkpoint_freq) == 0) then
+      !   call AttrVect_exportRAttr(NC_AV, "val", recv_ncdata, nc_size)
 
-        call log_notice("write checkpoint "//curr_time_str)
+      !   do mem_i = 1, nc_mem
+      !     do iy = 1, num_lat
+      !       do ix = 1, num_lon
+      !         do iz = 1, dnn_max
+      !           nc_data(ix, iy, iz, mem_i) = recv_ncdata(debug_int + 1)
+      !           debug_int = debug_int + 1
+      !         end do
+      !       end do
+      !     end do
+      !   end do
 
-        do mem_i = 1, mem_num
-          do iy = 1, ny
-            do ix = 1, nx
-              do iz = 1, dnn_max
-                py_data(debug_int + 1) = data_from_svr(mem_i, iz, iy, ix)
-                debug_int = debug_int + 1
-              end do
-            end do
-          end do
-        end do
-        call AttrVect_importRAttr(DA_AV_PY, "val", py_data)
-        call Rearranger_rearrange(DA_AV_PY, NC_AV, R_DA2NC)
+      !   if (nc_mem > 0) then
+      !     ens_id = 0 + (nc_memst - 1)*ens_step
+      !     lth = len_trim(checkpoint_path)
+      !     do i = 1, nc_mem
+      !       chk_data_paths(i) = checkpoint_path
+      !       chk_data_paths(i) (lth + 1:lth + 1) = to_str(checkpoint_fid)
 
-        call AttrVect_exportRAttr(NC_AV, "val", recv_ncdata, nc_size)
+      !       write (s_id, "(i0)") ens_id
+      !       lens = len_trim(s_id)
 
-        do mem_i = 1, nc_mem
-          do iy = 1, num_lat
-            do ix = 1, num_lon
-              do iz = 1, dnn_max
-                nc_data(ix, iy, iz, mem_i) = recv_ncdata(debug_int + 1)
-                debug_int = debug_int + 1
-              end do
-            end do
-          end do
-        end do
+      !       chk_data_paths(i) (lth + 2:lth + 2) = '_'
+      !       chk_data_paths(i) (lth + 3:lth + 3 + lens - 1) = s_id
+      !       chk_data_paths(i) (lth + 3 + lens:lth + 3 + lens + 3) = '.bin'
+      !       ens_id = ens_id + ens_step
+      !       call log_notice("chk_path "//chk_data_paths(i))
+      !     end do
 
-        if (nc_mem > 0) then
-          ens_id = 0 + (nc_memst - 1)*ens_step
-          lth = len_trim(checkpoint_path)
-          do i = 1, nc_mem
-            chk_data_paths(i) = checkpoint_path
-            chk_data_paths(i) (lth + 1:lth + 1) = to_str(checkpoint_fid)
+      !     do i = 1, nc_mem
 
-            write (s_id, "(i0)") ens_id
-            lens = len_trim(s_id)
+      !       if (double_checkpoint == 0) then
+      !         da_size = 4*num_grids
+      !         open (10, file=chk_data_paths(i), access='direct', form='unformatted', status='replace', recl=da_size)
+      !         temp_data(:, :, :) = nc_data(:, :, :, i)
+      !         write (10, rec=1) temp_data
+      !         close (10)
+      !       else
+      !         da_size = 8*num_grids
+      !         open (10, file=chk_data_paths(i), access='direct', form='unformatted', status='replace', recl=da_size)
+      !         write (10, rec=1) nc_data(:, :, :, i)
+      !         close (10)
+      !       end if
 
-            chk_data_paths(i) (lth + 2:lth + 2) = '_'
-            chk_data_paths(i) (lth + 3:lth + 3 + lens - 1) = s_id
-            chk_data_paths(i) (lth + 3 + lens:lth + 3 + lens + 3) = '.bin'
-            ens_id = ens_id + ens_step
-            call log_notice("chk_path "//chk_data_paths(i))
-          end do
+      !       !call fiona_start_input('i0', file_idx=i)
 
-          do i = 1, nc_mem
+      !       !is = 1; ie = num_lon
+      !       !js = 1; je = num_lat
+      !       !ks = 1; ke = num_lev
+      !       !nc_start = [is,js,ks]
+      !       !nc_count = [ie,je,ke]
 
-            if (double_checkpoint == 0) then
-              da_size = 4*num_grids
-              open (10, file=chk_data_paths(i), access='direct', form='unformatted', status='replace', recl=da_size)
-              temp_data(:, :, :) = nc_data(:, :, :, i)
-              write (10, rec=1) temp_data
-              close (10)
-            else
-              da_size = 8*num_grids
-              open (10, file=chk_data_paths(i), access='direct', form='unformatted', status='replace', recl=da_size)
-              write (10, rec=1) nc_data(:, :, :, i)
-              close (10)
-            end if
+      !       !call fiona_input('i0', 'phs', nc_data(is:ie,js:je,1,i), start=nc_start, count=nc_count)
+      !       !call fiona_input('i0', 'pt' , nc_data(is:ie,js:je,65+ks:65+ke,i), start=nc_start, count=nc_count)
+      !       !call fiona_input('i0', 'u_Agrid', nc_data(is:ie,js:je,1+ks:1+ke,i), start=nc_start, count=nc_count)
+      !       !call fiona_input('i0', 'v_Agrid', nc_data(is:ie,js:je,33+ks:33+ke,i), start=nc_start, count=nc_count)
+      !       !call fiona_end_input('i0')
 
-            !call fiona_start_input('i0', file_idx=i)
+      !     end do
 
-            !is = 1; ie = num_lon
-            !js = 1; je = num_lat
-            !ks = 1; ke = num_lev
-            !nc_start = [is,js,ks]
-            !nc_count = [ie,je,ke]
+      !     print *, "nc_write_data", myrank, nc_data(1, 10, 1, 1), nc_data(1, 11, 1, 1), nc_data(1, 12, 1, 1), nc_data(1, 13, 1, 1)
 
-            !call fiona_input('i0', 'phs', nc_data(is:ie,js:je,1,i), start=nc_start, count=nc_count)
-            !call fiona_input('i0', 'pt' , nc_data(is:ie,js:je,65+ks:65+ke,i), start=nc_start, count=nc_count)
-            !call fiona_input('i0', 'u_Agrid', nc_data(is:ie,js:je,1+ks:1+ke,i), start=nc_start, count=nc_count)
-            !call fiona_input('i0', 'v_Agrid', nc_data(is:ie,js:je,33+ks:33+ke,i), start=nc_start, count=nc_count)
-            !call fiona_end_input('i0')
+      !     call log_notice("success write checkpoint "//to_str(checkpoint_fid)//" "//curr_time_str)
+      !   end if
+      !   checkpoint_fid = 1 - checkpoint_fid
 
-          end do
-
-          print *, "nc_write_data", myrank, nc_data(1, 10, 1, 1), nc_data(1, 11, 1, 1), nc_data(1, 12, 1, 1), nc_data(1, 13, 1, 1)
-
-          call log_notice("success write checkpoint "//to_str(checkpoint_fid)//" "//curr_time_str)
-        end if
-        checkpoint_fid = 1 - checkpoint_fid
-
-      end if
+      ! end if
 
       curr_time = da_start_time + create_timedelta(seconds=(ts - 1)*da_in_seconds)
       curr_time_str = curr_time%format('%Y%m%d%H%M')
-
       if (da_nc_enabled) then
         call mpi_barrier(MPI_DA_GROUP, ierr)
         call log_print_root("BEGIN: da_output_nc")
@@ -1035,18 +1020,6 @@ contains
                           curr_time_str, da_data_mean, result_data_mean, spread_b, spread_a)
         call mpi_barrier(MPI_DA_GROUP, ierr)
         call log_print_root("END: da_output_nc")
-        ! if (ts < 11) then
-        !   if (mod(ts, 2) == 0) then
-        !     call da_output_nc(myrank, MPI_DA_GROUP,yst, yed, xst, xed, obs_num_2d, obs_num_3d, d_var_name, &
-        !     curr_time_str, da_data_mean, result_data_mean, spread_b, spread_a)
-        !   end if
-        ! end if
-        ! if (ts > 10) then
-        !   if (mod(ts, 4) == 0) then
-        !     call da_output_nc(myrank, MPI_DA_GROUP,yst, yed, xst, xed, obs_num_2d, obs_num_3d, d_var_name, &
-        !     curr_time_str, da_data_mean, result_data_mean, spread_b, spread_a)
-        !   end if
-        ! end if
       else
         call log_print_root("BEGIN: da_output_binary")
         !output to binary file

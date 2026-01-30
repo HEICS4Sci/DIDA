@@ -72,5 +72,5 @@ if __name__ == "__main__":
         print(f"[INFO] namelist & ini saved to {out_dir}", flush=True)
 
         # ===== 启动任务（只保留一次）=====
-        cmd = f"rm -rf {out_dir} && sh launch.sh {out_dir} {use_nc}"
+        cmd = f"sh launch.sh {out_dir} {use_nc}"
         os.system(cmd)
