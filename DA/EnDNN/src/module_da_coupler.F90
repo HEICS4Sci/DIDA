@@ -343,6 +343,75 @@ contains
 
   end subroutine
 
+  subroutine extract_da_vars_and_fill_halo(mem_num, da_halo, da_nmax,da_nvar,dnn_max, ny, nx,lyst,lyed,lxst, lxed, da_var_lev, da_var_lev_start,d_var_name, data_from_svr, recvdata, recv_nooverlap,da_data)
+    integer, intent(in) :: mem_num, da_halo, da_nmax, da_nvar, dnn_max, ny, nx, lyst, lyed, lxst, lxed
+    integer, intent(in) :: da_var_lev(da_nvar)
+    integer, intent(in) :: da_var_lev_start(da_nvar)
+    character(len=20), intent(in) :: d_var_name(da_nvar)
+    xb_type, intent(in) :: data_from_svr(mem_num, dnn_max, 1:ny, 1:nx)
+
+    axb_type, dimension(:), pointer, intent(inout) :: recvdata, recv_nooverlap
+    axb_type, intent(inout) :: da_data(mem_num, da_nmax, &
+                                       1 - da_halo:ny + da_halo, 1 - da_halo:nx + da_halo)
+
+    integer:: n_start, i, ix, iy, iz, debug_int
+    character(len=20) :: tname
+
+    ! remove non-da variables
+    n_start = 0
+    do i = 1, da_nvar
+      do iz = 1, da_var_lev(i)
+        do iy = 1, ny
+          do ix = 1, nx
+            da_data(1:svr_ensemble, n_start + iz, iy, ix) = data_from_svr(1:svr_ensemble, da_var_lev_start(i) + iz - 1, iy, ix)
+          end do
+        end do
+      end do
+      n_start = n_start + da_var_lev(i)
+    end do
+
+    ! rearrange halo for letkf at the first step
+    call AttrVect_zero(DA_AV_N, .true., .true.)
+    n_start = 0
+    do i = 1, da_nvar
+      debug_int = 0
+      do iz = 1, da_var_lev(i)
+        do iy = 1, ny
+          do ix = 1, nx
+            recv_nooverlap(debug_int + 1:debug_int + mem_num) = da_data(1:mem_num, n_start + iz, iy, ix)
+            debug_int = debug_int + mem_num
+          end do
+        end do
+      end do
+      n_start = n_start + da_var_lev(i)
+
+      tname = trim(d_var_name(i))
+      call AttrVect_importRAttr(DA_AV_N, &
+                                static_string(tname, len_trim(tname)), &
+                                recv_nooverlap)
+    end do
+
+    ! LETKF data layout (without halo) -> data layout (with halo)
+    call Rearranger_rearrange(DA_AV_N, DA_AV, DA_Re_back)
+    n_start = 0
+    do i = 1, da_nvar
+      tname = trim(d_var_name(i))
+      call AttrVect_exportRAttr(DA_AV, &
+                                static_string(tname, len_trim(tname)), &
+                                recvdata, avsize)
+      debug_int = 0
+      do iz = 1, da_var_lev(i)
+        do iy = lyst, lyed
+          do ix = lxst, lxed
+            da_data(1:mem_num, n_start + iz, iy, ix) = recvdata(debug_int + 1:debug_int + mem_num)
+            debug_int = debug_int + mem_num
+          end do
+        end do
+      end do
+      n_start = n_start + da_var_lev(i)
+    end do
+  end subroutine
+
   subroutine dafatm_coupling(MPI_DA_GROUP)
 
     use datetime
@@ -566,10 +635,10 @@ contains
     ! nc_data(:, :, :, :) = 1
 #if 1
     ! 1. perlin version
-    if (myrank == 0) then
-      print *, "perlin_member_counts=", perlin_member_counts
-      print *, "perlin_std_profile=", perlin_std_profile
-    end if
+    ! if (myrank == 0) then
+    !   print *, "perlin_member_counts=", perlin_member_counts
+    !   print *, "perlin_std_profile=", perlin_std_profile
+    ! end if
     call GPTLstart("generate_members_main")
     call generate_members_main(mem_num, num_members_files, init_root_path, &
                                octaves, persistence, amplitude, stretch, &
@@ -645,119 +714,11 @@ contains
     call Rearranger_rearrange(NC_AV, DA_AV_NN, R_NC2DA)
     ! Export attr vector -> nn_data
     call AttrVect_exportRAttr(DA_AV_NN, "val", nn_data, da_isize)
-
-    ! print *, "using reshape!!!"
-    ! data_from_svr = reshape(nn_data_4dview(1:dnn_max, 1:nx, 1:ny, 1:mem_num), &
-    !                         shape=[mem_num, dnn_max, ny, nx], &
-    !                         order=[4, 1, 3, 2])
-    ! TODO:
-    debug_int = 0
-    do mem_i = 1, mem_num
-      do iy = 1, ny
-        do ix = 1, nx
-          do iz = 1, dnn_max
-            data_to_svr(mem_i, iz, iy, ix) = nn_data(debug_int + 1)
-            debug_int = debug_int + 1
-          end do
-        end do
-      end do
-    end do
-
-    ! remove non-da variables
-    n_start = 0
-    do i = 1, da_nvar
-      do iz = 1, da_var_lev(i)
-        do iy = 1, ny
-          do ix = 1, nx
-            da_data(1:svr_ensemble, n_start + iz, iy, ix) = data_to_svr(1:svr_ensemble, da_var_lev_start(i) + iz - 1, iy, ix)
-          end do
-        end do
-      end do
-      n_start = n_start + da_var_lev(i)
-    end do
-
-    ! rearrange halo for letkf at the first step
-    call AttrVect_zero(DA_AV_N, .true., .true.)
-    n_start = 0
-    do i = 1, da_nvar
-      debug_int = 0
-      do iz = 1, da_var_lev(i)
-        do iy = 1, ny
-          do ix = 1, nx
-            recv_nooverlap(debug_int + 1:debug_int + mem_num) = da_data(1:mem_num, n_start + iz, iy, ix)
-            debug_int = debug_int + mem_num
-          end do
-        end do
-      end do
-      n_start = n_start + da_var_lev(i)
-
-      tname = trim(d_var_name(i))
-      call AttrVect_importRAttr(DA_AV_N, &
-                                static_string(tname, len_trim(tname)), &
-                                recv_nooverlap)
-    end do
-
-    ! LETKF data layout (without halo) -> data layout (with halo)
-    call Rearranger_rearrange(DA_AV_N, DA_AV, DA_Re_back)
-    n_start = 0
-    do i = 1, da_nvar
-      tname = trim(d_var_name(i))
-      call AttrVect_exportRAttr(DA_AV, &
-                                static_string(tname, len_trim(tname)), &
-                                recvdata, avsize)
-      debug_int = 0
-      do iz = 1, da_var_lev(i)
-        do iy = lyst, lyed
-          do ix = lxst, lxed
-            da_data(1:mem_num, n_start + iz, iy, ix) = recvdata(debug_int + 1:debug_int + mem_num)
-            debug_int = debug_int + mem_num
-          end do
-        end do
-      end do
-      n_start = n_start + da_var_lev(i)
-    end do
-
-    !call GPTLstop("Init_Distribute_time")
-    data_from_svr(:, :, :, :) = data_to_svr(:, :, :, :)
-
-    ! n_start = 0
-    ! do i = 1, da_nvar
-    !   debug_int = 0
-    !   do iz = 1, da_var_lev(i)
-    !     do iy = 1, ny
-    !       do ix = 1, nx
-    !         recv_nooverlap(debug_int+1:debug_int+mem_num) = da_data(1:mem_num,n_start+iz,iy,ix)
-    !         debug_int = debug_int + mem_num
-    !       end do
-    !     end do
-    !   end do
-    !   n_start = n_start + da_var_lev(i)
-
-    !   tname = trim(d_var_name(i))
-    !   call AttrVect_importRAttr(DA_AV_N, &
-    !   static_string(tname, len_trim(tname)), &
-    !   recv_nooverlap)
-
-    ! end do
-
-    ! call Rearranger_rearrange(DA_AV_N, DA_AV, DA_Re_back)
-    ! n_start = 0
-    ! do i = 1, da_nvar
-    !   tname = trim(d_var_name(i))
-    !   call AttrVect_exportRAttr(DA_AV, &
-    !   static_string(tname, len_trim(tname)), &
-    !   recvdata, avsize)
-    !   debug_int = 0
-    !   do iz = 1, da_var_lev(i)
-    !     do iy = lyst, lyed
-    !       do ix = lxst, lxed
-    !         da_data(1:mem_num,n_start+iz,iy,ix) = recvdata(debug_int+1:debug_int+mem_num)
-    !         debug_int = debug_int + mem_num
-    !       end do
-    !     end do
-    !   end do
-    !   n_start = n_start + da_var_lev(i)
-    ! end do
+    ! unpack nn_data (permute)
+    data_from_svr = reshape(nn_data_4dview(1:dnn_max, 1:nx, 1:ny, 1:mem_num), &
+                            shape=[mem_num, dnn_max, ny, nx], &
+                            order=[2, 4, 3, 1])
+    ! call extract_da_vars_and_fill_halo(mem_num,da_halo, da_nmax, da_nvar,dnn_max, ny, nx,lyst,lyed,lxst, lxed, da_var_lev, da_var_lev_start,d_var_name, data_from_svr, recvdata, recv_nooverlap,da_data)
 
     call log_notice("END: initial_members")
     call GPTLstop("initial_members")
@@ -767,70 +728,71 @@ contains
       call log_notice("BEGIN: LETKF Cycle "//to_str(ts))
 
       call GPTLstart("letkf_re_back")
-      if (ts > 1) then
+      call extract_da_vars_and_fill_halo(mem_num,da_halo, da_nmax, da_nvar,dnn_max, ny, nx,lyst,lyed,lxst, lxed, da_var_lev, da_var_lev_start,d_var_name, data_from_svr, recvdata, recv_nooverlap,da_data)
+      ! if (ts > 1) then
 
-        n_start = 0
-        do i = 1, da_nvar
-          do iz = 1, da_var_lev(i)
-            do iy = 1, ny
-              do ix = 1, nx
-                da_data(1:svr_ensemble, n_start + iz, iy, ix) = data_from_svr(1:svr_ensemble, da_var_lev_start(i) + iz - 1, iy, ix)
-              end do
-            end do
-          end do
-          n_start = n_start + da_var_lev(i)
-        end do
+      !   n_start = 0
+      !   do i = 1, da_nvar
+      !     do iz = 1, da_var_lev(i)
+      !       do iy = 1, ny
+      !         do ix = 1, nx
+      !           da_data(1:svr_ensemble, n_start + iz, iy, ix) = data_from_svr(1:svr_ensemble, da_var_lev_start(i) + iz - 1, iy, ix)
+      !         end do
+      !       end do
+      !     end do
+      !     n_start = n_start + da_var_lev(i)
+      !   end do
 
-        call AttrVect_zero(DA_AV_N, .true., .true.)
+      !   call AttrVect_zero(DA_AV_N, .true., .true.)
 
-        mem_n = svr_ensemble/mem_num_local
-        do mem_i = 1, mem_n
-          recv_nooverlap(:) = 0
-          mem_st = (mem_i - 1)*mem_num_local + 1
-          mem_ed = mem_st + mem_num_local - 1
-          ! gmcore[ens, lon_with_halo, lat_with_halo, lev]
-          ! letkf[ens, lev, lat, lon]
-          n_start = 0
-          do i = 1, da_nvar
-            tname = trim(d_var_name(i))
-            debug_int = 0
-            do iz = 1, da_var_lev(i)
-              do iy = 1, ny
-                do ix = 1, nx
-                  recv_nooverlap(debug_int + 1:debug_int + mem_num_local) = da_data(mem_st:mem_ed, n_start + iz, iy, ix)
-                  debug_int = debug_int + mem_num_local
-                end do
-              end do
-            end do
-            n_start = n_start + da_var_lev(i)
-            call AttrVect_importRAttr(DA_AV_N, &
-                                      static_string(tname, len_trim(tname)), &
-                                      recv_nooverlap)
-          end do
-          call Rearranger_rearrange(DA_AV_N, DA_AV, DA_Re_back)
-          n_start = 0
-          do i = 1, da_nvar
-            tname = trim(d_var_name(i))
-            call AttrVect_exportRAttr(DA_AV, &
-                                      static_string(tname, len_trim(tname)), &
-                                      recvdata, ls)
-            debug_int = 0
-            do iz = 1, da_var_lev(i)
-              do iy = lyst, lyed
-                do ix = lxst, lxed
-                  da_data(mem_st:mem_ed, n_start + iz, iy, ix) = recvdata(debug_int + 1:debug_int + mem_num_local)
-                  debug_int = debug_int + mem_num_local
-                  if (isnan(da_data(mem_st, n_start + iz, iy, ix))) then
-                    call log_error("receive nan data from svr!")
-                  end if
-                end do
-              end do
-            end do
-            n_start = n_start + da_var_lev(i)
-          end do
-        end do
+      !   mem_n = svr_ensemble/mem_num_local
+      !   do mem_i = 1, mem_n
+      !     recv_nooverlap(:) = 0
+      !     mem_st = (mem_i - 1)*mem_num_local + 1
+      !     mem_ed = mem_st + mem_num_local - 1
+      !     ! gmcore[ens, lon_with_halo, lat_with_halo, lev]
+      !     ! letkf[ens, lev, lat, lon]
+      !     n_start = 0
+      !     do i = 1, da_nvar
+      !       tname = trim(d_var_name(i))
+      !       debug_int = 0
+      !       do iz = 1, da_var_lev(i)
+      !         do iy = 1, ny
+      !           do ix = 1, nx
+      !             recv_nooverlap(debug_int + 1:debug_int + mem_num_local) = da_data(mem_st:mem_ed, n_start + iz, iy, ix)
+      !             debug_int = debug_int + mem_num_local
+      !           end do
+      !         end do
+      !       end do
+      !       n_start = n_start + da_var_lev(i)
+      !       call AttrVect_importRAttr(DA_AV_N, &
+      !                                 static_string(tname, len_trim(tname)), &
+      !                                 recv_nooverlap)
+      !     end do
+      !     call Rearranger_rearrange(DA_AV_N, DA_AV, DA_Re_back)
+      !     n_start = 0
+      !     do i = 1, da_nvar
+      !       tname = trim(d_var_name(i))
+      !       call AttrVect_exportRAttr(DA_AV, &
+      !                                 static_string(tname, len_trim(tname)), &
+      !                                 recvdata, ls)
+      !       debug_int = 0
+      !       do iz = 1, da_var_lev(i)
+      !         do iy = lyst, lyed
+      !           do ix = lxst, lxed
+      !             da_data(mem_st:mem_ed, n_start + iz, iy, ix) = recvdata(debug_int + 1:debug_int + mem_num_local)
+      !             debug_int = debug_int + mem_num_local
+      !             if (isnan(da_data(mem_st, n_start + iz, iy, ix))) then
+      !               call log_error("receive nan data from svr!")
+      !             end if
+      !           end do
+      !         end do
+      !       end do
+      !       n_start = n_start + da_var_lev(i)
+      !     end do
+      !   end do
 
-      end if
+      ! end if
       call GPTLstop("letkf_re_back")
 
       call GPTLstart("run_da_parallel")
@@ -839,11 +801,8 @@ contains
 
       call GPTLstart("letkf_mct_send_pack")
       call log_notice("BEGIN: LETKF->Fengwu, Cycle "//to_str(ts))
-
-      data_to_svr(:, :, :, :) = data_from_svr(:, :, :, :)
-      ! TODO: copy non-da variables
-      ! data_to_svr(:, 1:da_var_lev_start(1) - 1, :, :) = data_from_svr(:, 1:da_var_lev_start(1) - 1, :, :)
-
+      ! copy non-da variables
+      data_to_svr(:, 1:da_var_lev_start(1) - 1, :, :) = data_from_svr(:, 1:da_var_lev_start(1) - 1, :, :)
       ! copy da variables
       n_start = 0
       do i = 1, da_nvar
@@ -857,72 +816,41 @@ contains
         n_start = n_start + da_var_lev(i)
       end do
 
-      debug_int = 0
-      if (ai_use_python .or. .not. ai_share_process) then
-        ! TODO:
-        ! nn_data_4dview = reshape(data_to_svr(1:svr_ensemble, 1:dnn_max, 1:ny, 1:nx), &
-        !                          shape=[dnn_max, nx, ny, mem_num], &
-        !                          order=[2, 4, 3, 1])
-        do mem_i = 1, svr_ensemble
-          do iy = 1, ny
-            do ix = 1, nx
-              do iz = 1, dnn_max
-                debug_int = debug_int + 1
-                nn_data(debug_int) = data_to_svr(mem_i, iz, iy, ix)
-                if (isnan(nn_data(debug_int))) then
-                  call log_error("data_to_svr has nan!")
-                end if
-              end do
-            end do
-          end do
-        end do
-        call AttrVect_importRAttr(DA_AV_NN, "val", nn_data, nn_size)
-        call GPTLstop("letkf_mct_send_pack")
+      nn_data_4dview = reshape(data_to_svr(1:svr_ensemble, 1:dnn_max, 1:ny, 1:nx), &
+                               shape=[dnn_max, nx, ny, mem_num], &
+                               order=[4, 1, 3, 2])
+      call AttrVect_importRAttr(DA_AV_NN, "val", nn_data, nn_size)
+      call GPTLstop("letkf_mct_send_pack")
 
-        call GPTLstart("letkf_barrier_before_mct_send")
-        call MPI_Barrier(MPI_DA_GROUP, ierr)
-        call GPTLstop("letkf_barrier_before_mct_send")
+      call GPTLstart("letkf_barrier_before_mct_send")
+      call MPI_Barrier(MPI_DA_GROUP, ierr)
+      call GPTLstop("letkf_barrier_before_mct_send")
 
-        call GPTLstart("letkf_mct_send")
-        call MCT_Send(DA_AV_NN, R_DA2NN)
-        call GPTLstop("letkf_mct_send")
-        call log_notice("END: LETKF->Fengwu, Cycle "//to_str(ts))
+      call GPTLstart("letkf_mct_send")
+      call MCT_Send(DA_AV_NN, R_DA2NN)
+      call GPTLstop("letkf_mct_send")
+      call log_notice("END: LETKF->Fengwu, Cycle "//to_str(ts))
 
-        call log_notice("BEGIN: LETKF<-Fengwu, Cycle "//to_str(ts))
-        call GPTLstart("letkf_mct_recv")
-        call MCT_Recv(DA_AV_NN, R_DA2NN)
-        call GPTLstop("letkf_mct_recv")
+      call log_notice("BEGIN: LETKF<-Fengwu, Cycle "//to_str(ts))
+      call GPTLstart("letkf_mct_recv")
+      call MCT_Recv(DA_AV_NN, R_DA2NN)
+      call GPTLstop("letkf_mct_recv")
 
-        call GPTLstart("letkf_mct_recv_unpack")
-        call AttrVect_exportRAttr(DA_AV_NN, "val", nn_data, ls)
-
-        !(lev,lon,lat,mem)
-        ! TODO:
-        ! data_from_svr = reshape(nn_data_4dview(1:dnn_max, 1:nx, 1:ny, 1:mem_num), &
-        !                         shape=[mem_num, dnn_max, ny, nx], &
-        !                         order=[4, 1, 3, 2])
-        debug_int = 0
-        do mem_i = 1, svr_ensemble
-          do iy = 1, ny
-            do ix = 1, nx
-              do iz = 1, dnn_max
-                debug_int = debug_int + 1
-                data_from_svr(mem_i, iz, iy, ix) = nn_data(debug_int)
-              end do
-            end do
-          end do
-        end do
-
-        call log_notice("END: LETKF<-Fengwu, Cycle "//to_str(ts))
-        call GPTLstop("letkf_mct_recv_unpack")
-      end if
+      call GPTLstart("letkf_mct_recv_unpack")
+      call AttrVect_exportRAttr(DA_AV_NN, "val", nn_data, ls)
+      !(lev,lon,lat,mem)
+      data_from_svr = reshape(nn_data_4dview(1:dnn_max, 1:nx, 1:ny, 1:mem_num), &
+                              shape=[mem_num, dnn_max, ny, nx], &
+                              order=[2, 4, 3, 1])
+      call GPTLstop("letkf_mct_recv_unpack")
+      call log_notice("END: LETKF<-Fengwu, Cycle "//to_str(ts))
 
       call GPTLstart("letkf_output")
       call log_notice("BEGIN: LETKF output, Cycle "//to_str(ts))
       ! (ens_num, n_2d + lev_num * n_3d, lat_num, lon_num)
       da_data_mean = sum(da_data(1:mem_num, 1:da_nmax, 1:ny, 1:nx), dim=1)/mem_num
       result_data_mean = sum(result_data(1:mem_num, 1:da_nmax, 1:ny, 1:nx), dim=1)/mem_num
-      
+
       ! LETKF checkpoint
       ! if (wr_checkpoint == 1 .and. mod(ts, checkpoint_freq) == 0) then
       !   curr_time = da_start_time + create_timedelta(seconds=ts*da_in_seconds)
