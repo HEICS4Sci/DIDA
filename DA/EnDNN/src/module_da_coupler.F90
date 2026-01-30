@@ -366,6 +366,8 @@ contains
     ! N = num of vars
     integer :: n_var, da_nvar
     ! n = num of n dimension (2d + 3d * lev)
+    ! TODO: int8 for calculating num_grids
+    integer:: num_grids
     integer :: dnn_max, da_nmax
     integer :: mid
     integer :: n_start, obs_num_2d, obs_num_3d
@@ -419,6 +421,7 @@ contains
     integer :: lens, ssz
     real*8 :: obs_debug, bg_sqr
     integer :: checkpoint_fid
+    character(len=2048) :: msg_buffer
 
     call GPTLstart("initial_members")
     call log_notice("BEGIN: initial_members")
@@ -483,6 +486,25 @@ contains
       n_start = n_start + var_lev(i)
     end do
 
+    num_grids = dnn_max*num_lon*num_lat
+
+    ! ----------------------------------------------------------------
+    ! 整合标量信息到缓冲区
+    ! ----------------------------------------------------------------
+    msg_buffer = new_line('A')// &
+                 '------------------------------------------------'//new_line('A')// &
+                 ' 变量统计信息汇总:'//new_line('A')// &
+                 ' 总变量数 (n_var):         '//trim(to_str(n_var))//new_line('A')// &
+                 ' 总层数和 (dnn_max):       '//trim(to_str(dnn_max))//new_line('A')// &
+                 ' 同化变量数 (da_nvar):     '//trim(to_str(da_nvar))//new_line('A')// &
+                 ' 同化总层数 (da_nmax):     '//trim(to_str(da_nmax))//new_line('A')// &
+                 ' 2D 观测要素数 (obs_num_2d): '//trim(to_str(obs_num_2d))//new_line('A')// &
+                 ' 3D 观测要素数 (obs_num_3d): '//trim(to_str(obs_num_3d))//new_line('A')// &
+                 ' 总格点数 (num_grids): '//trim(to_str(num_grids))//new_line('A')// &
+                 '------------------------------------------------'
+    ! 只在主进程打印一次
+    call log_print_root(trim(msg_buffer))
+
     allocate (da_data(svr_ensemble, da_nmax, &
                       1 - da_halo:ny + da_halo, 1 - da_halo:nx + da_halo))
     allocate (result_data(svr_ensemble, da_nmax, &
@@ -508,7 +530,7 @@ contains
     allocate (py_data(1:py_size))
     allocate (recv_ncdata(1:nc_size))
     allocate (bin_data(1:dnn_max*ny*nx))
-    allocate (binout_data(1:dnn_max*num_lon*num_lat))
+    allocate (binout_data(1:num_grids))
 
     halo2 = 2*da_halo
 
@@ -543,8 +565,16 @@ contains
 
 #if 1
     ! 1. perlin version
+    if (myrank == 0) then
+      print *, "perlin_member_counts=", perlin_member_counts
+      print *, "perlin_std_profile=", perlin_std_profile
+    end if
     call GPTLstart("generate_members_main")
-    call generate_members_main(MPI_DA_GROUP, init_root_path, perlin_data)
+    call generate_members_main(mem_num, num_members_files, init_root_path, &
+                               octaves, persistence, amplitude, stretch, &
+                               perlin_member_counts, perlin_std_profile, &
+                               num_lon, num_lat, dnn_max, num_grids, &
+                               MPI_DA_GROUP, perlin_data)
     call GPTLstop("generate_members_main")
 
     ! TODO: fixed nc_mem=1
@@ -587,7 +617,7 @@ contains
       end do
 
       do i = 1, nc_mem
-        da_size = 4*dnn_max*num_lon*num_lat
+        da_size = 4*num_grids
         open (10, file=init_data_paths(i), access='direct', form='unformatted', status='old', recl=da_size)
         read (10, rec=1) temp_data
         nc_data(:, :, :, i) = temp_data(:, :, :)
@@ -959,13 +989,13 @@ contains
           do i = 1, nc_mem
 
             if (double_checkpoint == 0) then
-              da_size = 4*dnn_max*num_lon*num_lat
+              da_size = 4*num_grids
               open (10, file=chk_data_paths(i), access='direct', form='unformatted', status='replace', recl=da_size)
               temp_data(:, :, :) = nc_data(:, :, :, i)
               write (10, rec=1) temp_data
               close (10)
             else
-              da_size = 8*dnn_max*num_lon*num_lat
+              da_size = 8*num_grids
               open (10, file=chk_data_paths(i), access='direct', form='unformatted', status='replace', recl=da_size)
               write (10, rec=1) nc_data(:, :, :, i)
               close (10)
@@ -1045,7 +1075,7 @@ contains
             end do
           end do
           bin_path = "axb_"//curr_time_str//".bin"
-          da_size = 4*dnn_max*num_lon*num_lat
+          da_size = 4*num_grids
           open (10, file=bin_path, access='direct', form='unformatted', status='replace', recl=da_size)
           write (10, rec=1) temp_data
           close (10)
@@ -1076,7 +1106,7 @@ contains
             end do
           end do
           bin_path = "axa_"//curr_time_str//".bin"
-          da_size = 4*dnn_max*num_lon*num_lat
+          da_size = 4*num_grids
           open (10, file=bin_path, access='direct', form='unformatted', status='replace', recl=da_size)
           write (10, rec=1) temp_data
           close (10)

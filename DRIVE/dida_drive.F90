@@ -16,7 +16,6 @@ program dida
   integer :: i, ierr
   character(256) namelist_path_dida, namelist_path_ATM
   real(8) :: t0, t1
-  real(8) :: t0_da, t1_da
   real(8) :: elapsed
 
   call MPI_INIT(ierr)
@@ -62,7 +61,6 @@ program dida
 
 #if defined DA_COUPLING
   call GPTLstart("da")
-  t0_da = MPI_Wtime()
   if (atm_gcolor(cinfo%globalrank) .eq. DA_Color) then
     call GPTLstart("init_da_parallel+init_da_coupler")
     call log_notice("BEGIN: init_da_parallel")
@@ -78,14 +76,7 @@ program dida
     call dafatm_coupling(atm_groupmember%atm_subcomm)
     call log_notice("END: dafatm_coupling")
   end if
-  t1_da = MPI_Wtime()
-  elapsed = t1_da - t0_da
-  if (rank == 0) then
-    write (*, *) 'dida Elapsed time (s): ', elapsed
-  end if
   call GPTLstop("da")
-  call GPTLpr(myglobalrank)
-  !call GPTLpr_summary(atm_groupmember%atm_subcomm)
 #endif
 
   if (.not. ai_use_python) then
@@ -107,14 +98,15 @@ program dida
       call clean_default_coupler()
     end if
   end if
+
   t1 = MPI_Wtime()
-
   elapsed = t1 - t0
-
   if (rank == 0) then
-    write (*, *) 'dida Elapsed time (s): ', elapsed
+    write (*, *) 'DIDA elapsed time (s): ', elapsed
   end if
 
+  call GPTLpr(myglobalrank)
+  !call GPTLpr_summary(atm_groupmember%atm_subcomm)
   call GPTLfinalize()
   call log_print_master("END: DIDA Program")
   call MPI_Finalize(ierr)

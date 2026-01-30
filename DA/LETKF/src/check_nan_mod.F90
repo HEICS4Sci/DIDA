@@ -1,4 +1,4 @@
-module check_nan
+module check_nan_mod
   use, intrinsic :: ieee_arithmetic
   use flogger
   use string
@@ -160,4 +160,4 @@ contains
       end do
     end do
   end subroutine
-end module check_nan
+end module check_nan_mod

@@ -15,7 +15,7 @@
 subroutine letkf_core(nanals, nobsl, hxens_in, rdiaginv, dep, rloc, trans, overline_w, inflation_factor, pflag, evd_mat, da_collect_matrix)
   use omp_lib
   use flogger
-  use check_nan
+  use check_nan_mod
 
   implicit none
   integer, intent(in) :: nanals

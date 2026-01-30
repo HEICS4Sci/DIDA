@@ -1,4 +1,5 @@
 module da_namelist_mod
+  use iso_c_binding
   implicit none
 
   !! share
@@ -82,6 +83,14 @@ module da_namelist_mod
   integer       :: obs_stat_interval_vertical = 4
   character(256):: randn_filepath = 'N/A'
 
+  ! perlin
+  integer :: octaves
+  real(c_float) :: persistence, amplitude, stretch
+  integer :: num_members_files
+  ! TODO: fixed 153, 69
+  integer, dimension(153) :: perlin_member_counts = 1
+  real(c_float), dimension(69) :: perlin_std_profile
+
   namelist /namelist_da/ &
     da_loc_distance, da_vert_distance, da_inflation_factor, da_gc_enable, da_gc_enable_vertical, da_obs_order, &
     da_obs_dense, da_obs_sparse, da_polar_letkf_lat, da_block_interval, da_vertical_interval, &
@@ -94,6 +103,7 @@ module da_namelist_mod
     if_sparse, if_aircar, if_aircft, if_satwnd, if_adpupa, if_gpsro, if_sfcshp, if_adpsfc, &
     polar_discard, adpupa_num_lev, gpsro_num_lev, obs_stat_interval_lon, obs_stat_interval_lat, obs_stat_interval_vertical, randn_filepath
 
+  namelist /namelist_perlin/ octaves, persistence, amplitude, stretch, num_members_files, perlin_member_counts, perlin_std_profile
 contains
 
   subroutine parse_namelist(file_path)
@@ -105,8 +115,9 @@ contains
     read (10, nml=namelist_da)
     rewind (10)
     read (10, nml=namelist_obs)
+    rewind (10)
+    read (10, nml=namelist_perlin)
     close (10)
-
   end subroutine parse_namelist
 
 end module da_namelist_mod
