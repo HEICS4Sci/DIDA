@@ -29,7 +29,7 @@
               70000, 85000, 92500, 100000
     da_asynchronous = 0
     da_mode = 0
-    ai_use_python             = .true.
+    ai_use_python             = .false.
     ai_share_process          = .false.
     ai_parameter_path         = "/home/thdida_group/thdida/data/zyx/dida/DA/NN/parameters_bin"
     atm_group = 0

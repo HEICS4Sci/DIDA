@@ -198,16 +198,16 @@ contains
       call log_notice("END: NN<-LETKF, Cycle "//to_str(ts))
       call GPTLstop("nn_mct_recv_unpack")
 
-      ! check recv data
-      open (10, &
-            file='nn_cycle_'//to_str(ts)//'_rank_'//to_str(nn_comm_rk)//'.bin', &
-            access='direct', &
-            form='unformatted', &
-            status='replace', &
-            recl=local_nlon*local_nlat*dnn_max*local_nmem*yb_size)
-      write (10, rec=1) data_in
-      close (10)
-      data_out = data_in
+    !   ! check recv data
+    !   open (10, &
+    !         file='nn_cycle_'//to_str(ts)//'_rank_'//to_str(nn_comm_rk)//'.bin', &
+    !         access='direct', &
+    !         form='unformatted', &
+    !         status='replace', &
+    !         recl=local_nlon*local_nlat*dnn_max*local_nmem*yb_size)
+    !   write (10, rec=1) data_in
+    !   close (10)
+    !   data_out = data_in
 
       call GPTLstart("nn_predict")
       call log_notice("BEGIN: nn_predict")

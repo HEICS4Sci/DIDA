@@ -129,52 +129,52 @@ def run(model, mean, std, recv_router, recv_vec, send_router, send_vec, iternum)
         rsv = rsv.reshape(inf_mem, lat_num, lon_num, lev_num)
         rsv = np.transpose(rsv, (0, 3, 1, 2))
 
-        # check recv data
-        rsv = rsv.astype("float32")
-        filename = f"python_nn_cycle_{iternum+1}_rank_{new_comm_rank}.bin"
-        rsv.tofile(filename)
-        result = rsv
+        # # check recv data
+        # rsv = rsv.astype("float32")
+        # filename = f"python_nn_cycle_{iternum+1}_rank_{new_comm_rank}.bin"
+        # rsv.tofile(filename)
+        # result = rsv
 
-        # result = np.empty([inf_mem, lev_num, lat_num, lon_num])
+        result = np.empty([inf_mem, lev_num, lat_num, lon_num])
 
-        # for mem_i in range(inf_mem):
+        for mem_i in range(inf_mem):
 
-        #     tmp_rsv = rsv[mem_i : mem_i + 1]
-        #     tmp_rsv = normalization(mean=mean, std=std, field=tmp_rsv)
+            tmp_rsv = rsv[mem_i : mem_i + 1]
+            tmp_rsv = normalization(mean=mean, std=std, field=tmp_rsv)
 
-        #     # tprint(rsv.shape, rsv.dtype)
+            # tprint(rsv.shape, rsv.dtype)
 
-        #     tmp_rsv = tmp_rsv.astype("float32")
-        #     device = "cpu"
-        #     ipt = torch.tensor(tmp_rsv).to(device)
+            tmp_rsv = tmp_rsv.astype("float32")
+            device = "cpu"
+            ipt = torch.tensor(tmp_rsv).to(device)
 
-        #     # Record the start time
-        #     tprint(
-        #         f"[Fengwu] BEGIN: inference, local_rank={new_comm_rank}, iter={iternum}",
-        #         flush=True,
-        #     )
-        #     start_time = time.perf_counter()
-        #     # with torch.no_grad():
-        #     #     opt = model(ipt)
-        #     # opt = torch.randn(1, 138, 721, 1440, dtype=torch.float32, device="cpu")
-        #     end_time = time.perf_counter()
-        #     tprint(
-        #         f"[Fengwu] END: inference, local_rank={new_comm_rank}, iter={iternum}, elapsed {end_time - start_time:.6f} s",
-        #         flush=True,
-        #     )
-        #     tmp_result = opt[:, :69].detach().numpy()
-        #     tmp_result = denormalization(mean=mean, std=std, field=tmp_result)
+            # Record the start time
+            tprint(
+                f"[Fengwu] BEGIN: inference, local_rank={new_comm_rank}, iter={iternum}",
+                flush=True,
+            )
+            start_time = time.perf_counter()
+            with torch.no_grad():
+                opt = model(ipt)
+            # opt = torch.randn(1, 138, 721, 1440, dtype=torch.float32, device="cpu")
+            end_time = time.perf_counter()
+            tprint(
+                f"[Fengwu] END: inference, local_rank={new_comm_rank}, iter={iternum}, elapsed {end_time - start_time:.6f} s",
+                flush=True,
+            )
+            tmp_result = opt[:, :69].detach().numpy()
+            tmp_result = denormalization(mean=mean, std=std, field=tmp_result)
 
-        #     has_nan = np.isnan(tmp_result).any()
-        #     if has_nan:
-        #         tprint(
-        #             f"[Fengwu] Error: nan!!! local_rank={new_comm_rank}, iter={iternum}",
-        #             flush=True,
-        #         )
+            has_nan = np.isnan(tmp_result).any()
+            if has_nan:
+                tprint(
+                    f"[Fengwu] Error: nan!!! local_rank={new_comm_rank}, iter={iternum}",
+                    flush=True,
+                )
 
-        #     result[mem_i : mem_i + 1] = tmp_result
-        #     del tmp_rsv, tmp_result
-        #     gc.collect()
+            result[mem_i : mem_i + 1] = tmp_result
+            del tmp_rsv, tmp_result
+            gc.collect()
 
         # (mem, lev, lat, lon) (0,1,2,3) -> (mem, lat, lon, lev)  (0,2,3,1)
         result = result.reshape(inf_mem, lev_num, lat_num, lon_num)

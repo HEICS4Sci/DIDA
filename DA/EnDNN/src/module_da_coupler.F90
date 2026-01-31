@@ -763,15 +763,15 @@ contains
       call GPTLstop("letkf_mct_recv_unpack")
       call log_notice("END: LETKF<-NN, Cycle "//to_str(ts))
 
-      ! check recv data
-      open (10, &
-            file='letkf_cycle_'//to_str(ts)//'_rank_'//to_str(myrank)//'.bin', &
-            access='direct', &
-            form='unformatted', &
-            status='replace', &
-            recl=mem_num*dnn_max*ny*nx*yb_size)
-      write (10, rec=1) data_from_svr
-      close (10)
+      ! ! check recv data
+      ! open (10, &
+      !       file='letkf_cycle_'//to_str(ts)//'_rank_'//to_str(myrank)//'.bin', &
+      !       access='direct', &
+      !       form='unformatted', &
+      !       status='replace', &
+      !       recl=mem_num*dnn_max*ny*nx*yb_size)
+      ! write (10, rec=1) data_from_svr
+      ! close (10)
 
       call GPTLstart("letkf_output")
       call log_notice("BEGIN: LETKF output, Cycle "//to_str(ts))
