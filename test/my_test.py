@@ -18,7 +18,7 @@ import gc
 import time
 from datetime import datetime
 
-num_cycles = 2  # 同化周期数
+num_cycles = 12  # 同化周期数
 total_num = 16  # 总member数
 group_num = total_num  # 组数
 
