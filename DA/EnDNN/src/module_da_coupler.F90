@@ -622,11 +622,11 @@ contains
     !   print *, "perlin_std_profile=", perlin_std_profile
     ! end if
     call GPTLstart("generate_members_main")
-    call generate_members_main(mem_num, num_members_files, init_root_path, &
-                               octaves, persistence, amplitude, stretch, &
-                               perlin_member_counts, perlin_std_profile, &
-                               num_lon, num_lat, dnn_max, num_grids, &
-                               MPI_DA_GROUP, perlin_data)
+    ! call generate_members_main(mem_num, num_members_files, init_root_path, &
+    !                            octaves, persistence, amplitude, stretch, &
+    !                            perlin_member_counts, perlin_std_profile, &
+    !                            num_lon, num_lat, dnn_max, num_grids, &
+    !                            MPI_DA_GROUP, perlin_data)
     call GPTLstop("generate_members_main")
 
     ! TODO: fixed nc_mem=1
@@ -774,177 +774,177 @@ contains
       ! close (10)
 
       call GPTLstart("letkf_output")
-      call log_notice("BEGIN: LETKF output, Cycle "//to_str(ts))
-      ! (ens_num, n_2d + lev_num * n_3d, lat_num, lon_num)
-      da_data_mean = sum(da_data(1:mem_num, 1:da_nmax, 1:ny, 1:nx), dim=1)/mem_num
-      result_data_mean = sum(result_data(1:mem_num, 1:da_nmax, 1:ny, 1:nx), dim=1)/mem_num
+      ! call log_notice("BEGIN: LETKF output, Cycle "//to_str(ts))
+      ! ! (ens_num, n_2d + lev_num * n_3d, lat_num, lon_num)
+      ! da_data_mean = sum(da_data(1:mem_num, 1:da_nmax, 1:ny, 1:nx), dim=1)/mem_num
+      ! result_data_mean = sum(result_data(1:mem_num, 1:da_nmax, 1:ny, 1:nx), dim=1)/mem_num
 
-      ! LETKF checkpoint
-      ! if (wr_checkpoint == 1 .and. mod(ts, checkpoint_freq) == 0) then
-      !   curr_time = da_start_time + create_timedelta(seconds=ts*da_in_seconds)
-      !   curr_time_str = curr_time%format('%Y%m%d%H%M')
-      !   call log_notice("write checkpoint "//curr_time_str)
+      ! ! LETKF checkpoint
+      ! ! if (wr_checkpoint == 1 .and. mod(ts, checkpoint_freq) == 0) then
+      ! !   curr_time = da_start_time + create_timedelta(seconds=ts*da_in_seconds)
+      ! !   curr_time_str = curr_time%format('%Y%m%d%H%M')
+      ! !   call log_notice("write checkpoint "//curr_time_str)
 
-      !   do mem_i = 1, mem_num
-      !     do iy = 1, ny
-      !       do ix = 1, nx
-      !         do iz = 1, dnn_max
-      !           nn_data(debug_int + 1) = data_from_svr(mem_i, iz, iy, ix)
-      !           debug_int = debug_int + 1
-      !         end do
+      ! !   do mem_i = 1, mem_num
+      ! !     do iy = 1, ny
+      ! !       do ix = 1, nx
+      ! !         do iz = 1, dnn_max
+      ! !           nn_data(debug_int + 1) = data_from_svr(mem_i, iz, iy, ix)
+      ! !           debug_int = debug_int + 1
+      ! !         end do
+      ! !       end do
+      ! !     end do
+      ! !   end do
+      ! !   call AttrVect_importRAttr(DA_AV_NN, "val", nn_data)
+      ! !   call Rearranger_rearrange(DA_AV_NN, NC_AV, R_DA2NC)
+
+      ! !   call AttrVect_exportRAttr(NC_AV, "val", recv_ncdata, nc_size)
+
+      ! !   do mem_i = 1, nc_mem
+      ! !     do iy = 1, num_lat
+      ! !       do ix = 1, num_lon
+      ! !         do iz = 1, dnn_max
+      ! !           nc_data(ix, iy, iz, mem_i) = recv_ncdata(debug_int + 1)
+      ! !           debug_int = debug_int + 1
+      ! !         end do
+      ! !       end do
+      ! !     end do
+      ! !   end do
+
+      ! !   if (nc_mem > 0) then
+      ! !     ens_id = 0 + (nc_memst - 1)*ens_step
+      ! !     lth = len_trim(checkpoint_path)
+      ! !     do i = 1, nc_mem
+      ! !       chk_data_paths(i) = checkpoint_path
+      ! !       chk_data_paths(i) (lth + 1:lth + 1) = to_str(checkpoint_fid)
+
+      ! !       write (s_id, "(i0)") ens_id
+      ! !       lens = len_trim(s_id)
+
+      ! !       chk_data_paths(i) (lth + 2:lth + 2) = '_'
+      ! !       chk_data_paths(i) (lth + 3:lth + 3 + lens - 1) = s_id
+      ! !       chk_data_paths(i) (lth + 3 + lens:lth + 3 + lens + 3) = '.bin'
+      ! !       ens_id = ens_id + ens_step
+      ! !       call log_notice("chk_path "//chk_data_paths(i))
+      ! !     end do
+
+      ! !     do i = 1, nc_mem
+
+      ! !       if (double_checkpoint == 0) then
+      ! !         da_size = 4*num_grids
+      ! !         open (10, file=chk_data_paths(i), access='direct', form='unformatted', status='replace', recl=da_size)
+      ! !         temp_data(:, :, :) = nc_data(:, :, :, i)
+      ! !         write (10, rec=1) temp_data
+      ! !         close (10)
+      ! !       else
+      ! !         da_size = 8*num_grids
+      ! !         open (10, file=chk_data_paths(i), access='direct', form='unformatted', status='replace', recl=da_size)
+      ! !         write (10, rec=1) nc_data(:, :, :, i)
+      ! !         close (10)
+      ! !       end if
+
+      ! !       !call fiona_start_input('i0', file_idx=i)
+
+      ! !       !is = 1; ie = num_lon
+      ! !       !js = 1; je = num_lat
+      ! !       !ks = 1; ke = num_lev
+      ! !       !nc_start = [is,js,ks]
+      ! !       !nc_count = [ie,je,ke]
+
+      ! !       !call fiona_input('i0', 'phs', nc_data(is:ie,js:je,1,i), start=nc_start, count=nc_count)
+      ! !       !call fiona_input('i0', 'pt' , nc_data(is:ie,js:je,65+ks:65+ke,i), start=nc_start, count=nc_count)
+      ! !       !call fiona_input('i0', 'u_Agrid', nc_data(is:ie,js:je,1+ks:1+ke,i), start=nc_start, count=nc_count)
+      ! !       !call fiona_input('i0', 'v_Agrid', nc_data(is:ie,js:je,33+ks:33+ke,i), start=nc_start, count=nc_count)
+      ! !       !call fiona_end_input('i0')
+
+      ! !     end do
+
+      ! !     print *, "nc_write_data", myrank, nc_data(1, 10, 1, 1), nc_data(1, 11, 1, 1), nc_data(1, 12, 1, 1), nc_data(1, 13, 1, 1)
+
+      ! !     call log_notice("success write checkpoint "//to_str(checkpoint_fid)//" "//curr_time_str)
+      ! !   end if
+      ! !   checkpoint_fid = 1 - checkpoint_fid
+
+      ! ! end if
+
+      ! curr_time = da_start_time + create_timedelta(seconds=(ts - 1)*da_in_seconds)
+      ! curr_time_str = curr_time%format('%Y%m%d%H%M')
+      ! if (da_nc_enabled) then
+      !   call mpi_barrier(MPI_DA_GROUP, ierr)
+      !   call log_print_root("BEGIN: da_output_nc")
+      !   call da_output_nc(myrank, MPI_DA_GROUP, yst, yed, xst, xed, obs_num_2d, obs_num_3d, d_var_name, &
+      !                     curr_time_str, da_data_mean, result_data_mean, spread_b, spread_a)
+      !   call mpi_barrier(MPI_DA_GROUP, ierr)
+      !   call log_print_root("END: da_output_nc")
+      ! else
+      !   call log_print_root("BEGIN: da_output_binary")
+      !   !output to binary file
+      !   debug_int = 0
+      !   do j = 1, ny
+      !     do i = 1, nx
+      !       do k = 1, dnn_max
+      !         debug_int = debug_int + 1
+      !         if (k > (dnn_max - da_nmax)) then
+      !           bin_data(debug_int) = da_data_mean(k - (dnn_max - da_nmax), j, i)
+      !         end if
       !       end do
       !     end do
       !   end do
-      !   call AttrVect_importRAttr(DA_AV_NN, "val", nn_data)
-      !   call Rearranger_rearrange(DA_AV_NN, NC_AV, R_DA2NC)
-
-      !   call AttrVect_exportRAttr(NC_AV, "val", recv_ncdata, nc_size)
-
-      !   do mem_i = 1, nc_mem
-      !     do iy = 1, num_lat
-      !       do ix = 1, num_lon
-      !         do iz = 1, dnn_max
-      !           nc_data(ix, iy, iz, mem_i) = recv_ncdata(debug_int + 1)
+      !   call AttrVect_importRAttr(Av_Bin, "val", bin_data)
+      !   call Rearranger_rearrange(Av_Bin, Av_Binout, R_Binout)
+      !   if (myrank == 0) then
+      !     call AttrVect_exportRAttr(Av_Binout, "val", binout_data, ssz)
+      !     debug_int = 0
+      !     do j = 1, num_lat
+      !       do i = 1, num_lon
+      !         do k = 1, dnn_max
       !           debug_int = debug_int + 1
+      !           temp_data(i, j, k) = binout_data(debug_int)
       !         end do
       !       end do
       !     end do
-      !   end do
-
-      !   if (nc_mem > 0) then
-      !     ens_id = 0 + (nc_memst - 1)*ens_step
-      !     lth = len_trim(checkpoint_path)
-      !     do i = 1, nc_mem
-      !       chk_data_paths(i) = checkpoint_path
-      !       chk_data_paths(i) (lth + 1:lth + 1) = to_str(checkpoint_fid)
-
-      !       write (s_id, "(i0)") ens_id
-      !       lens = len_trim(s_id)
-
-      !       chk_data_paths(i) (lth + 2:lth + 2) = '_'
-      !       chk_data_paths(i) (lth + 3:lth + 3 + lens - 1) = s_id
-      !       chk_data_paths(i) (lth + 3 + lens:lth + 3 + lens + 3) = '.bin'
-      !       ens_id = ens_id + ens_step
-      !       call log_notice("chk_path "//chk_data_paths(i))
-      !     end do
-
-      !     do i = 1, nc_mem
-
-      !       if (double_checkpoint == 0) then
-      !         da_size = 4*num_grids
-      !         open (10, file=chk_data_paths(i), access='direct', form='unformatted', status='replace', recl=da_size)
-      !         temp_data(:, :, :) = nc_data(:, :, :, i)
-      !         write (10, rec=1) temp_data
-      !         close (10)
-      !       else
-      !         da_size = 8*num_grids
-      !         open (10, file=chk_data_paths(i), access='direct', form='unformatted', status='replace', recl=da_size)
-      !         write (10, rec=1) nc_data(:, :, :, i)
-      !         close (10)
-      !       end if
-
-      !       !call fiona_start_input('i0', file_idx=i)
-
-      !       !is = 1; ie = num_lon
-      !       !js = 1; je = num_lat
-      !       !ks = 1; ke = num_lev
-      !       !nc_start = [is,js,ks]
-      !       !nc_count = [ie,je,ke]
-
-      !       !call fiona_input('i0', 'phs', nc_data(is:ie,js:je,1,i), start=nc_start, count=nc_count)
-      !       !call fiona_input('i0', 'pt' , nc_data(is:ie,js:je,65+ks:65+ke,i), start=nc_start, count=nc_count)
-      !       !call fiona_input('i0', 'u_Agrid', nc_data(is:ie,js:je,1+ks:1+ke,i), start=nc_start, count=nc_count)
-      !       !call fiona_input('i0', 'v_Agrid', nc_data(is:ie,js:je,33+ks:33+ke,i), start=nc_start, count=nc_count)
-      !       !call fiona_end_input('i0')
-
-      !     end do
-
-      !     print *, "nc_write_data", myrank, nc_data(1, 10, 1, 1), nc_data(1, 11, 1, 1), nc_data(1, 12, 1, 1), nc_data(1, 13, 1, 1)
-
-      !     call log_notice("success write checkpoint "//to_str(checkpoint_fid)//" "//curr_time_str)
+      !     bin_path = "axb_"//curr_time_str//".bin"
+      !     da_size = 4*num_grids
+      !     open (10, file=bin_path, access='direct', form='unformatted', status='replace', recl=da_size)
+      !     write (10, rec=1) temp_data
+      !     close (10)
       !   end if
-      !   checkpoint_fid = 1 - checkpoint_fid
 
+      !   debug_int = 0
+      !   do j = 1, ny
+      !     do i = 1, nx
+      !       do k = 1, dnn_max
+      !         debug_int = debug_int + 1
+      !         if (k > (dnn_max - da_nmax)) then
+      !           bin_data(debug_int) = result_data_mean(k - (dnn_max - da_nmax), j, i)
+      !         end if
+      !       end do
+      !     end do
+      !   end do
+      !   call AttrVect_importRAttr(Av_Bin, "val", bin_data)
+      !   call Rearranger_rearrange(Av_Bin, Av_Binout, R_Binout)
+      !   if (myrank == 0) then
+      !     call AttrVect_exportRAttr(Av_Binout, "val", binout_data, ssz)
+      !     debug_int = 0
+      !     do j = 1, num_lat
+      !       do i = 1, num_lon
+      !         do k = 1, dnn_max
+      !           debug_int = debug_int + 1
+      !           temp_data(i, j, k) = binout_data(debug_int)
+      !         end do
+      !       end do
+      !     end do
+      !     bin_path = "axa_"//curr_time_str//".bin"
+      !     da_size = 4*num_grids
+      !     open (10, file=bin_path, access='direct', form='unformatted', status='replace', recl=da_size)
+      !     write (10, rec=1) temp_data
+      !     close (10)
+      !   end if
+
+      !   !call da_output_redis(myrank, MPI_DA_GROUP, yst, yed, xst, xed, obs_num_2d, obs_num_3d, var_name_ordered, &
+      !   ! curr_time_str, da_data_mean, result_data_mean, spread_b, spread_a)
+      !   call log_print_root("END: da_output_binary")
       ! end if
-
-      curr_time = da_start_time + create_timedelta(seconds=(ts - 1)*da_in_seconds)
-      curr_time_str = curr_time%format('%Y%m%d%H%M')
-      if (da_nc_enabled) then
-        call mpi_barrier(MPI_DA_GROUP, ierr)
-        call log_print_root("BEGIN: da_output_nc")
-        call da_output_nc(myrank, MPI_DA_GROUP, yst, yed, xst, xed, obs_num_2d, obs_num_3d, d_var_name, &
-                          curr_time_str, da_data_mean, result_data_mean, spread_b, spread_a)
-        call mpi_barrier(MPI_DA_GROUP, ierr)
-        call log_print_root("END: da_output_nc")
-      else
-        call log_print_root("BEGIN: da_output_binary")
-        !output to binary file
-        debug_int = 0
-        do j = 1, ny
-          do i = 1, nx
-            do k = 1, dnn_max
-              debug_int = debug_int + 1
-              if (k > (dnn_max - da_nmax)) then
-                bin_data(debug_int) = da_data_mean(k - (dnn_max - da_nmax), j, i)
-              end if
-            end do
-          end do
-        end do
-        call AttrVect_importRAttr(Av_Bin, "val", bin_data)
-        call Rearranger_rearrange(Av_Bin, Av_Binout, R_Binout)
-        if (myrank == 0) then
-          call AttrVect_exportRAttr(Av_Binout, "val", binout_data, ssz)
-          debug_int = 0
-          do j = 1, num_lat
-            do i = 1, num_lon
-              do k = 1, dnn_max
-                debug_int = debug_int + 1
-                temp_data(i, j, k) = binout_data(debug_int)
-              end do
-            end do
-          end do
-          bin_path = "axb_"//curr_time_str//".bin"
-          da_size = 4*num_grids
-          open (10, file=bin_path, access='direct', form='unformatted', status='replace', recl=da_size)
-          write (10, rec=1) temp_data
-          close (10)
-        end if
-
-        debug_int = 0
-        do j = 1, ny
-          do i = 1, nx
-            do k = 1, dnn_max
-              debug_int = debug_int + 1
-              if (k > (dnn_max - da_nmax)) then
-                bin_data(debug_int) = result_data_mean(k - (dnn_max - da_nmax), j, i)
-              end if
-            end do
-          end do
-        end do
-        call AttrVect_importRAttr(Av_Bin, "val", bin_data)
-        call Rearranger_rearrange(Av_Bin, Av_Binout, R_Binout)
-        if (myrank == 0) then
-          call AttrVect_exportRAttr(Av_Binout, "val", binout_data, ssz)
-          debug_int = 0
-          do j = 1, num_lat
-            do i = 1, num_lon
-              do k = 1, dnn_max
-                debug_int = debug_int + 1
-                temp_data(i, j, k) = binout_data(debug_int)
-              end do
-            end do
-          end do
-          bin_path = "axa_"//curr_time_str//".bin"
-          da_size = 4*num_grids
-          open (10, file=bin_path, access='direct', form='unformatted', status='replace', recl=da_size)
-          write (10, rec=1) temp_data
-          close (10)
-        end if
-
-        !call da_output_redis(myrank, MPI_DA_GROUP, yst, yed, xst, xed, obs_num_2d, obs_num_3d, var_name_ordered, &
-        ! curr_time_str, da_data_mean, result_data_mean, spread_b, spread_a)
-        call log_print_root("END: da_output_binary")
-      end if
 
       call GPTLstop("letkf_output")
       call log_notice("END: LETKF output, Cycle "//to_str(ts))
