@@ -160,7 +160,10 @@ contains
     snode%snode_id = snode_color(cinfo%globalrank)
     atm_groupmember%atm_subgid = atm_gcolor(cinfo%globalrank) + 1
     atm_groupmember%snode_id = snode_color(cinfo%globalrank)
-
+    
+    call log_notice("Group Initialized - Color: " // trim(to_str(snode_color(cinfo%globalrank))) // &
+                  ", Global Master Rank: " // trim(to_str(cinfo%globalrank)) // &
+                  ", Group Size: " // trim(to_str(snode%snode_size)))
     call MPI_COMM_SPLIT(dida_comm, snode_color(cinfo%globalrank), &
                         0, snode%snode_comm, ierr)
     call MPI_COMM_SIZE(snode%snode_comm, snode%snode_size, ierr)

@@ -15,7 +15,7 @@
     atm_phase_diff = 1800
     da_endnn_in_seconds = 30
     da_start_time = 2018, 1, 1, 0, 0
-    end_time = 2018, 1, 1, 12, 0
+    end_time = 2018, 1, 1, 6, 0
     da_in_seconds = 21600
     atm_ensemble_total = 16
     atm_ensemble_group = 0
@@ -30,7 +30,7 @@
     da_asynchronous = 0
     da_mode = 0
     ai_use_python             = .false.
-    ai_share_process          = .false.
+    ai_share_process          = .true.
     ai_parameter_path         = "/home/thdida_group/thdida/data/zyx/dida/DA/NN/parameters_bin"
     atm_group = 0
     atm_group_num = 0

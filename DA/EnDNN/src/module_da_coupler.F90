@@ -717,6 +717,9 @@ contains
       call run_da_parallel(da_nmax, ny, nx, ts - 1, da_data, result_data, spread_b, spread_a)
       call GPTLstop("run_da_parallel")
 
+      call MPI_Barrier(MPI_DA_GROUP, ierr)
+      call MPI_Abort(MPI_DA_GROUP, 1, ierr)
+      
       call GPTLstart("letkf_mct_send_pack")
       call log_notice("BEGIN: LETKF->NN, Cycle "//to_str(ts))
       ! copy non-da variables
