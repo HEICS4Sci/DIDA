@@ -5,7 +5,7 @@
     init_root_path = '/online1/thdida_group/share/ec153'
     obs_root_path = '/home/thdida_group/thdida/data/share_data/jiaqilong/bin/'
     checkpoint_path = '/online1/thdida_group/share/dida26_checkpoint'
-    wr_checkpoint = 0
+    checkpoint_enabled = .false.
     checkpoint_freq = 2
     double_checkpoint = 0
     num_lon = 1440

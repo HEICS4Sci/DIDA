@@ -5,7 +5,7 @@
     init_root_path = '/home/share/weihao/member_test'
     obs_root_path = '/home/share/eapp_data/202601071527/datacopy_20260103/era5_13level_201801/'
     checkpoint_path = '/home/xuewei/ddn/jxt/dida_chk/'
-    wr_checkpoint = 0
+    checkpoint_enabled = .false.
     checkpoint_freq = 2
     double_checkpoint = 0
     num_lon = 1440

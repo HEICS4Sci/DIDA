@@ -70,7 +70,7 @@ module coupler_config
   character(30)   :: vert_coord_scheme    = 'hybrid'
   character(30)   :: vert_coord_template  = 'N/A'
 
-  integer :: wr_checkpoint = 0
+  logical :: checkpoint_enabled = .false.
   integer :: checkpoint_freq = 0
   character(256) :: checkpoint_path
   integer :: double_checkpoint = 0
@@ -115,7 +115,7 @@ module coupler_config
     atm_mpas_sceneid      , &
     init_root_path        , &
     obs_root_path        , &
-    wr_checkpoint         , &
+    checkpoint_enabled         , &
     checkpoint_freq       , &
     checkpoint_path       , &
     double_checkpoint     , &

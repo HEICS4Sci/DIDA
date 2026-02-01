@@ -714,7 +714,7 @@ contains
       call GPTLstop("extract_da_vars_and_fill_halo")
 
       call GPTLstart("run_da_parallel")
-      ! call run_da_parallel(da_nmax, ny, nx, ts - 1, da_data, result_data, spread_b, spread_a)
+      call run_da_parallel(da_nmax, ny, nx, ts - 1, da_data, result_data, spread_b, spread_a)
       call GPTLstop("run_da_parallel")
 
       call GPTLstart("letkf_mct_send_pack")
@@ -779,11 +779,11 @@ contains
       da_data_mean = sum(da_data(1:mem_num, 1:da_nmax, 1:ny, 1:nx), dim=1)/mem_num
       result_data_mean = sum(result_data(1:mem_num, 1:da_nmax, 1:ny, 1:nx), dim=1)/mem_num
 
-      ! LETKF checkpoint
-      ! if (wr_checkpoint == 1 .and. mod(ts, checkpoint_freq) == 0) then
+      ! ! LETKF checkpoint
+      ! if (checkpoint_enabled == 1 .and. mod(ts, checkpoint_freq) == 0) then
       !   curr_time = da_start_time + create_timedelta(seconds=ts*da_in_seconds)
       !   curr_time_str = curr_time%format('%Y%m%d%H%M')
-      !   call log_notice("write checkpoint "//curr_time_str)
+      !   call log_notice("BEGIN: write_checkpoint, Cycle "//to_str(ts)//, ", Time "//curr_time_str)
 
       !   do mem_i = 1, mem_num
       !     do iy = 1, ny
@@ -863,8 +863,19 @@ contains
 
       !     call log_notice("success write checkpoint "//to_str(checkpoint_fid)//" "//curr_time_str)
       !   end if
-      !   checkpoint_fid = 1 - checkpoint_fid
 
+      !   ! ! --- 新增：记录当前最新的 Checkpoint 状态到文本文件 ---
+      !   ! open (20, file=trim(checkpoint_path)//'latest_checkpoint.txt', &
+      !   !       status='replace', action='write')
+      !   ! write (20, '(A, I0)') "Latest_FID: ", checkpoint_fid
+      !   ! write (20, '(A, I0)') "Cycle_TS:   ", ts
+      !   ! write (20, '(A)') "Time_Str:   "//curr_time_str
+      !   ! close (20)
+      !   ! ! --------------------------------------------------
+      !   ! call log_notice("success write checkpoint "//to_str(checkpoint_fid)//" "//curr_time_str)
+        
+      !   ! Flip checkpoint_fid
+      !   checkpoint_fid = 1 - checkpoint_fid
       ! end if
 
       curr_time = da_start_time + create_timedelta(seconds=(ts - 1)*da_in_seconds)

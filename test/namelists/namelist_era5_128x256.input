@@ -5,7 +5,7 @@
    init_root_path            = '/online1/thdida_group/thdida/zzz/ec_member/100/25/exp25_0.bin'
    obs_root_path             = '/home/thdida_group/thdida/data/share_data/jiaqilong/13level_lr/bin/'
    checkpoint_path           = '/home/xuewei/ddn/jxt/dida_chk/'
-   wr_checkpoint             = 0
+   checkpoint_enabled             = 0
    checkpoint_freq           = 2
    double_checkpoint         = 0
    num_lon                   = 256

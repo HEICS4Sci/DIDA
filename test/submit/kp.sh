@@ -95,7 +95,7 @@ if [[ "$ai_use_python" == "true" ]]; then
 else
     # 纯 DA 模式
     # 如果此时 num_proc 对应的 rankfile 不同，请确保 RFPATH 正确
-    CMD="mpirun --rankfile ${LETKF_RFPATH} -n $num_proc $COMMON_ARGS ./dida.exe ./namelists.input"
+    CMD="mpirun --rankfile ${RFPATH} -n $num_proc $COMMON_ARGS ./dida.exe ./namelists.input"
 fi
 
 echo "$CMD"

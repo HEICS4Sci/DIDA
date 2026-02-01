@@ -5,7 +5,7 @@
     init_root_path = '/home/thdida_group/thdida/data/share_data/ec_member/13level_perlin_1217/oc_3_a_0.2large_base_1217_51/2018010100_0.bin'
     obs_root_path = '/home/thdida_group/thdida/data/share_data/jiaqilong/bin/'
     checkpoint_path = '/home/xuewei/ddn/jxt/dida_chk/'
-    wr_checkpoint = 0
+    checkpoint_enabled = .false.
     checkpoint_freq = 2
     double_checkpoint = 0
     num_lon = 1440
