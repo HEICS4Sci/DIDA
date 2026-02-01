@@ -113,7 +113,7 @@ program dida
   elapsed = t1 - t0
 
   call GPTLpr(myglobalrank)
-  !call GPTLpr_summary(atm_groupmember%atm_subcomm)
+  call GPTLpr_summary_file(MPI_COMM_WORLD, "dida.summary")
   call GPTLfinalize()
   call log_print_master("END: DIDA Program")
   call log_print_master('DIDA elapsed time (s): '//to_str(elapsed, 8))

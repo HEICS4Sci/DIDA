@@ -39,7 +39,7 @@ module nn_coupler
   implicit none
 
   ! communicator info
-  integer :: nn_comm_rk, nn_comm_sz
+  integer :: nn_global_rk, nn_comm_rk, nn_comm_sz
   ! local lon range
   integer :: lon_st, lon_ed, local_nlon
   ! local lat range
@@ -89,6 +89,7 @@ contains
     integer*8 :: nn_gsize
 
     ! Get rank & size
+    call MPI_Comm_rank(MPI_COMM_WORLD, nn_global_rk, nn_ierr)
     call MPI_Comm_rank(MPI_NN_GROUP, nn_comm_rk, nn_ierr)
     call MPI_Comm_size(MPI_NN_GROUP, nn_comm_sz, nn_ierr)
 
@@ -198,16 +199,16 @@ contains
       call log_notice("END: NN<-LETKF, Cycle "//to_str(ts))
       call GPTLstop("nn_mct_recv_unpack")
 
-    !   ! check recv data
-    !   open (10, &
-    !         file='nn_cycle_'//to_str(ts)//'_rank_'//to_str(nn_comm_rk)//'.bin', &
-    !         access='direct', &
-    !         form='unformatted', &
-    !         status='replace', &
-    !         recl=local_nlon*local_nlat*dnn_max*local_nmem*yb_size)
-    !   write (10, rec=1) data_in
-    !   close (10)
-    !   data_out = data_in
+      !   ! check recv data
+      !   open (10, &
+      !         file='nn_cycle_'//to_str(ts)//'_rank_'//to_str(nn_comm_rk)//'.bin', &
+      !         access='direct', &
+      !         form='unformatted', &
+      !         status='replace', &
+      !         recl=local_nlon*local_nlat*dnn_max*local_nmem*yb_size)
+      !   write (10, rec=1) data_in
+      !   close (10)
+      !   data_out = data_in
 
       call GPTLstart("nn_predict")
       call log_notice("BEGIN: nn_predict")
@@ -236,6 +237,9 @@ contains
       call GPTLstop("nn_mct_send")
 
       call log_notice("END: NN->LETKF, Cycle "//to_str(ts))
+
+      call GPTLpr(nn_global_rk)
+      call GPTLpr_summary_file(MPI_NN_GROUP, "nn_cycle"//to_str(ts)//".summary")
     end do
     deallocate (recvdata)
     deallocate (data_in)
