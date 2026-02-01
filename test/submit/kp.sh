@@ -73,12 +73,19 @@ COMMON_ARGS="--mca rmaps_rank_file_physical true \
     --mca coll_tuned_use_dynamic_rules true \
     --mca coll_tuned_alltoallv_algorithm 1\
     --mca plm_rsh_agent /usr/bin/ssh \
+    -x DIDA_TEST_MXN=2 \
     -x PATH \
     -x LD_LIBRARY_PATH \
     -x UCX_TLS=rc \
     -x UCX_RC_VERBS_ROCE_LOCAL_SUBNET=y \
     -x UCX_UD_VERBS_ROCE_LOCAL_SUBNET=y \
     -x UCX_RNDV_THRESH=512K \
+    -x UCX_UD_VERBS_TX_QUEUE_LEN=1024 \
+    -x UCX_UD_VERBS_RX_QUEUE_LEN=32768 \
+    -x UCX_UD_VERBS_TIMEOUT=2400s \
+    -x OMP_NUM_THREADS \
+    -x UCX_RC_TIMEOUT=2400s \
+    -x UCX_RC_RETRY_COUNT=6 \
     -x OMP_NUM_THREADS \
     -x BINDPROCNIC_NOSHOW=1"
 
@@ -95,7 +102,7 @@ if [[ "$ai_use_python" == "true" ]]; then
 else
     # 纯 DA 模式
     # 如果此时 num_proc 对应的 rankfile 不同，请确保 RFPATH 正确
-    CMD="mpirun --rankfile ${LETKF_RFPATH} -n $num_proc $COMMON_ARGS ./dida.exe ./namelists.input"
+    CMD="mpirun --rankfile ${RFPATH} -n $num_proc $COMMON_ARGS ./dida.exe ./namelists.input"
 fi
 
 echo "$CMD"
