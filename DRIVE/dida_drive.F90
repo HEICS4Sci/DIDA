@@ -146,7 +146,8 @@ contains
       integer(8), allocatable :: buf(:)
     end type recv_buf_t
 
-    logical :: do_validate, do_progress_wait
+    logical :: do_validate, do_progress_wait, do_2stage_comm
+    integer :: MPI_DA_GROUP, MPI_NN_GROUP
     integer :: world_rank, world_size, ierr
     integer :: i, da_size, nn_size, da_idx, nn_idx
     integer, allocatable :: da_ranks(:), nn_ranks(:)
@@ -159,6 +160,8 @@ contains
     integer, allocatable :: nn_msg_counts(:)
     integer :: nn_total_msg_count
     integer, allocatable :: send_reqs(:)
+    integer, allocatable :: send_forwarders(:)
+    integer, allocatable :: num_message_stage1(:)
     integer, allocatable :: recv_reqs(:)
     integer, allocatable :: send_indices(:), recv_indices(:)
     integer, allocatable :: send_statuses(:,:), recv_statuses(:,:)
@@ -174,10 +177,24 @@ contains
     character(len=32) :: time_str
     integer(8) :: base_val, expect_val
     integer :: done, incount
+    integer :: dst, base, fwd, group_idx
     real(8), allocatable :: local_times(:), min_times(:), max_times(:)
+
+    ! Two-stage communication variables
+    integer :: my_da_local_idx, my_nn_local_idx
+    integer :: group_size, slot, fwd_da_local_idx
+    integer, allocatable :: n_stage1_recv(:)      ! (da_size) counts per forwarder
+    integer :: my_n_stage1_recv                   ! how many stage1 descs I receive as forwarder
+    integer, allocatable :: stage1_send_desc(:,:) ! (4, nn_size) descriptions to send
+    integer, allocatable :: stage1_recv_desc(:,:) ! (4, my_n_stage1_recv) received descriptions
+    integer, allocatable :: stage2_send_reqs(:)   ! requests for stage2 sends
+    integer :: n_stage2_recv                      ! how many stage2 descs NN receives
+    integer, allocatable :: stage2_recv_desc(:,:) ! (4, n_stage2_recv) received at NN
+    ! Description fields: [payload_count, src_da_world_rank, forwarder_world_rank, dst_nn_world_rank]
 
     do_validate = .false.
     do_progress_wait = .false.
+    do_2stage_comm = .true.
 
     call MPI_Comm_rank(MPI_COMM_WORLD, world_rank, ierr)
     call MPI_Comm_size(MPI_COMM_WORLD, world_size, ierr)
@@ -212,6 +229,21 @@ contains
         call log_error("test_MxN_comm: DA or NN size is zero")
       end if
       return
+    end if
+
+    if (is_da) then
+      MPI_DA_GROUP = atm_groupmember%atm_subcomm
+      call MPI_Comm_size(MPI_DA_GROUP, i, ierr)
+      if (da_size .ne. i) then
+        call MPI_Abort(MPI_COMM_WORLD, 1, ierr)
+      end if
+    end if
+    if (is_nn) then
+      MPI_NN_GROUP = atm_groupmember%atm_subcomm
+      call MPI_Comm_size(MPI_NN_GROUP, i, ierr)
+      if (nn_size .ne. i) then
+        call MPI_Abort(MPI_COMM_WORLD, 1, ierr)
+      end if
     end if
 
     allocate(da_ranks(da_size))
@@ -314,10 +346,171 @@ contains
     if (is_da) then
       call log_notice("test_MxN_comm: DA setup msg_count="//to_str(da_msg_count)//" to NN ranks="//to_str(nn_size))
       allocate(send_reqs(nn_size))
+      if (do_2stage_comm) then
+        allocate(send_forwarders(nn_size))
+      end if
       allocate(send_indices(nn_size))
       allocate(send_statuses(MPI_STATUS_SIZE, nn_size))
       allocate(send_buf(da_msg_count))
       send_buf = 0_8
+    end if
+
+    if (do_2stage_comm) then
+      ! ============================================================
+      ! Two-Stage Communication Setup
+      ! Stage 1: DA -> DA forwarder (intra-group gathering)
+      ! Stage 2: DA forwarder -> NN (inter-group delivery)
+      !
+      ! Key design:
+      !   - world_rank: used for MPI send/recv destinations
+      !   - local_idx: used for array indexing (1-based)
+      !   - stage1_desc = [src_da_world_rank, dst_nn_world_rank, payload_count]
+      ! ============================================================
+
+      if (is_da) then
+        ! --- Find my local index in da_ranks ---
+        my_da_local_idx = 0
+        do i = 1, da_size
+          if (da_ranks(i) == world_rank) then
+            my_da_local_idx = i
+            exit
+          end if
+        end do
+
+        ! --- Phase 2: Compute forwarder mapping ---
+        ! Forwarder for each NN target is determined by group alignment
+        ! group_size = nn_size, DA ranks are divided into groups
+        group_size = nn_size
+        group_idx = (my_da_local_idx - 1) / group_size  ! 0-based group index
+
+        do nn_idx = 1, nn_size
+          slot = nn_idx  ! slot within group (1-based, matches nn_idx)
+          fwd_da_local_idx = group_idx * group_size + slot
+          ! Handle last incomplete group: wrap around
+          if (fwd_da_local_idx > da_size) then
+            fwd_da_local_idx = mod(fwd_da_local_idx - 1, da_size) + 1
+          end if
+          send_forwarders(nn_idx) = da_ranks(fwd_da_local_idx)
+        end do
+
+        ! DEBUG: prints its forwarder mapping
+        if (world_rank == 17) then
+          call log_notice("[DEBUG] my_da_local_idx="//to_str(my_da_local_idx)// &
+                          ", group_idx="//to_str(group_idx)//", group_size="//to_str(group_size))
+          do nn_idx = 1, nn_size
+            call log_notice("[DEBUG] msg to NN "//to_str(nn_ranks(nn_idx))// &
+                            " -> forwarder DA "//to_str(send_forwarders(nn_idx)))
+          end do
+        end if
+
+        ! --- Phase 3: Stage 1 description distribution (DA -> forwarder) ---
+        ! Count how many stage1 descriptions each forwarder will receive
+        allocate(n_stage1_recv(da_size))
+        n_stage1_recv = 0
+        do nn_idx = 1, nn_size
+          ! Find local index of forwarder
+          do i = 1, da_size
+            if (da_ranks(i) == send_forwarders(nn_idx)) then
+              n_stage1_recv(i) = n_stage1_recv(i) + 1
+              exit
+            end if
+          end do
+        end do
+
+        ! Allreduce to get total counts across all DA ranks
+        call MPI_Allreduce(MPI_IN_PLACE, n_stage1_recv, da_size, &
+                           MPI_INTEGER, MPI_SUM, MPI_DA_GROUP, ierr)
+        my_n_stage1_recv = n_stage1_recv(my_da_local_idx)
+
+        ! Prepare and send stage1 descriptions
+        ! stage1_desc = [payload_count, src_da_world_rank, forwarder_world_rank, dst_nn_world_rank]
+        allocate(stage1_send_desc(4, nn_size))
+        do nn_idx = 1, nn_size
+          stage1_send_desc(1, nn_idx) = da_msg_count             ! payload size
+          stage1_send_desc(2, nn_idx) = world_rank               ! src DA world_rank
+          stage1_send_desc(3, nn_idx) = send_forwarders(nn_idx)  ! forwarder world_rank
+          stage1_send_desc(4, nn_idx) = nn_ranks(nn_idx)         ! dst NN world_rank
+          call MPI_Isend(stage1_send_desc(1, nn_idx), 4, MPI_INTEGER, &
+                         send_forwarders(nn_idx), 2001, MPI_COMM_WORLD, &
+                         send_reqs(nn_idx), ierr)
+        end do
+
+        ! Receive stage1 descriptions as forwarder
+        if (my_n_stage1_recv > 0) then
+          allocate(stage1_recv_desc(4, my_n_stage1_recv))
+          do i = 1, my_n_stage1_recv
+            call MPI_Recv(stage1_recv_desc(1, i), 4, MPI_INTEGER, MPI_ANY_SOURCE, &
+                          2001, MPI_COMM_WORLD, MPI_STATUS_IGNORE, ierr)
+          end do
+        end if
+        call MPI_Waitall(nn_size, send_reqs, MPI_STATUSES_IGNORE, ierr)
+
+        if (world_rank == 17) then
+          call log_notice("[DEBUG] as forwarder: will forward "// &
+                          to_str(my_n_stage1_recv)//" messages")
+          do i = 1, my_n_stage1_recv
+            call log_notice("[DEBUG] forwards: payload_count="// &
+                            to_str(stage1_recv_desc(1, i))// &
+                            ", src_da="//to_str(stage1_recv_desc(2, i))// &
+                            ", fwd="//to_str(stage1_recv_desc(3, i))// &
+                            " -> dst_nn="//to_str(stage1_recv_desc(4, i)))
+          end do
+        end if
+
+        ! --- Phase 4: Stage 2 description construction (forwarder -> NN) ---
+        ! Forwarder forwards stage1 descriptions to the final NN destination
+        if (my_n_stage1_recv > 0) then
+          allocate(stage2_send_reqs(my_n_stage1_recv))
+          do i = 1, my_n_stage1_recv
+            dst = stage1_recv_desc(4, i)  ! dst_nn_world_rank
+            call MPI_Isend(stage1_recv_desc(1, i), 4, MPI_INTEGER, &
+                           dst, 2002, MPI_COMM_WORLD, &
+                           stage2_send_reqs(i), ierr)
+          end do
+          call MPI_Waitall(my_n_stage1_recv, stage2_send_reqs, MPI_STATUSES_IGNORE, ierr)
+          deallocate(stage2_send_reqs)
+        end if
+
+        deallocate(n_stage1_recv)
+        deallocate(stage1_send_desc)
+      end if
+
+      if (is_nn) then
+        ! --- Find my local index in nn_ranks ---
+        my_nn_local_idx = 0
+        do i = 1, nn_size
+          if (nn_ranks(i) == world_rank) then
+            my_nn_local_idx = i
+            exit
+          end if
+        end do
+
+        ! Each DA sends one description per NN, so NN receives da_size descriptions
+        n_stage2_recv = da_size
+
+        ! --- Phase 5: Receive forwarding info for payload setup ---
+        allocate(stage2_recv_desc(4, n_stage2_recv))
+        do i = 1, n_stage2_recv
+          call MPI_Recv(stage2_recv_desc(1, i), 4, MPI_INTEGER, MPI_ANY_SOURCE, &
+                        2002, MPI_COMM_WORLD, MPI_STATUS_IGNORE, ierr)
+        end do
+        ! stage2_recv_desc now contains info about all incoming payloads:
+        ! [payload_count, src_da_world_rank, forwarder_world_rank, dst_nn_world_rank]
+
+        ! DEBUG: First NN rank prints its incoming forwarders
+        if (my_nn_local_idx == 1) then
+          call log_notice("[DEBUG] NN rank "//to_str(world_rank)// &
+                          " (first NN): received "//to_str(n_stage2_recv)//" descriptions")
+          do i = 1, n_stage2_recv
+            call log_notice("[DEBUG] NN rank "//to_str(world_rank)// &
+                            " receives: payload_count="//to_str(stage2_recv_desc(1, i))// &
+                            ", src_da="//to_str(stage2_recv_desc(2, i))// &
+                            ", fwd="//to_str(stage2_recv_desc(3, i))// &
+                            " -> dst_nn="//to_str(stage2_recv_desc(4, i)))
+          end do
+        end if
+      end if
+
     end if
 
     if (is_nn) then
@@ -455,6 +648,10 @@ contains
       call log_notice("test_MxN_comm RESULT: DA rank="//to_str(world_rank)// &
                       " isend_waitall_s("//to_str(iterations)//")=["//trim(times_str)//"]")
       deallocate(send_reqs)
+      if (do_2stage_comm) then
+        deallocate(send_forwarders)
+        if (allocated(stage1_recv_desc)) deallocate(stage1_recv_desc)
+      end if
       deallocate(send_indices)
       deallocate(send_statuses)
       deallocate(send_buf)
@@ -475,6 +672,9 @@ contains
       deallocate(recv_indices)
       deallocate(recv_statuses)
       deallocate(recv_bufs)
+      if (do_2stage_comm) then
+        if (allocated(stage2_recv_desc)) deallocate(stage2_recv_desc)
+      end if
     end if
 
     allocate(local_times(iterations))
