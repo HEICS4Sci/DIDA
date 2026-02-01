@@ -2,9 +2,9 @@
     case_name = 'fengwu_test'
     redis_address = '172.16.149.1:6401,172.16.149.1:6402'
     atm_mpas_sceneid = 'e1801'
-    init_root_path = '/online1/thdida_group/share/ec153'
-    obs_root_path = '/home/thdida_group/thdida/data/share_data/jiaqilong/bin/'
-    checkpoint_path = '/online1/thdida_group/share/dida26_checkpoint'
+    init_root_path = '/home/share/weihao/member_test'
+    obs_root_path = '/home/share/eapp_data/202601071527/datacopy_20260103/era5_13level_201801/'
+    checkpoint_path = '/home/xuewei/ddn/jxt/dida_chk/'
     wr_checkpoint = 0
     checkpoint_freq = 2
     double_checkpoint = 0
@@ -152,4 +152,3 @@
         9.090667, 5.933386, 7.3890047, 10.21231, 12.7731, 13.459313,             
         13.85862, 15.02159, 16.002754, 16.885233, 18.592012
 /
-
