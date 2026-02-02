@@ -191,8 +191,37 @@ contains
     integer :: n_stage2_recv                      ! how many stage2 descs NN receives
     integer, allocatable :: stage2_recv_desc(:,:) ! (4, n_stage2_recv) received at NN
     ! Description fields: [payload_count, src_da_world_rank, forwarder_world_rank, dst_nn_world_rank]
+    ! Sorting and offset variables
+    integer :: j, min_idx, temp_desc(4)
+    integer :: fwd_buf_total_size                 ! total size of forward buffer
+    integer, allocatable :: fwd_buf_offsets(:)    ! (my_n_stage1_recv) offset for each message in fwd buffer
+    integer :: nn_recv_total_size                 ! total size NN receives from forwarders
+    integer, allocatable :: nn_recv_offsets(:)    ! (n_stage2_recv) offset for each message NN receives
 
-    do_validate = .false.
+    ! 2-stage payload communication variables
+    integer, parameter :: tag_stage1 = 2003
+    integer, parameter :: tag_stage2 = 2004
+    integer(8), allocatable :: fwd_buf(:)         ! forward buffer for forwarder
+    integer, allocatable :: fwd_recv_reqs(:)      ! recv requests for forwarder
+    integer, allocatable :: fwd_send_reqs(:)      ! send requests for forwarder
+    ! Aggregation: forwarder groups by dst_nn
+    integer :: n_unique_dst_nn                    ! number of unique dst_nn for this forwarder
+    integer, allocatable :: agg_dst_nn(:)         ! (n_unique_dst_nn) unique dst_nn ranks
+    integer, allocatable :: agg_count(:)          ! (n_unique_dst_nn) aggregated count per dst_nn
+    integer, allocatable :: agg_offset(:)         ! (n_unique_dst_nn) offset in agg_buf per dst_nn
+    integer, allocatable :: seg_to_agg(:)         ! (my_n_stage1_recv) which agg group each segment belongs to
+    integer(8), allocatable :: agg_buf(:)         ! packed aggregation buffer for sending
+    integer, allocatable :: bucket_pos(:)         ! (n_unique_dst_nn) current write position in each bucket
+    ! NN side: receive from forwarders
+    integer :: n_fwd_for_nn                       ! number of forwarders sending to this NN
+    integer, allocatable :: nn_fwd_ranks(:)       ! (n_fwd_for_nn) forwarder ranks
+    integer, allocatable :: nn_fwd_counts(:)      ! (n_fwd_for_nn) count from each forwarder
+    integer, allocatable :: nn_fwd_offsets(:)     ! (n_fwd_for_nn) offset for each forwarder
+    integer(8), allocatable :: nn_agg_buf(:)      ! aggregated receive buffer for NN
+    integer, allocatable :: nn_agg_recv_reqs(:)   ! recv requests for NN (aggregated)
+    logical :: found                              ! temp variable for search
+
+    do_validate = .true.
     do_progress_wait = .false.
     do_2stage_comm = .true.
 
@@ -386,6 +415,7 @@ contains
         do nn_idx = 1, nn_size
           slot = nn_idx  ! slot within group (1-based, matches nn_idx)
           fwd_da_local_idx = group_idx * group_size + slot
+          ! fwd_da_local_idx = group_idx * group_size
           ! Handle last incomplete group: wrap around
           if (fwd_da_local_idx > da_size) then
             fwd_da_local_idx = mod(fwd_da_local_idx - 1, da_size) + 1
@@ -442,18 +472,49 @@ contains
             call MPI_Recv(stage1_recv_desc(1, i), 4, MPI_INTEGER, MPI_ANY_SOURCE, &
                           2001, MPI_COMM_WORLD, MPI_STATUS_IGNORE, ierr)
           end do
+
+          ! Sort stage1_recv_desc by dst_nn (field 4), then by src_da (field 2)
+          ! This ensures segments for the same dst_nn are contiguous
+          ! Using selection sort for simplicity
+          do i = 1, my_n_stage1_recv - 1
+            min_idx = i
+            do j = i + 1, my_n_stage1_recv
+              ! Compare: first by dst_nn, then by src_da
+              if (stage1_recv_desc(4, j) < stage1_recv_desc(4, min_idx) .or. &
+                  (stage1_recv_desc(4, j) == stage1_recv_desc(4, min_idx) .and. &
+                   stage1_recv_desc(2, j) < stage1_recv_desc(2, min_idx))) then
+                min_idx = j
+              end if
+            end do
+            if (min_idx /= i) then
+              temp_desc = stage1_recv_desc(:, i)
+              stage1_recv_desc(:, i) = stage1_recv_desc(:, min_idx)
+              stage1_recv_desc(:, min_idx) = temp_desc
+            end if
+          end do
+
+          ! Calculate forward buffer total size and offsets
+          allocate(fwd_buf_offsets(my_n_stage1_recv))
+          fwd_buf_total_size = 0
+          do i = 1, my_n_stage1_recv
+            fwd_buf_offsets(i) = fwd_buf_total_size
+            fwd_buf_total_size = fwd_buf_total_size + stage1_recv_desc(1, i)
+          end do
         end if
         call MPI_Waitall(nn_size, send_reqs, MPI_STATUSES_IGNORE, ierr)
 
-        if (world_rank == 17) then
-          call log_notice("[DEBUG] as forwarder: will forward "// &
-                          to_str(my_n_stage1_recv)//" messages")
+        ! DEBUG: Rank 0 prints what it will forward as a forwarder
+        if (world_rank == 0) then
+          call log_notice("[DEBUG] DA rank 0 as forwarder: will forward "// &
+                          to_str(my_n_stage1_recv)//" messages, total_size="// &
+                          to_str(fwd_buf_total_size))
           do i = 1, my_n_stage1_recv
-            call log_notice("[DEBUG] forwards: payload_count="// &
+            call log_notice("[DEBUG] DA rank 0 forwards: payload_count="// &
                             to_str(stage1_recv_desc(1, i))// &
                             ", src_da="//to_str(stage1_recv_desc(2, i))// &
                             ", fwd="//to_str(stage1_recv_desc(3, i))// &
-                            " -> dst_nn="//to_str(stage1_recv_desc(4, i)))
+                            " -> dst_nn="//to_str(stage1_recv_desc(4, i))// &
+                            ", offset="//to_str(fwd_buf_offsets(i)))
           end do
         end if
 
@@ -497,16 +558,48 @@ contains
         ! stage2_recv_desc now contains info about all incoming payloads:
         ! [payload_count, src_da_world_rank, forwarder_world_rank, dst_nn_world_rank]
 
+        ! Sort stage2_recv_desc by forwarder (field 3), then by src_da (field 2)
+        ! This matches the forwarder's pack order: within each dst_nn bucket, segments
+        ! are ordered by src_da. NN groups by forwarder, so within each forwarder's
+        ! pack, segments are in src_da order.
+        ! Using selection sort for simplicity
+        do i = 1, n_stage2_recv - 1
+          min_idx = i
+          do j = i + 1, n_stage2_recv
+            ! Compare: first by forwarder, then by src_da
+            if (stage2_recv_desc(3, j) < stage2_recv_desc(3, min_idx) .or. &
+                (stage2_recv_desc(3, j) == stage2_recv_desc(3, min_idx) .and. &
+                 stage2_recv_desc(2, j) < stage2_recv_desc(2, min_idx))) then
+              min_idx = j
+            end if
+          end do
+          if (min_idx /= i) then
+            temp_desc = stage2_recv_desc(:, i)
+            stage2_recv_desc(:, i) = stage2_recv_desc(:, min_idx)
+            stage2_recv_desc(:, min_idx) = temp_desc
+          end if
+        end do
+
+        ! Calculate receive buffer total size and offsets
+        allocate(nn_recv_offsets(n_stage2_recv))
+        nn_recv_total_size = 0
+        do i = 1, n_stage2_recv
+          nn_recv_offsets(i) = nn_recv_total_size
+          nn_recv_total_size = nn_recv_total_size + stage2_recv_desc(1, i)
+        end do
+
         ! DEBUG: First NN rank prints its incoming forwarders
         if (my_nn_local_idx == 1) then
           call log_notice("[DEBUG] NN rank "//to_str(world_rank)// &
-                          " (first NN): received "//to_str(n_stage2_recv)//" descriptions")
+                          " (first NN): received "//to_str(n_stage2_recv)// &
+                          " descriptions, total_size="//to_str(nn_recv_total_size))
           do i = 1, n_stage2_recv
             call log_notice("[DEBUG] NN rank "//to_str(world_rank)// &
                             " receives: payload_count="//to_str(stage2_recv_desc(1, i))// &
                             ", src_da="//to_str(stage2_recv_desc(2, i))// &
                             ", fwd="//to_str(stage2_recv_desc(3, i))// &
-                            " -> dst_nn="//to_str(stage2_recv_desc(4, i)))
+                            " -> dst_nn="//to_str(stage2_recv_desc(4, i))// &
+                            ", offset="//to_str(nn_recv_offsets(i)))
           end do
         end if
       end if
@@ -523,17 +616,127 @@ contains
         allocate(recv_bufs(da_idx)%buf(nn_msg_counts(da_idx)))
       end do
     end if
-    
-    call log_notice("HAHA 0.0.1")
-    do iter = 1, iterations
-      if (world_rank == 0) then
-        call log_notice("HAHA 1.0 "//to_str(iter))
+
+    ! ============================================================
+    ! 2-Stage Preprocessing: Aggregation by dst_nn
+    ! ============================================================
+    if (do_2stage_comm) then
+      ! --- Forwarder: Group by dst_nn for aggregated sends ---
+      if (is_da .and. my_n_stage1_recv > 0) then
+        ! Allocate forward buffer
+        allocate(fwd_buf(fwd_buf_total_size))
+        allocate(fwd_recv_reqs(my_n_stage1_recv))
+
+        ! Count unique dst_nn values (stage1_recv_desc is sorted by dst_nn, then src_da)
+        ! Since segments for same dst_nn are now contiguous, adjacent comparison works
+        n_unique_dst_nn = 0
+        allocate(seg_to_agg(my_n_stage1_recv))
+        do i = 1, my_n_stage1_recv
+          if (i == 1) then
+            n_unique_dst_nn = 1
+            seg_to_agg(i) = 1
+          else
+            if (stage1_recv_desc(4, i) /= stage1_recv_desc(4, i-1)) then
+              n_unique_dst_nn = n_unique_dst_nn + 1
+            end if
+            seg_to_agg(i) = n_unique_dst_nn
+          end if
+        end do
+
+        ! Build aggregation plan
+        allocate(agg_dst_nn(n_unique_dst_nn))
+        allocate(agg_count(n_unique_dst_nn))
+        allocate(agg_offset(n_unique_dst_nn))
+        allocate(fwd_send_reqs(n_unique_dst_nn))
+        agg_count = 0
+
+        ! Populate agg_dst_nn and agg_count
+        do i = 1, my_n_stage1_recv
+          j = seg_to_agg(i)
+          if (agg_count(j) == 0) then
+            agg_dst_nn(j) = stage1_recv_desc(4, i)
+          end if
+          agg_count(j) = agg_count(j) + stage1_recv_desc(1, i)
+        end do
+
+        ! Calculate agg_offset (offset in agg_buf for each aggregated group)
+        agg_offset(1) = 0
+        do i = 2, n_unique_dst_nn
+          agg_offset(i) = agg_offset(i-1) + agg_count(i-1)
+        end do
+
+        ! Allocate agg_buf for packed data and bucket_pos for tracking write positions
+        allocate(agg_buf(fwd_buf_total_size))
+        allocate(bucket_pos(n_unique_dst_nn))
+
+        ! DEBUG: Print aggregation plan
+        if (world_rank == 0) then
+          call log_notice("[DEBUG] Forwarder rank 0: n_unique_dst_nn="//to_str(n_unique_dst_nn))
+          do i = 1, n_unique_dst_nn
+            call log_notice("[DEBUG] Forwarder rank 0: agg["//to_str(i)//"]: dst_nn="// &
+                            to_str(agg_dst_nn(i))//", count="//to_str(agg_count(i))// &
+                            ", offset="//to_str(agg_offset(i)))
+          end do
+        end if
       end if
+
+      ! --- NN: Compute which forwarders will send to it ---
+      if (is_nn) then
+        ! From stage2_recv_desc, group by forwarder (field 3)
+        ! The desc is sorted by src_da then dst_nn, we need to re-sort by forwarder
+        ! For simplicity, count unique forwarders
+        n_fwd_for_nn = 0
+        do i = 1, n_stage2_recv
+          ! Check if this forwarder is already counted
+          dst = stage2_recv_desc(3, i)  ! forwarder rank
+          found = .false.
+          do j = 1, n_fwd_for_nn
+            if (nn_fwd_ranks(j) == dst) then
+              found = .true.
+              nn_fwd_counts(j) = nn_fwd_counts(j) + stage2_recv_desc(1, i)
+              exit
+            end if
+          end do
+          if (.not. found) then
+            n_fwd_for_nn = n_fwd_for_nn + 1
+            if (.not. allocated(nn_fwd_ranks)) then
+              allocate(nn_fwd_ranks(n_stage2_recv))
+              allocate(nn_fwd_counts(n_stage2_recv))
+              nn_fwd_counts = 0
+            end if
+            nn_fwd_ranks(n_fwd_for_nn) = dst
+            nn_fwd_counts(n_fwd_for_nn) = stage2_recv_desc(1, i)
+          end if
+        end do
+
+        ! Calculate offsets for each forwarder
+        allocate(nn_fwd_offsets(n_fwd_for_nn))
+        nn_fwd_offsets(1) = 0
+        do i = 2, n_fwd_for_nn
+          nn_fwd_offsets(i) = nn_fwd_offsets(i-1) + nn_fwd_counts(i-1)
+        end do
+
+        ! Allocate aggregated receive buffer
+        allocate(nn_agg_buf(nn_recv_total_size))
+        allocate(nn_agg_recv_reqs(n_fwd_for_nn))
+
+        ! DEBUG: Print NN receive plan
+        if (my_nn_local_idx == 1) then
+          call log_notice("[DEBUG] NN rank "//to_str(world_rank)//": n_fwd_for_nn="//to_str(n_fwd_for_nn))
+          do i = 1, n_fwd_for_nn
+            call log_notice("[DEBUG] NN rank "//to_str(world_rank)//": fwd["//to_str(i)//"]: src_fwd="// &
+                            to_str(nn_fwd_ranks(i))//", count="//to_str(nn_fwd_counts(i))// &
+                            ", offset="//to_str(nn_fwd_offsets(i)))
+          end do
+        end if
+      end if
+    end if
+    
+    do iter = 1, iterations
       call MPI_Barrier(MPI_COMM_WORLD, ierr)
-      ! call log_notice("HAHA 2.0 "//to_str(iter))
       ! call MPI_Barrier(MPI_COMM_WORLD, ierr)
       ! call MPI_Barrier(MPI_COMM_WORLD, ierr)
-      call log_notice("HAHA 3.0 "//to_str(iter))
+      ! call log_notice("HAHA 3.0 "//to_str(iter))
 
       if (is_da) then
         if (do_validate) then
@@ -543,65 +746,107 @@ contains
           end do
         end if
   
-        t0 = MPI_Wtime()
         ! Core code
-        do nn_idx = 1, nn_size
-          if (world_rank == 78 .and. iter .eq. 1) then
-            call log_notice("test_MxN_comm: DA send count="//to_str(da_msg_count)// &
-                            " lon_range=["//to_str(xst_l)//","//to_str(xed_l)//"]"// &
-                            " lat_range=["//to_str(yst_l)//","//to_str(yed_l)//"]"// &
-                            " to NN rank="//to_str(nn_ranks(nn_idx)))
-          end if
-          call MPI_Isend(send_buf, da_msg_count, MPI_INTEGER8, &
-                         nn_ranks(nn_idx), tag, MPI_COMM_WORLD, send_reqs(nn_idx), ierr)
-        end do
-
-        if (.not. do_progress_wait) then
+        t0 = MPI_Wtime()
+        if (.not. do_2stage_comm) then
+          do nn_idx = 1, nn_size
+            if (world_rank == 78 .and. iter .eq. 1) then
+              call log_notice("test_MxN_comm: DA send count="//to_str(da_msg_count)// &
+                              " lon_range=["//to_str(xst_l)//","//to_str(xed_l)//"]"// &
+                              " lat_range=["//to_str(yst_l)//","//to_str(yed_l)//"]"// &
+                              " to NN rank="//to_str(nn_ranks(nn_idx)))
+            end if
+            call MPI_Isend(send_buf, da_msg_count, MPI_INTEGER8, &
+                          nn_ranks(nn_idx), tag, MPI_COMM_WORLD, send_reqs(nn_idx), ierr)
+          end do
           call MPI_Waitall(nn_size, send_reqs, MPI_STATUSES_IGNORE, ierr)
         else
-          done = 0
-          report_interval = 30.0_8
-          last_report = MPI_Wtime()
-          do while (done < nn_size)
-            call MPI_Waitsome(nn_size, send_reqs, incount, send_indices, send_statuses, ierr)
-            if (incount == MPI_UNDEFINED) exit
-            if (incount > 0) done = done + incount
-            now = MPI_Wtime()
-            if ((now - last_report) >= report_interval) then
-              call log_notice("test_MxN_comm: DA waitsome progress rank="//to_str(world_rank)// &
-                              " done="//to_str(done)//"/"//to_str(nn_size))
-              last_report = now
-            end if
+          ! ============================================================
+          ! 2-Stage Communication: DA side
+          ! ============================================================
+
+          ! Stage 1: DA sends payload to forwarders
+          do nn_idx = 1, nn_size
+            call MPI_Isend(send_buf, da_msg_count, MPI_INTEGER8, &
+                           send_forwarders(nn_idx), tag_stage1, MPI_COMM_WORLD, send_reqs(nn_idx), ierr)
           end do
+
+          ! If I'm a forwarder, receive from DAs and forward to NNs
+          if (my_n_stage1_recv > 0) then
+            ! Post receives for all incoming payloads into fwd_buf
+            do i = 1, my_n_stage1_recv
+              call MPI_Irecv(fwd_buf(fwd_buf_offsets(i)+1), stage1_recv_desc(1, i), MPI_INTEGER8, &
+                             stage1_recv_desc(2, i), tag_stage1, MPI_COMM_WORLD, fwd_recv_reqs(i), ierr)
+            end do
+
+            ! Wait for all receives to complete
+            call MPI_Waitall(my_n_stage1_recv, fwd_recv_reqs, MPI_STATUSES_IGNORE, ierr)
+
+            ! Pack from fwd_buf to agg_buf: group by dst_nn
+            ! Reset bucket write positions
+            bucket_pos = 0
+            do i = 1, my_n_stage1_recv
+              j = seg_to_agg(i)  ! which bucket this segment belongs to
+              ! Copy segment from fwd_buf to agg_buf at correct position
+              agg_buf(agg_offset(j) + bucket_pos(j) + 1 : &
+                      agg_offset(j) + bucket_pos(j) + stage1_recv_desc(1, i)) = &
+                fwd_buf(fwd_buf_offsets(i) + 1 : &
+                        fwd_buf_offsets(i) + stage1_recv_desc(1, i))
+              bucket_pos(j) = bucket_pos(j) + stage1_recv_desc(1, i)
+            end do
+
+            ! Stage 2: Forward aggregated payloads to NNs from agg_buf
+            ! Each aggregated group is sent as one message
+            do i = 1, n_unique_dst_nn
+              call MPI_Isend(agg_buf(agg_offset(i)+1), agg_count(i), MPI_INTEGER8, &
+                             agg_dst_nn(i), tag_stage2, MPI_COMM_WORLD, fwd_send_reqs(i), ierr)
+            end do
+
+            ! Wait for all sends to complete
+            call MPI_Waitall(n_unique_dst_nn, fwd_send_reqs, MPI_STATUSES_IGNORE, ierr)
+          end if
+
+          ! Wait for my stage1 sends to complete
+          call MPI_Waitall(nn_size, send_reqs, MPI_STATUSES_IGNORE, ierr)
         end if
         t1 = MPI_Wtime()
         send_times(iter) = t1 - t0
       end if
 
       if (is_nn) then
-        t0 = MPI_Wtime()
         ! Core code
-        do da_idx = 1, da_size
-          call MPI_Irecv(recv_bufs(da_idx)%buf, nn_msg_counts(da_idx), MPI_INTEGER8, &
-                         da_ranks(da_idx), tag, MPI_COMM_WORLD, recv_reqs(da_idx), ierr)
-        end do
-
-        if (.not. do_progress_wait) then
+        t0 = MPI_Wtime()
+        if (.not. do_2stage_comm) then
+          do da_idx = 1, da_size
+            call MPI_Irecv(recv_bufs(da_idx)%buf, nn_msg_counts(da_idx), MPI_INTEGER8, &
+                          da_ranks(da_idx), tag, MPI_COMM_WORLD, recv_reqs(da_idx), ierr)
+          end do
           call MPI_Waitall(da_size, recv_reqs, MPI_STATUSES_IGNORE, ierr)
         else
-          done = 0
-          report_interval = 30.0_8
-          last_report = MPI_Wtime()
-          do while (done < da_size)
-            call MPI_Waitsome(da_size, recv_reqs, incount, recv_indices, recv_statuses, ierr)
-            if (incount == MPI_UNDEFINED) exit
-            if (incount > 0) done = done + incount
-            now = MPI_Wtime()
-            if ((now - last_report) >= report_interval) then
-              call log_notice("test_MxN_comm: NN waitsome progress rank="//to_str(world_rank)// &
-                              " done="//to_str(done)//"/"//to_str(da_size))
-              last_report = now
-            end if
+          ! ============================================================
+          ! 2-Stage Communication: NN side
+          ! ============================================================
+
+          ! Stage 2: Receive aggregated payloads from forwarders
+          do i = 1, n_fwd_for_nn
+            call MPI_Irecv(nn_agg_buf(nn_fwd_offsets(i)+1), nn_fwd_counts(i), MPI_INTEGER8, &
+                           nn_fwd_ranks(i), tag_stage2, MPI_COMM_WORLD, nn_agg_recv_reqs(i), ierr)
+          end do
+
+          ! Wait for all receives to complete
+          call MPI_Waitall(n_fwd_for_nn, nn_agg_recv_reqs, MPI_STATUSES_IGNORE, ierr)
+
+          ! Unpack nn_agg_buf to recv_bufs (per-DA layout)
+          ! stage2_recv_desc is sorted by (fwd, src_da), so we need to find offset in nn_agg_buf
+          ! and copy to recv_bufs(da_idx)%buf
+          do i = 1, n_stage2_recv
+            ! Find which da_idx this desc corresponds to
+            do da_idx = 1, da_size
+              if (da_ranks(da_idx) == stage2_recv_desc(2, i)) exit
+            end do
+            ! Copy from nn_agg_buf to recv_bufs
+            recv_bufs(da_idx)%buf(1:stage2_recv_desc(1, i)) = &
+              nn_agg_buf(nn_recv_offsets(i)+1 : nn_recv_offsets(i)+stage2_recv_desc(1, i))
           end do
         end if
         t1 = MPI_Wtime()
@@ -629,7 +874,23 @@ contains
           if (err_count .ne. 0) then
             call log_error("test_MxN_comm do_VALIDATE ERROR: NN rank="//to_str(world_rank)// &
                             " iter="//to_str(iter)//" errors="//to_str(err_count))
-            call MPI_Abort(MPI_COMM_WORLD, err_count, ierr)
+          end if
+        end if
+      end if
+
+      ! Validate: sum errors across all ranks and check
+      if (do_validate) then
+        if (.not. is_nn) err_count = 0  ! DA ranks have no validation errors
+        call MPI_Allreduce(MPI_IN_PLACE, err_count, 1, MPI_INTEGER, MPI_SUM, MPI_COMM_WORLD, ierr)
+        if (err_count .ne. 0) then
+          if (world_rank == 0) then
+            call log_error("test_MxN_comm VALIDATE FAILED: iter="//to_str(iter)// &
+                           " total_errors="//to_str(err_count))
+          end if
+          call MPI_Abort(MPI_COMM_WORLD, err_count, ierr)
+        else
+          if (world_rank == 0) then
+            call log_notice("test_MxN_comm VALIDATE SUCCESS: iter="//to_str(iter))
           end if
         end if
       end if
@@ -651,6 +912,16 @@ contains
       if (do_2stage_comm) then
         deallocate(send_forwarders)
         if (allocated(stage1_recv_desc)) deallocate(stage1_recv_desc)
+        if (allocated(fwd_buf_offsets)) deallocate(fwd_buf_offsets)
+        if (allocated(fwd_buf)) deallocate(fwd_buf)
+        if (allocated(fwd_recv_reqs)) deallocate(fwd_recv_reqs)
+        if (allocated(fwd_send_reqs)) deallocate(fwd_send_reqs)
+        if (allocated(seg_to_agg)) deallocate(seg_to_agg)
+        if (allocated(agg_dst_nn)) deallocate(agg_dst_nn)
+        if (allocated(agg_count)) deallocate(agg_count)
+        if (allocated(agg_offset)) deallocate(agg_offset)
+        if (allocated(agg_buf)) deallocate(agg_buf)
+        if (allocated(bucket_pos)) deallocate(bucket_pos)
       end if
       deallocate(send_indices)
       deallocate(send_statuses)
@@ -674,6 +945,12 @@ contains
       deallocate(recv_bufs)
       if (do_2stage_comm) then
         if (allocated(stage2_recv_desc)) deallocate(stage2_recv_desc)
+        if (allocated(nn_recv_offsets)) deallocate(nn_recv_offsets)
+        if (allocated(nn_fwd_ranks)) deallocate(nn_fwd_ranks)
+        if (allocated(nn_fwd_counts)) deallocate(nn_fwd_counts)
+        if (allocated(nn_fwd_offsets)) deallocate(nn_fwd_offsets)
+        if (allocated(nn_agg_buf)) deallocate(nn_agg_buf)
+        if (allocated(nn_agg_recv_reqs)) deallocate(nn_agg_recv_reqs)
       end if
     end if
 
