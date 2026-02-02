@@ -952,35 +952,35 @@ contains
       call log_notice("test_MxN_comm RESULT: DA rank="//to_str(world_rank)// &
                       " isend_waitall_s("//to_str(iterations)//")=["//trim(times_str)//"]")
 
-      ! Report forwarder times if this DA is a forwarder
-      if (do_2stage_comm .and. my_n_stage1_recv > 0) then
-        times_str = ""
-        do iter = 1, iterations
-          if (iter .gt. 1) times_str = trim(times_str)//","
-          write(time_str, '(F12.6)') fwd_stage1_times(iter)
-          times_str = trim(times_str)//trim(time_str)
-        end do
-        call log_notice("test_MxN_comm RESULT: FWD rank="//to_str(world_rank)// &
-                        " stage1_recv_s("//to_str(iterations)//")=["//trim(times_str)//"]")
+      ! ! Report forwarder times if this DA is a forwarder
+      ! if (do_2stage_comm .and. my_n_stage1_recv > 0) then
+      !   times_str = ""
+      !   do iter = 1, iterations
+      !     if (iter .gt. 1) times_str = trim(times_str)//","
+      !     write(time_str, '(F12.6)') fwd_stage1_times(iter)
+      !     times_str = trim(times_str)//trim(time_str)
+      !   end do
+      !   call log_notice("test_MxN_comm RESULT: FWD rank="//to_str(world_rank)// &
+      !                   " stage1_recv_s("//to_str(iterations)//")=["//trim(times_str)//"]")
 
-        times_str = ""
-        do iter = 1, iterations
-          if (iter .gt. 1) times_str = trim(times_str)//","
-          write(time_str, '(F12.6)') fwd_stage2_times(iter)
-          times_str = trim(times_str)//trim(time_str)
-        end do
-        call log_notice("test_MxN_comm RESULT: FWD rank="//to_str(world_rank)// &
-                        " stage2_send_s("//to_str(iterations)//")=["//trim(times_str)//"]")
+      !   times_str = ""
+      !   do iter = 1, iterations
+      !     if (iter .gt. 1) times_str = trim(times_str)//","
+      !     write(time_str, '(F12.6)') fwd_stage2_times(iter)
+      !     times_str = trim(times_str)//trim(time_str)
+      !   end do
+      !   call log_notice("test_MxN_comm RESULT: FWD rank="//to_str(world_rank)// &
+      !                   " stage2_send_s("//to_str(iterations)//")=["//trim(times_str)//"]")
 
-        times_str = ""
-        do iter = 1, iterations
-          if (iter .gt. 1) times_str = trim(times_str)//","
-          write(time_str, '(F12.6)') fwd_pack_times(iter)
-          times_str = trim(times_str)//trim(time_str)
-        end do
-        call log_notice("test_MxN_comm RESULT: FWD rank="//to_str(world_rank)// &
-                        " pack_s("//to_str(iterations)//")=["//trim(times_str)//"]")
-      end if
+      !   times_str = ""
+      !   do iter = 1, iterations
+      !     if (iter .gt. 1) times_str = trim(times_str)//","
+      !     write(time_str, '(F12.6)') fwd_pack_times(iter)
+      !     times_str = trim(times_str)//trim(time_str)
+      !   end do
+      !   call log_notice("test_MxN_comm RESULT: FWD rank="//to_str(world_rank)// &
+      !                   " pack_s("//to_str(iterations)//")=["//trim(times_str)//"]")
+      ! end if
 
       deallocate(send_reqs)
       if (do_2stage_comm) then
@@ -1011,52 +1011,52 @@ contains
       call log_notice("test_MxN_comm RESULT: NN rank="//to_str(world_rank)// &
                       " irecv_waitall_s("//to_str(iterations)//")=["//trim(times_str)//"]")
 
-      if (do_2stage_comm) then
-        times_str = ""
-        do iter = 1, iterations
-          if (iter .gt. 1) times_str = trim(times_str)//","
-          write(time_str, '(F12.6)') nn_unpack_times(iter)
-          times_str = trim(times_str)//trim(time_str)
-        end do
-        call log_notice("test_MxN_comm RESULT: NN rank="//to_str(world_rank)// &
-                        " unpack_s("//to_str(iterations)//")=["//trim(times_str)//"]")
+      ! if (do_2stage_comm) then
+      !   times_str = ""
+      !   do iter = 1, iterations
+      !     if (iter .gt. 1) times_str = trim(times_str)//","
+      !     write(time_str, '(F12.6)') nn_unpack_times(iter)
+      !     times_str = trim(times_str)//trim(time_str)
+      !   end do
+      !   call log_notice("test_MxN_comm RESULT: NN rank="//to_str(world_rank)// &
+      !                   " unpack_s("//to_str(iterations)//")=["//trim(times_str)//"]")
 
-        times_str = ""
-        do iter = 1, iterations
-          if (iter .gt. 1) times_str = trim(times_str)//","
-          write(time_str, '(F12.6)') nn_lookup_times(iter)
-          times_str = trim(times_str)//trim(time_str)
-        end do
-        call log_notice("test_MxN_comm RESULT: NN rank="//to_str(world_rank)// &
-                        " unpack_lookup_s("//to_str(iterations)//")=["//trim(times_str)//"]")
+      !   times_str = ""
+      !   do iter = 1, iterations
+      !     if (iter .gt. 1) times_str = trim(times_str)//","
+      !     write(time_str, '(F12.6)') nn_lookup_times(iter)
+      !     times_str = trim(times_str)//trim(time_str)
+      !   end do
+      !   call log_notice("test_MxN_comm RESULT: NN rank="//to_str(world_rank)// &
+      !                   " unpack_lookup_s("//to_str(iterations)//")=["//trim(times_str)//"]")
 
-        times_str = ""
-        do iter = 1, iterations
-          if (iter .gt. 1) times_str = trim(times_str)//","
-          write(time_str, '(F12.6)') nn_copy_times(iter)
-          times_str = trim(times_str)//trim(time_str)
-        end do
-        call log_notice("test_MxN_comm RESULT: NN rank="//to_str(world_rank)// &
-                        " unpack_copy_s("//to_str(iterations)//")=["//trim(times_str)//"]")
+      !   times_str = ""
+      !   do iter = 1, iterations
+      !     if (iter .gt. 1) times_str = trim(times_str)//","
+      !     write(time_str, '(F12.6)') nn_copy_times(iter)
+      !     times_str = trim(times_str)//trim(time_str)
+      !   end do
+      !   call log_notice("test_MxN_comm RESULT: NN rank="//to_str(world_rank)// &
+      !                   " unpack_copy_s("//to_str(iterations)//")=["//trim(times_str)//"]")
 
-        ! Report copy data size and bandwidth
-        call log_notice("test_MxN_comm RESULT: NN rank="//to_str(world_rank)// &
-                        " unpack_copy_bytes="//to_str(nn_recv_total_size * 8)// &
-                        " ("//to_str(nn_recv_total_size * 8 / 1024 / 1024)//" MB)")
+      !   ! Report copy data size and bandwidth
+      !   call log_notice("test_MxN_comm RESULT: NN rank="//to_str(world_rank)// &
+      !                   " unpack_copy_bytes="//to_str(nn_recv_total_size * 8)// &
+      !                   " ("//to_str(nn_recv_total_size * 8 / 1024 / 1024)//" MB)")
 
-        times_str = ""
-        do iter = 1, iterations
-          if (iter .gt. 1) times_str = trim(times_str)//","
-          if (nn_copy_times(iter) > 0.0_8) then
-            write(time_str, '(F12.3)') dble(nn_recv_total_size * 8) / nn_copy_times(iter) / 1024.0_8 / 1024.0_8 / 1024.0_8
-          else
-            write(time_str, '(A12)') "N/A"
-          end if
-          times_str = trim(times_str)//trim(time_str)
-        end do
-        call log_notice("test_MxN_comm RESULT: NN rank="//to_str(world_rank)// &
-                        " unpack_copy_GBps("//to_str(iterations)//")=["//trim(times_str)//"]")
-      end if
+      !   times_str = ""
+      !   do iter = 1, iterations
+      !     if (iter .gt. 1) times_str = trim(times_str)//","
+      !     if (nn_copy_times(iter) > 0.0_8) then
+      !       write(time_str, '(F12.3)') dble(nn_recv_total_size * 8) / nn_copy_times(iter) / 1024.0_8 / 1024.0_8 / 1024.0_8
+      !     else
+      !       write(time_str, '(A12)') "N/A"
+      !     end if
+      !     times_str = trim(times_str)//trim(time_str)
+      !   end do
+      !   call log_notice("test_MxN_comm RESULT: NN rank="//to_str(world_rank)// &
+      !                   " unpack_copy_GBps("//to_str(iterations)//")=["//trim(times_str)//"]")
+      ! end if
 
       do da_idx = 1, da_size
         deallocate(recv_bufs(da_idx)%buf)
