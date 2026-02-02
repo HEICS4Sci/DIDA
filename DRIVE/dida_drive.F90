@@ -13,6 +13,20 @@ program dida
 
   implicit none
 
+  ! ============================================================
+  ! 派生类型：存储peer的重叠信息
+  ! ============================================================
+  type peer_overlap_t
+    integer :: peer_rank            ! peer进程的world rank
+    integer :: peer_color           ! peer进程的color (DA_Color或NN_Color)
+    integer :: overlap_xst          ! 重叠区域经度起点
+    integer :: overlap_xed          ! 重叠区域经度终点
+    integer :: overlap_yst          ! 重叠区域纬度起点
+    integer :: overlap_yed          ! 重叠区域纬度终点
+    integer :: overlap_memst        ! 重叠区域集合成员起点
+    integer :: overlap_memed        ! 重叠区域集合成员终点
+  end type peer_overlap_t
+
   integer :: i, ierr
   integer :: env_status
   character(len=16) :: test_env
@@ -55,6 +69,14 @@ program dida
       call log_print_master("BEGIN: test_MxN_comm test_env="//trim(test_env))
       call test_MxN_comm()
       call log_print_master("END: test_MxN_comm. Directly exit program.")
+      call MPI_Barrier(MPI_COMM_WORLD, ierr)
+      call MPI_Finalize(ierr)
+      stop
+    end if
+    if (trim(test_env) .eq. "overlap") then
+      call log_print_master("BEGIN: Test test_env="//trim(test_env))
+      call test_grid_overlap()
+      call log_print_master("END: Test Directly exit program.")
       call MPI_Barrier(MPI_COMM_WORLD, ierr)
       call MPI_Finalize(ierr)
       stop
@@ -139,6 +161,417 @@ program dida
   call MPI_Finalize(ierr)
 
 contains
+
+  ! ============================================================
+  ! 主子程序：计算LETKF(DA)和AI(NN)的网格重叠
+  ! 通过MPI_Allgather收集所有进程的区域信息，然后计算与不同color进程的重叠
+  ! 重叠条件：lon、lat、member三个维度都必须有交集
+  ! ============================================================
+  subroutine calc_letkf_ai_grid_overlap(mpi_comm, my_color, &
+                                        my_xst, my_xed, my_yst, my_yed, my_memst, my_memed, &
+                                        num_peers, my_peers)
+    implicit none
+    integer, intent(in) :: mpi_comm            ! MPI通信域 (通常是MPI_COMM_WORLD)
+    integer, intent(in) :: my_color            ! 本进程的color (DA_Color或NN_Color)
+    integer, intent(in) :: my_xst, my_xed      ! 本进程负责的经度范围
+    integer, intent(in) :: my_yst, my_yed      ! 本进程负责的纬度范围
+    integer, intent(in) :: my_memst, my_memed  ! 本进程负责的集合成员范围
+    integer, intent(out) :: num_peers          ! 输出：peer数量
+    type(peer_overlap_t), allocatable, intent(out) :: my_peers(:)  ! 输出：peer数组
+    integer, parameter :: GATHER_SIZE = 7
+    integer :: my_data(GATHER_SIZE)
+    integer, allocatable :: all_data(:)
+    integer :: world_rank, world_size, ierr
+    integer :: i, count
+    integer :: peer_rank, peer_color
+    integer :: peer_xst, peer_xed, peer_yst, peer_yed
+    integer :: peer_mem_st, peer_mem_ed
+
+    call MPI_Comm_rank(mpi_comm, world_rank, ierr)
+    call MPI_Comm_size(mpi_comm, world_size, ierr)
+
+    my_data(1) = my_color
+    my_data(2) = my_xst
+    my_data(3) = my_xed
+    my_data(4) = my_yst
+    my_data(5) = my_yed
+    my_data(6) = my_memst
+    my_data(7) = my_memed
+    allocate(all_data(world_size * GATHER_SIZE))
+    call MPI_Allgather(my_data, GATHER_SIZE, MPI_INTEGER, &
+                       all_data, GATHER_SIZE, MPI_INTEGER, &
+                       mpi_comm, ierr)
+
+    ! 第一遍：统计有多少个peer与自己有重叠 (color不同且三维都有交集)
+    count = 0
+    do i = 0, world_size - 1
+      peer_color = all_data(i * GATHER_SIZE + 1)
+      if (peer_color /= my_color) then
+        peer_xst = all_data(i * GATHER_SIZE + 2)
+        peer_xed = all_data(i * GATHER_SIZE + 3)
+        peer_yst = all_data(i * GATHER_SIZE + 4)
+        peer_yed = all_data(i * GATHER_SIZE + 5)
+        peer_mem_st = all_data(i * GATHER_SIZE + 6)
+        peer_mem_ed = all_data(i * GATHER_SIZE + 7)
+        if (my_xst <= peer_xed .and. my_xed >= peer_xst .and. &
+            my_yst <= peer_yed .and. my_yed >= peer_yst .and. &
+            my_memst <= peer_mem_ed .and. my_memed >= peer_mem_st) then
+          count = count + 1
+        end if
+      end if
+    end do
+    num_peers = count
+
+    ! 第二遍：填充peer信息
+    allocate(my_peers(num_peers))
+    count = 0
+    do i = 0, world_size - 1
+      peer_rank = i
+      peer_color = all_data(i * GATHER_SIZE + 1)
+      if (peer_color /= my_color) then
+        peer_xst = all_data(i * GATHER_SIZE + 2)
+        peer_xed = all_data(i * GATHER_SIZE + 3)
+        peer_yst = all_data(i * GATHER_SIZE + 4)
+        peer_yed = all_data(i * GATHER_SIZE + 5)
+        peer_mem_st = all_data(i * GATHER_SIZE + 6)
+        peer_mem_ed = all_data(i * GATHER_SIZE + 7)
+        if (my_xst <= peer_xed .and. my_xed >= peer_xst .and. &
+            my_yst <= peer_yed .and. my_yed >= peer_yst .and. &
+            my_memst <= peer_mem_ed .and. my_memed >= peer_mem_st) then
+          count = count + 1
+          my_peers(count)%peer_rank = peer_rank
+          my_peers(count)%peer_color = peer_color
+          my_peers(count)%overlap_xst = max(my_xst, peer_xst)
+          my_peers(count)%overlap_xed = min(my_xed, peer_xed)
+          my_peers(count)%overlap_yst = max(my_yst, peer_yst)
+          my_peers(count)%overlap_yed = min(my_yed, peer_yed)
+          my_peers(count)%overlap_memst = max(my_memst, peer_mem_st)
+          my_peers(count)%overlap_memed = min(my_memed, peer_mem_ed)
+        end if
+      end if
+    end do
+
+    deallocate(all_data)
+
+  end subroutine calc_letkf_ai_grid_overlap
+
+  subroutine test_grid_overlap()
+    implicit none
+    ! MPI相关变量
+    integer :: world_rank, world_size, ierr
+    integer :: my_color
+    integer :: i, da_size, nn_size, da_idx, nn_idx
+    integer, allocatable :: da_ranks(:), nn_ranks(:)
+    logical :: is_da, is_nn
+    integer :: my_da_rank, my_nn_rank  ! 在各自组内的rank (0-based)
+
+    ! 网格分解变量
+    integer :: dims(2), coords(2)
+    integer :: x_sec, x_res, y_sec, y_res
+    integer :: xst_l, xed_l, yst_l, yed_l
+
+    ! NN模式相关变量
+    integer :: nn_mode  ! 1=一推一, 2=一推多, 3=多推一
+    integer :: nn_per_member      ! 多推一模式：每个member有多少个NN进程
+    integer :: mem_per_nn         ! 一推多模式：每个NN进程负责多少个member
+    integer :: my_member_group    ! 多推一模式：本进程属于哪个member组 (0-based)
+    integer :: my_rank_in_group   ! 多推一模式：本进程在member组内的rank (0-based)
+    integer :: nn_dims(2), nn_coords(2)  ! NN进程的2D网格分解
+
+    ! overlap计算输入
+    integer :: my_xst, my_xed, my_yst, my_yed
+    integer :: my_memst, my_memed
+
+    ! 本地数据维度
+    integer :: my_nx, my_ny, my_nlev, my_nmem
+
+    ! 数据数组
+    ! DA (LETKF) 格式: (mem, lev, lat, lon)
+    ! NN 格式: (lon, lat, lev, mem)
+    integer(8), allocatable :: da_data(:,:,:,:)  ! (mem, lev, lat, lon)
+    integer(8), allocatable :: nn_data(:,:,:,:)  ! (lon, lat, lev, mem)
+
+    ! overlap计算输出
+    integer :: num_peers
+    type(peer_overlap_t), allocatable :: my_peers(:)
+
+    ! ============================================================
+    ! 1. 获取MPI基本信息
+    ! ============================================================
+    call MPI_Barrier(MPI_COMM_WORLD, ierr)
+    call MPI_Comm_rank(MPI_COMM_WORLD, world_rank, ierr)
+    call MPI_Comm_size(MPI_COMM_WORLD, world_size, ierr)
+
+    ! ============================================================
+    ! 2. 检查atm_gcolor是否初始化
+    ! ============================================================
+    if (.not. allocated(atm_gcolor)) then
+      if (world_rank .eq. 0) then
+        call log_error("test_grid_overlap: atm_gcolor not initialized")
+      end if
+      return
+    end if
+
+    ! ============================================================
+    ! 3. 确定本进程的color和角色
+    ! ============================================================
+    my_color = atm_gcolor(world_rank)
+    is_da = (my_color .eq. DA_Color)
+    is_nn = (my_color .eq. NN_Color)
+
+    if (.not. is_da .and. .not. is_nn) then
+      call log_notice("test_grid_overlap: process is neither DA nor NN, skipping")
+      return
+    end if
+
+    ! ============================================================
+    ! 4. 统计DA和NN进程数，构建rank数组
+    ! ============================================================
+    da_size = 0
+    nn_size = 0
+    do i = 0, world_size - 1
+      if (atm_gcolor(i) .eq. DA_Color) da_size = da_size + 1
+      if (atm_gcolor(i) .eq. NN_Color) nn_size = nn_size + 1
+    end do
+
+    if (da_size .eq. 0 .or. nn_size .eq. 0) then
+      if (world_rank .eq. 0) then
+        call log_error("test_grid_overlap: DA or NN size is zero")
+      end if
+      return
+    end if
+
+    allocate(da_ranks(da_size))
+    allocate(nn_ranks(nn_size))
+    da_idx = 0
+    nn_idx = 0
+    do i = 0, world_size - 1
+      if (atm_gcolor(i) .eq. DA_Color) then
+        da_idx = da_idx + 1
+        da_ranks(da_idx) = i
+      end if
+      if (atm_gcolor(i) .eq. NN_Color) then
+        nn_idx = nn_idx + 1
+        nn_ranks(nn_idx) = i
+      end if
+    end do
+
+    ! 计算本进程在各自组内的rank (0-based)
+    my_da_rank = -1
+    my_nn_rank = -1
+    if (is_da) then
+      do i = 1, da_size
+        if (da_ranks(i) .eq. world_rank) then
+          my_da_rank = i - 1  ! 转为0-based
+          exit
+        end if
+      end do
+    end if
+    if (is_nn) then
+      do i = 1, nn_size
+        if (nn_ranks(i) .eq. world_rank) then
+          my_nn_rank = i - 1  ! 转为0-based
+          exit
+        end if
+      end do
+    end if
+
+    ! ============================================================
+    ! 5. DA进程：计算2D网格分块
+    ! ============================================================
+    if (is_da) then
+      dims(1) = 0
+      dims(2) = 0
+      call MPI_Dims_create(da_size, 2, dims, ierr)
+
+      coords(1) = my_da_rank / dims(2)
+      coords(2) = mod(my_da_rank, dims(2))
+
+      x_sec = num_lon / dims(1)
+      x_res = mod(num_lon, dims(1))
+      y_sec = num_lat / dims(2)
+      y_res = mod(num_lat, dims(2))
+
+      if (coords(1) < x_res) then
+        xst_l = coords(1) * (x_sec + 1) + 1
+        xed_l = xst_l + x_sec
+      else
+        xst_l = coords(1) * x_sec + x_res + 1
+        xed_l = xst_l + x_sec - 1
+      end if
+
+      if (coords(2) < y_res) then
+        yst_l = coords(2) * (y_sec + 1) + 1
+        yed_l = yst_l + y_sec
+      else
+        yst_l = coords(2) * y_sec + y_res + 1
+        yed_l = yst_l + y_sec - 1
+      end if
+    end if
+
+    ! ============================================================
+    ! 6. 设置本进程的数据范围
+    ! ============================================================
+    if (is_da) then
+      ! DA进程: 部分经纬度，所有成员
+      my_xst = xst_l
+      my_xed = xed_l
+      my_yst = yst_l
+      my_yed = yed_l
+      my_memst = 1
+      my_memed = svr_ensemble
+    else if (is_nn) then
+      ! 判断NN模式
+      if (nn_size == svr_ensemble) then
+        nn_mode = 1  ! 一推一
+      else if (nn_size < svr_ensemble) then
+        nn_mode = 2  ! 一推多
+      else
+        nn_mode = 3  ! 多推一
+      end if
+
+      if (nn_mode == 1) then
+        ! ============================================================
+        ! 一推一模式: 每个NN进程负责1个member的整场
+        ! ============================================================
+        my_xst = 1
+        my_xed = num_lon
+        my_yst = 1
+        my_yed = num_lat
+        my_memst = my_nn_rank + 1
+        my_memed = my_nn_rank + 1
+
+      else if (nn_mode == 2) then
+        ! ============================================================
+        ! 一推多模式: 每个NN进程负责多个member的整场
+        ! ============================================================
+        my_xst = 1
+        my_xed = num_lon
+        my_yst = 1
+        my_yed = num_lat
+        mem_per_nn = svr_ensemble / nn_size
+        my_memst = mem_per_nn * my_nn_rank + 1
+        my_memed = mem_per_nn * (my_nn_rank + 1)
+        ! 最后一个进程处理余数
+        if (my_nn_rank == nn_size - 1) then
+          my_memed = svr_ensemble
+        end if
+
+      else  ! nn_mode == 3
+        ! ============================================================
+        ! 多推一模式: 多个NN进程负责1个member的部分经纬度
+        ! ============================================================
+        nn_per_member = nn_size / svr_ensemble
+        my_member_group = my_nn_rank / nn_per_member      ! 属于哪个member (0-based)
+        my_rank_in_group = mod(my_nn_rank, nn_per_member) ! 在member组内的rank (0-based)
+
+        ! 使用MPI_Dims_create对每个member组的NN进程进行2D分解
+        nn_dims(1) = 0
+        nn_dims(2) = 0
+        call MPI_Dims_create(nn_per_member, 2, nn_dims, ierr)
+
+        nn_coords(1) = my_rank_in_group / nn_dims(2)
+        nn_coords(2) = mod(my_rank_in_group, nn_dims(2))
+
+        x_sec = num_lon / nn_dims(1)
+        x_res = mod(num_lon, nn_dims(1))
+        y_sec = num_lat / nn_dims(2)
+        y_res = mod(num_lat, nn_dims(2))
+
+        if (nn_coords(1) < x_res) then
+          my_xst = nn_coords(1) * (x_sec + 1) + 1
+          my_xed = my_xst + x_sec
+        else
+          my_xst = nn_coords(1) * x_sec + x_res + 1
+          my_xed = my_xst + x_sec - 1
+        end if
+
+        if (nn_coords(2) < y_res) then
+          my_yst = nn_coords(2) * (y_sec + 1) + 1
+          my_yed = my_yst + y_sec
+        else
+          my_yst = nn_coords(2) * y_sec + y_res + 1
+          my_yed = my_yst + y_sec - 1
+        end if
+
+        ! 每个NN进程只负责1个member
+        my_memst = my_member_group + 1
+        my_memed = my_member_group + 1
+
+        ! 处理nn_size不能被svr_ensemble整除的情况（最后几个进程分给最后一个member）
+        if (my_nn_rank >= nn_per_member * svr_ensemble) then
+          my_memst = svr_ensemble
+          my_memed = svr_ensemble
+        end if
+      end if
+
+      call log_notice("test_grid_overlap: NN mode="//to_str(nn_mode)// &
+                      " (1=one-to-one, 2=one-to-many, 3=many-to-one)")
+    end if
+
+    ! ============================================================
+    ! 7. 计算本地数据维度并创建数据数组
+    ! ============================================================
+    my_nx = my_xed - my_xst + 1
+    my_ny = my_yed - my_yst + 1
+    my_nlev = num_lev
+    my_nmem = my_memed - my_memst + 1
+
+    if (is_da) then
+      ! DA (LETKF) 数据格式: (mem, lev, lat, lon)
+      allocate(da_data(my_nmem, my_nlev, my_ny, my_nx))
+      da_data = 0
+      call log_notice("test_grid_overlap: DA data allocated, shape=("// &
+                      to_str(my_nmem)//","//to_str(my_nlev)//","// &
+                      to_str(my_ny)//","//to_str(my_nx)//") = "// &
+                      to_str(my_nmem * my_nlev * my_ny * my_nx)//" elements")
+    else if (is_nn) then
+      ! NN 数据格式: (lon, lat, lev, mem)
+      allocate(nn_data(my_nx, my_ny, my_nlev, my_nmem))
+      nn_data = 0
+      call log_notice("test_grid_overlap: NN data allocated, shape=("// &
+                      to_str(my_nx)//","//to_str(my_ny)//","// &
+                      to_str(my_nlev)//","//to_str(my_nmem)//") = "// &
+                      to_str(my_nx * my_ny * my_nlev * my_nmem)//" elements")
+    end if
+
+    ! ============================================================
+    ! 8. 调用overlap计算函数
+    ! ============================================================
+    call calc_letkf_ai_grid_overlap(MPI_COMM_WORLD, my_color, &
+                                    my_xst, my_xed, my_yst, my_yed, &
+                                    my_memst, my_memed, &
+                                    num_peers, my_peers)
+
+    ! ============================================================
+    ! 9. 打印结果
+    ! ============================================================
+    call log_notice("test_grid_overlap: my_range lon["//to_str(my_xst)//":"//to_str(my_xed)//"]"// &
+                    " lat["//to_str(my_yst)//":"//to_str(my_yed)//"]"// &
+                    " mem["//to_str(my_memst)//":"//to_str(my_memed)//"]"// &
+                    " num_peers="//to_str(num_peers))
+    do i = 1, num_peers
+      call log_notice("  peer["//to_str(i)//"]: rank="//to_str(my_peers(i)%peer_rank)// &
+                      " color="//to_str(my_peers(i)%peer_color)// &
+                      " overlap_lon["//to_str(my_peers(i)%overlap_xst)//":"//to_str(my_peers(i)%overlap_xed)//"]"// &
+                      " overlap_lat["//to_str(my_peers(i)%overlap_yst)//":"//to_str(my_peers(i)%overlap_yed)//"]"// &
+                      " overlap_mem["//to_str(my_peers(i)%overlap_memst)//":"//to_str(my_peers(i)%overlap_memed)//"]")
+    end do
+
+    call MPI_Barrier(MPI_COMM_WORLD, ierr)
+    call MPI_Barrier(MPI_COMM_WORLD, ierr)
+    call log_print_master("END: test_grid_overlap")
+    ! ============================================================
+    ! 10. 清理
+    ! ============================================================
+    if (allocated(my_peers)) deallocate(my_peers)
+    if (allocated(da_ranks)) deallocate(da_ranks)
+    if (allocated(nn_ranks)) deallocate(nn_ranks)
+    if (allocated(da_data)) deallocate(da_data)
+    if (allocated(nn_data)) deallocate(nn_data)
+
+  end subroutine test_grid_overlap
+
   subroutine test_MxN_comm()
     implicit none
 
