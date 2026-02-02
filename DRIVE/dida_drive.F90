@@ -170,7 +170,10 @@ contains
     type(recv_buf_t), allocatable :: recv_bufs(:)
     integer :: iter, iterations
     real(8), allocatable :: send_times(:), recv_times(:)
-    real(8) :: t0, t1
+    real(8), allocatable :: fwd_stage1_times(:), fwd_stage2_times(:), fwd_pack_times(:)
+    real(8), allocatable :: nn_unpack_times(:), nn_lookup_times(:), nn_copy_times(:)
+    real(8) :: t0, t1, t_fwd0, t_fwd1, t_fwd2, t_pack0, t_pack1, t_unpack0, t_unpack1
+    real(8) :: t_lookup0, t_lookup1, t_copy0, t_copy1, t_lookup_acc, t_copy_acc
     real(8) :: last_report, now, report_interval
     character(len=4096) :: times_str
     integer :: k, check1, check2, check3, err_count
@@ -368,10 +371,21 @@ contains
     iterations = 7
     allocate(send_times(iterations))
     allocate(recv_times(iterations))
+    allocate(fwd_stage1_times(iterations))
+    allocate(fwd_stage2_times(iterations))
+    allocate(fwd_pack_times(iterations))
+    allocate(nn_unpack_times(iterations))
+    allocate(nn_lookup_times(iterations))
+    allocate(nn_copy_times(iterations))
     send_times = -1.0_8
     recv_times = -1.0_8
+    fwd_stage1_times = -1.0_8
+    fwd_stage2_times = -1.0_8
+    fwd_pack_times = -1.0_8
+    nn_unpack_times = -1.0_8
+    nn_lookup_times = -1.0_8
+    nn_copy_times = -1.0_8
 
-    call log_notice("HAHA 0.0.0")
     if (is_da) then
       call log_notice("test_MxN_comm: DA setup msg_count="//to_str(da_msg_count)//" to NN ranks="//to_str(nn_size))
       allocate(send_reqs(nn_size))
@@ -427,10 +441,10 @@ contains
         if (world_rank == 17) then
           call log_notice("[DEBUG] my_da_local_idx="//to_str(my_da_local_idx)// &
                           ", group_idx="//to_str(group_idx)//", group_size="//to_str(group_size))
-          do nn_idx = 1, nn_size
-            call log_notice("[DEBUG] msg to NN "//to_str(nn_ranks(nn_idx))// &
-                            " -> forwarder DA "//to_str(send_forwarders(nn_idx)))
-          end do
+          ! do nn_idx = 1, nn_size
+          !   call log_notice("[DEBUG] msg to NN "//to_str(nn_ranks(nn_idx))// &
+          !                   " -> forwarder DA "//to_str(send_forwarders(nn_idx)))
+          ! end do
         end if
 
         ! --- Phase 3: Stage 1 description distribution (DA -> forwarder) ---
@@ -508,14 +522,14 @@ contains
           call log_notice("[DEBUG] DA rank 0 as forwarder: will forward "// &
                           to_str(my_n_stage1_recv)//" messages, total_size="// &
                           to_str(fwd_buf_total_size))
-          do i = 1, my_n_stage1_recv
-            call log_notice("[DEBUG] DA rank 0 forwards: payload_count="// &
-                            to_str(stage1_recv_desc(1, i))// &
-                            ", src_da="//to_str(stage1_recv_desc(2, i))// &
-                            ", fwd="//to_str(stage1_recv_desc(3, i))// &
-                            " -> dst_nn="//to_str(stage1_recv_desc(4, i))// &
-                            ", offset="//to_str(fwd_buf_offsets(i)))
-          end do
+          ! do i = 1, my_n_stage1_recv
+          !   call log_notice("[DEBUG] DA rank 0 forwards: payload_count="// &
+          !                   to_str(stage1_recv_desc(1, i))// &
+          !                   ", src_da="//to_str(stage1_recv_desc(2, i))// &
+          !                   ", fwd="//to_str(stage1_recv_desc(3, i))// &
+          !                   " -> dst_nn="//to_str(stage1_recv_desc(4, i))// &
+          !                   ", offset="//to_str(fwd_buf_offsets(i)))
+          ! end do
         end if
 
         ! --- Phase 4: Stage 2 description construction (forwarder -> NN) ---
@@ -593,14 +607,14 @@ contains
           call log_notice("[DEBUG] NN rank "//to_str(world_rank)// &
                           " (first NN): received "//to_str(n_stage2_recv)// &
                           " descriptions, total_size="//to_str(nn_recv_total_size))
-          do i = 1, n_stage2_recv
-            call log_notice("[DEBUG] NN rank "//to_str(world_rank)// &
-                            " receives: payload_count="//to_str(stage2_recv_desc(1, i))// &
-                            ", src_da="//to_str(stage2_recv_desc(2, i))// &
-                            ", fwd="//to_str(stage2_recv_desc(3, i))// &
-                            " -> dst_nn="//to_str(stage2_recv_desc(4, i))// &
-                            ", offset="//to_str(nn_recv_offsets(i)))
-          end do
+          ! do i = 1, n_stage2_recv
+          !   call log_notice("[DEBUG] NN rank "//to_str(world_rank)// &
+          !                   " receives: payload_count="//to_str(stage2_recv_desc(1, i))// &
+          !                   ", src_da="//to_str(stage2_recv_desc(2, i))// &
+          !                   ", fwd="//to_str(stage2_recv_desc(3, i))// &
+          !                   " -> dst_nn="//to_str(stage2_recv_desc(4, i))// &
+          !                   ", offset="//to_str(nn_recv_offsets(i)))
+          ! end do
         end if
       end if
 
@@ -672,11 +686,11 @@ contains
         ! DEBUG: Print aggregation plan
         if (world_rank == 0) then
           call log_notice("[DEBUG] Forwarder rank 0: n_unique_dst_nn="//to_str(n_unique_dst_nn))
-          do i = 1, n_unique_dst_nn
-            call log_notice("[DEBUG] Forwarder rank 0: agg["//to_str(i)//"]: dst_nn="// &
-                            to_str(agg_dst_nn(i))//", count="//to_str(agg_count(i))// &
-                            ", offset="//to_str(agg_offset(i)))
-          end do
+          ! do i = 1, n_unique_dst_nn
+          !   call log_notice("[DEBUG] Forwarder rank 0: agg["//to_str(i)//"]: dst_nn="// &
+          !                   to_str(agg_dst_nn(i))//", count="//to_str(agg_count(i))// &
+          !                   ", offset="//to_str(agg_offset(i)))
+          ! end do
         end if
       end if
 
@@ -723,11 +737,11 @@ contains
         ! DEBUG: Print NN receive plan
         if (my_nn_local_idx == 1) then
           call log_notice("[DEBUG] NN rank "//to_str(world_rank)//": n_fwd_for_nn="//to_str(n_fwd_for_nn))
-          do i = 1, n_fwd_for_nn
-            call log_notice("[DEBUG] NN rank "//to_str(world_rank)//": fwd["//to_str(i)//"]: src_fwd="// &
-                            to_str(nn_fwd_ranks(i))//", count="//to_str(nn_fwd_counts(i))// &
-                            ", offset="//to_str(nn_fwd_offsets(i)))
-          end do
+          ! do i = 1, n_fwd_for_nn
+          !   call log_notice("[DEBUG] NN rank "//to_str(world_rank)//": fwd["//to_str(i)//"]: src_fwd="// &
+          !                   to_str(nn_fwd_ranks(i))//", count="//to_str(nn_fwd_counts(i))// &
+          !                   ", offset="//to_str(nn_fwd_offsets(i)))
+          ! end do
         end if
       end if
     end if
@@ -773,6 +787,8 @@ contains
 
           ! If I'm a forwarder, receive from DAs and forward to NNs
           if (my_n_stage1_recv > 0) then
+            t_fwd0 = MPI_Wtime()
+
             ! Post receives for all incoming payloads into fwd_buf
             do i = 1, my_n_stage1_recv
               call MPI_Irecv(fwd_buf(fwd_buf_offsets(i)+1), stage1_recv_desc(1, i), MPI_INTEGER8, &
@@ -782,8 +798,12 @@ contains
             ! Wait for all receives to complete
             call MPI_Waitall(my_n_stage1_recv, fwd_recv_reqs, MPI_STATUSES_IGNORE, ierr)
 
+            t_fwd1 = MPI_Wtime()
+            fwd_stage1_times(iter) = t_fwd1 - t_fwd0
+
             ! Pack from fwd_buf to agg_buf: group by dst_nn
             ! Reset bucket write positions
+            t_pack0 = MPI_Wtime()
             bucket_pos = 0
             do i = 1, my_n_stage1_recv
               j = seg_to_agg(i)  ! which bucket this segment belongs to
@@ -794,6 +814,8 @@ contains
                         fwd_buf_offsets(i) + stage1_recv_desc(1, i))
               bucket_pos(j) = bucket_pos(j) + stage1_recv_desc(1, i)
             end do
+            t_pack1 = MPI_Wtime()
+            fwd_pack_times(iter) = t_pack1 - t_pack0
 
             ! Stage 2: Forward aggregated payloads to NNs from agg_buf
             ! Each aggregated group is sent as one message
@@ -804,6 +826,9 @@ contains
 
             ! Wait for all sends to complete
             call MPI_Waitall(n_unique_dst_nn, fwd_send_reqs, MPI_STATUSES_IGNORE, ierr)
+
+            t_fwd2 = MPI_Wtime()
+            fwd_stage2_times(iter) = t_fwd2 - t_fwd1
           end if
 
           ! Wait for my stage1 sends to complete
@@ -839,15 +864,32 @@ contains
           ! Unpack nn_agg_buf to recv_bufs (per-DA layout)
           ! stage2_recv_desc is sorted by (fwd, src_da), so we need to find offset in nn_agg_buf
           ! and copy to recv_bufs(da_idx)%buf
+          t_unpack0 = MPI_Wtime()
+          t_lookup_acc = 0.0_8
+          t_copy_acc = 0.0_8
+          !$omp parallel do private(i, da_idx, t_lookup0, t_lookup1, t_copy0, t_copy1) &
+          !$omp reduction(+:t_lookup_acc, t_copy_acc)
           do i = 1, n_stage2_recv
             ! Find which da_idx this desc corresponds to
+            t_lookup0 = MPI_Wtime()
             do da_idx = 1, da_size
               if (da_ranks(da_idx) == stage2_recv_desc(2, i)) exit
             end do
+            t_lookup1 = MPI_Wtime()
+            t_lookup_acc = t_lookup_acc + (t_lookup1 - t_lookup0)
+
             ! Copy from nn_agg_buf to recv_bufs
+            t_copy0 = MPI_Wtime()
             recv_bufs(da_idx)%buf(1:stage2_recv_desc(1, i)) = &
               nn_agg_buf(nn_recv_offsets(i)+1 : nn_recv_offsets(i)+stage2_recv_desc(1, i))
+            t_copy1 = MPI_Wtime()
+            t_copy_acc = t_copy_acc + (t_copy1 - t_copy0)
           end do
+          !$omp end parallel do
+          t_unpack1 = MPI_Wtime()
+          nn_unpack_times(iter) = t_unpack1 - t_unpack0
+          nn_lookup_times(iter) = t_lookup_acc
+          nn_copy_times(iter) = t_copy_acc
         end if
         t1 = MPI_Wtime()
         recv_times(iter) = t1 - t0
@@ -895,8 +937,9 @@ contains
         end if
       end if
 
-      call log_notice("Finish iteration="//to_str(iter)//" world_rank="//to_str(world_rank))
+      ! call log_notice("Finish iteration="//to_str(iter)//" world_rank="//to_str(world_rank))
       call MPI_Barrier(MPI_COMM_WORLD, ierr)
+      call log_print_master("All ranks finished iteration="//to_str(iter))
     end do
 
     if (is_da) then
@@ -908,6 +951,37 @@ contains
       end do
       call log_notice("test_MxN_comm RESULT: DA rank="//to_str(world_rank)// &
                       " isend_waitall_s("//to_str(iterations)//")=["//trim(times_str)//"]")
+
+      ! Report forwarder times if this DA is a forwarder
+      if (do_2stage_comm .and. my_n_stage1_recv > 0) then
+        times_str = ""
+        do iter = 1, iterations
+          if (iter .gt. 1) times_str = trim(times_str)//","
+          write(time_str, '(F12.6)') fwd_stage1_times(iter)
+          times_str = trim(times_str)//trim(time_str)
+        end do
+        call log_notice("test_MxN_comm RESULT: FWD rank="//to_str(world_rank)// &
+                        " stage1_recv_s("//to_str(iterations)//")=["//trim(times_str)//"]")
+
+        times_str = ""
+        do iter = 1, iterations
+          if (iter .gt. 1) times_str = trim(times_str)//","
+          write(time_str, '(F12.6)') fwd_stage2_times(iter)
+          times_str = trim(times_str)//trim(time_str)
+        end do
+        call log_notice("test_MxN_comm RESULT: FWD rank="//to_str(world_rank)// &
+                        " stage2_send_s("//to_str(iterations)//")=["//trim(times_str)//"]")
+
+        times_str = ""
+        do iter = 1, iterations
+          if (iter .gt. 1) times_str = trim(times_str)//","
+          write(time_str, '(F12.6)') fwd_pack_times(iter)
+          times_str = trim(times_str)//trim(time_str)
+        end do
+        call log_notice("test_MxN_comm RESULT: FWD rank="//to_str(world_rank)// &
+                        " pack_s("//to_str(iterations)//")=["//trim(times_str)//"]")
+      end if
+
       deallocate(send_reqs)
       if (do_2stage_comm) then
         deallocate(send_forwarders)
@@ -936,6 +1010,54 @@ contains
       end do
       call log_notice("test_MxN_comm RESULT: NN rank="//to_str(world_rank)// &
                       " irecv_waitall_s("//to_str(iterations)//")=["//trim(times_str)//"]")
+
+      if (do_2stage_comm) then
+        times_str = ""
+        do iter = 1, iterations
+          if (iter .gt. 1) times_str = trim(times_str)//","
+          write(time_str, '(F12.6)') nn_unpack_times(iter)
+          times_str = trim(times_str)//trim(time_str)
+        end do
+        call log_notice("test_MxN_comm RESULT: NN rank="//to_str(world_rank)// &
+                        " unpack_s("//to_str(iterations)//")=["//trim(times_str)//"]")
+
+        times_str = ""
+        do iter = 1, iterations
+          if (iter .gt. 1) times_str = trim(times_str)//","
+          write(time_str, '(F12.6)') nn_lookup_times(iter)
+          times_str = trim(times_str)//trim(time_str)
+        end do
+        call log_notice("test_MxN_comm RESULT: NN rank="//to_str(world_rank)// &
+                        " unpack_lookup_s("//to_str(iterations)//")=["//trim(times_str)//"]")
+
+        times_str = ""
+        do iter = 1, iterations
+          if (iter .gt. 1) times_str = trim(times_str)//","
+          write(time_str, '(F12.6)') nn_copy_times(iter)
+          times_str = trim(times_str)//trim(time_str)
+        end do
+        call log_notice("test_MxN_comm RESULT: NN rank="//to_str(world_rank)// &
+                        " unpack_copy_s("//to_str(iterations)//")=["//trim(times_str)//"]")
+
+        ! Report copy data size and bandwidth
+        call log_notice("test_MxN_comm RESULT: NN rank="//to_str(world_rank)// &
+                        " unpack_copy_bytes="//to_str(nn_recv_total_size * 8)// &
+                        " ("//to_str(nn_recv_total_size * 8 / 1024 / 1024)//" MB)")
+
+        times_str = ""
+        do iter = 1, iterations
+          if (iter .gt. 1) times_str = trim(times_str)//","
+          if (nn_copy_times(iter) > 0.0_8) then
+            write(time_str, '(F12.3)') dble(nn_recv_total_size * 8) / nn_copy_times(iter) / 1024.0_8 / 1024.0_8 / 1024.0_8
+          else
+            write(time_str, '(A12)') "N/A"
+          end if
+          times_str = trim(times_str)//trim(time_str)
+        end do
+        call log_notice("test_MxN_comm RESULT: NN rank="//to_str(world_rank)// &
+                        " unpack_copy_GBps("//to_str(iterations)//")=["//trim(times_str)//"]")
+      end if
+
       do da_idx = 1, da_size
         deallocate(recv_bufs(da_idx)%buf)
       end do
@@ -995,6 +1117,12 @@ contains
 
     deallocate(send_times)
     deallocate(recv_times)
+    deallocate(fwd_stage1_times)
+    deallocate(fwd_stage2_times)
+    deallocate(fwd_pack_times)
+    deallocate(nn_unpack_times)
+    deallocate(nn_lookup_times)
+    deallocate(nn_copy_times)
     if (is_nn) then
       deallocate(nn_msg_counts)
     end if
