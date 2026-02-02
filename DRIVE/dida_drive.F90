@@ -146,6 +146,10 @@ contains
       integer(8), allocatable :: buf(:)
     end type recv_buf_t
 
+    type send_buf_t
+      integer(8), allocatable :: buf(:)
+    end type send_buf_t
+
     logical :: do_validate, do_progress_wait, do_2stage_comm
     integer :: MPI_DA_GROUP, MPI_NN_GROUP
     integer :: world_rank, world_size, ierr
@@ -166,7 +170,7 @@ contains
     integer, allocatable :: send_indices(:), recv_indices(:)
     integer, allocatable :: send_statuses(:,:), recv_statuses(:,:)
     logical :: is_da, is_nn
-    integer(8), allocatable :: send_buf(:)
+    type(send_buf_t), allocatable :: send_bufs(:)
     type(recv_buf_t), allocatable :: recv_bufs(:)
     integer :: iter, iterations
     real(8), allocatable :: send_times(:), recv_times(:)
@@ -394,8 +398,11 @@ contains
       end if
       allocate(send_indices(nn_size))
       allocate(send_statuses(MPI_STATUS_SIZE, nn_size))
-      allocate(send_buf(da_msg_count))
-      send_buf = 0_8
+      allocate(send_bufs(nn_size))
+      do nn_idx = 1, nn_size
+        allocate(send_bufs(nn_idx)%buf(da_msg_count))
+        send_bufs(nn_idx)%buf = 0_8
+      end do
     end if
 
     if (do_2stage_comm) then
@@ -755,8 +762,10 @@ contains
       if (is_da) then
         if (do_validate) then
           base_val = int(world_rank, 8) * 1000_8 + int(iter, 8)
-          do k = 1, da_msg_count
-            send_buf(k) = base_val + int(k, 8)
+          do nn_idx = 1, nn_size
+            do k = 1, da_msg_count
+              send_bufs(nn_idx)%buf(k) = base_val + int(k, 8)
+            end do
           end do
         end if
   
@@ -770,7 +779,7 @@ contains
                               " lat_range=["//to_str(yst_l)//","//to_str(yed_l)//"]"// &
                               " to NN rank="//to_str(nn_ranks(nn_idx)))
             end if
-            call MPI_Isend(send_buf, da_msg_count, MPI_INTEGER8, &
+            call MPI_Isend(send_bufs(nn_idx)%buf, da_msg_count, MPI_INTEGER8, &
                           nn_ranks(nn_idx), tag, MPI_COMM_WORLD, send_reqs(nn_idx), ierr)
           end do
           call MPI_Waitall(nn_size, send_reqs, MPI_STATUSES_IGNORE, ierr)
@@ -781,7 +790,7 @@ contains
 
           ! Stage 1: DA sends payload to forwarders
           do nn_idx = 1, nn_size
-            call MPI_Isend(send_buf, da_msg_count, MPI_INTEGER8, &
+            call MPI_Isend(send_bufs(nn_idx)%buf, da_msg_count, MPI_INTEGER8, &
                            send_forwarders(nn_idx), tag_stage1, MPI_COMM_WORLD, send_reqs(nn_idx), ierr)
           end do
 
@@ -999,7 +1008,10 @@ contains
       end if
       deallocate(send_indices)
       deallocate(send_statuses)
-      deallocate(send_buf)
+      do nn_idx = 1, nn_size
+        deallocate(send_bufs(nn_idx)%buf)
+      end do
+      deallocate(send_bufs)
     end if
     if (is_nn) then
       times_str = ""
