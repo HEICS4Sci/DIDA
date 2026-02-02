@@ -14,7 +14,7 @@ program dida
   implicit none
 
   ! ============================================================
-  ! 派生类型：存储peer的重叠信息和MPI subarray类型
+  ! 派生类型：存储peer的网格重叠信息
   ! ============================================================
   type peer_overlap_t
     integer :: peer_rank            ! peer进程的world rank
@@ -25,10 +25,21 @@ program dida
     integer :: overlap_yed          ! 重叠区域纬度终点
     integer :: overlap_memst        ! 重叠区域集合成员起点
     integer :: overlap_memed        ! 重叠区域集合成员终点
+  end type peer_overlap_t
+
+  ! ============================================================
+  ! 派生类型：存储peer的MPI通信描述信息
+  ! ============================================================
+  type peer_comm_desc_t
     ! MPI subarray类型 (用于通信)
     ! 数据格式: (lon, lat, lev, mem) - DA reshape后的格式，与NN格式一致
     integer :: subarray             ! MPI subarray类型，用于发送/接收overlap区域
-  end type peer_overlap_t
+    ! 通信描述信息 (类似stage1_send_desc)
+    integer :: payload_count        ! MPI subarray的元素数量
+    integer :: src_rank             ! 源进程的world rank (发送方)
+    integer :: dst_rank             ! 目标进程的world rank (接收方)
+    integer :: forwarder_rank       ! 转发进程的world rank (-1表示直接通信)
+  end type peer_comm_desc_t
 
   integer :: i, ierr
   integer :: env_status
@@ -173,8 +184,8 @@ contains
   ! ============================================================
   subroutine calc_letkf_ai_grid_overlap(mpi_comm, my_color, &
                                         my_xst, my_xed, my_yst, my_yed, my_memst, my_memed, &
-                                        num_lon, num_lat, num_lev, &
-                                        num_peers, my_peers, verbose)
+                                        num_lon, num_lat, num_lev, mpi_datatype, &
+                                        num_peers, my_peers, my_comm_descs, verbose)
     implicit none
     integer, intent(in) :: mpi_comm            ! MPI通信域 (通常是MPI_COMM_WORLD)
     integer, intent(in) :: my_color            ! 本进程的color (DA_Color或NN_Color)
@@ -184,8 +195,10 @@ contains
     integer, intent(in) :: num_lon             ! 全场经度数
     integer, intent(in) :: num_lat             ! 全场纬度数
     integer, intent(in) :: num_lev             ! 层数
+    integer, intent(in) :: mpi_datatype        ! MPI基本数据类型 (如MPI_INTEGER8, MPI_REAL8等)
     integer, intent(out) :: num_peers          ! 输出：peer数量
-    type(peer_overlap_t), allocatable, intent(out) :: my_peers(:)  ! 输出：peer数组
+    type(peer_overlap_t), allocatable, intent(out) :: my_peers(:)       ! 输出：网格重叠信息数组
+    type(peer_comm_desc_t), allocatable, intent(out) :: my_comm_descs(:) ! 输出：通信描述信息数组
     logical, intent(in), optional :: verbose   ! 可选：是否打印调试信息
 
     integer, parameter :: GATHER_SIZE = 7
@@ -254,6 +267,7 @@ contains
 
     ! 第二遍：填充peer信息并创建MPI subarray
     allocate(my_peers(num_peers))
+    allocate(my_comm_descs(num_peers))
 
     ! 设置完整本地数组大小 (lon, lat, lev, mem)
     array_of_sizes(1) = my_nx
@@ -308,8 +322,23 @@ contains
           ! 创建并提交subarray类型
           call MPI_Type_create_subarray(4, array_of_sizes, array_of_subsizes, &
                                         array_of_starts, MPI_ORDER_FORTRAN, &
-                                        MPI_INTEGER8, my_peers(count)%subarray, ierr)
-          call MPI_Type_commit(my_peers(count)%subarray, ierr)
+                                        mpi_datatype, my_comm_descs(count)%subarray, ierr)
+          call MPI_Type_commit(my_comm_descs(count)%subarray, ierr)
+
+          ! 填充通信描述信息
+          ! payload_count = 子数组元素总数
+          my_comm_descs(count)%payload_count = array_of_subsizes(1) * array_of_subsizes(2) * &
+                                               array_of_subsizes(3) * array_of_subsizes(4)
+          ! src_rank 和 dst_rank 取决于本进程的角色
+          ! DA进程发送数据给NN进程，NN进程从DA进程接收数据
+          if (my_color == DA_Color) then
+            my_comm_descs(count)%src_rank = world_rank   ! DA是发送方
+            my_comm_descs(count)%dst_rank = peer_rank    ! NN是接收方
+          else
+            my_comm_descs(count)%src_rank = peer_rank    ! DA是发送方
+            my_comm_descs(count)%dst_rank = world_rank   ! NN是接收方
+          end if
+          my_comm_descs(count)%forwarder_rank = -1       ! 暂时不使用转发
 
           ! 打印该peer的调试信息
           if (do_print) then
@@ -327,6 +356,10 @@ contains
                             "starts=("// &
                             to_str(array_of_starts(1))//","//to_str(array_of_starts(2))//","// &
                             to_str(array_of_starts(3))//","//to_str(array_of_starts(4))//")")
+            call log_notice("    comm_desc: payload_count="//to_str(my_comm_descs(count)%payload_count)// &
+                            " src_rank="//to_str(my_comm_descs(count)%src_rank)// &
+                            " dst_rank="//to_str(my_comm_descs(count)%dst_rank)// &
+                            " forwarder_rank="//to_str(my_comm_descs(count)%forwarder_rank))
           end if
         end if
       end if
@@ -345,19 +378,19 @@ contains
   end subroutine calc_letkf_ai_grid_overlap
 
   ! ============================================================
-  ! 辅助子程序：释放peer数组中的MPI subarray类型
-  ! 调用者在使用完my_peers后应调用此函数释放资源
+  ! 辅助子程序：释放通信描述数组中的MPI subarray类型
+  ! 调用者在使用完my_comm_descs后应调用此函数释放资源
   ! ============================================================
-  subroutine free_peer_subarrays(num_peers, my_peers)
+  subroutine free_comm_desc_subarrays(num_peers, my_comm_descs)
     implicit none
     integer, intent(in) :: num_peers
-    type(peer_overlap_t), intent(inout) :: my_peers(:)
+    type(peer_comm_desc_t), intent(inout) :: my_comm_descs(:)
     integer :: i, ierr
 
     do i = 1, num_peers
-      call MPI_Type_free(my_peers(i)%subarray, ierr)
+      call MPI_Type_free(my_comm_descs(i)%subarray, ierr)
     end do
-  end subroutine free_peer_subarrays
+  end subroutine free_comm_desc_subarrays
 
   subroutine test_grid_overlap()
     implicit none
@@ -399,6 +432,7 @@ contains
     ! overlap计算输出
     integer :: num_peers
     type(peer_overlap_t), allocatable :: my_peers(:)
+    type(peer_comm_desc_t), allocatable :: my_comm_descs(:)
 
     ! ============================================================
     ! 1. 获取MPI基本信息
@@ -662,8 +696,8 @@ contains
     call calc_letkf_ai_grid_overlap(MPI_COMM_WORLD, my_color, &
                                     my_xst, my_xed, my_yst, my_yed, &
                                     my_memst, my_memed, &
-                                    num_lon, num_lat, num_lev, &
-                                    num_peers, my_peers, verbose=.true.)
+                                    num_lon, num_lat, num_lev, MPI_INTEGER8, &
+                                    num_peers, my_peers, my_comm_descs, verbose=.true.)
 
     call MPI_Barrier(MPI_COMM_WORLD, ierr)
     call MPI_Barrier(MPI_COMM_WORLD, ierr)
@@ -672,11 +706,12 @@ contains
     ! ============================================================
     ! 11. 清理
     ! ============================================================
-    ! 释放MPI subarray类型 (存储在my_peers中)
-    if (allocated(my_peers)) then
-      call free_peer_subarrays(num_peers, my_peers)
-      deallocate(my_peers)
+    ! 释放MPI subarray类型 (存储在my_comm_descs中)
+    if (allocated(my_comm_descs)) then
+      call free_comm_desc_subarrays(num_peers, my_comm_descs)
+      deallocate(my_comm_descs)
     end if
+    if (allocated(my_peers)) deallocate(my_peers)
     if (allocated(da_ranks)) deallocate(da_ranks)
     if (allocated(nn_ranks)) deallocate(nn_ranks)
     if (allocated(da_data)) deallocate(da_data)
