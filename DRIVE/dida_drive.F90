@@ -14,7 +14,7 @@ program dida
   implicit none
 
   ! ============================================================
-  ! 派生类型：存储peer的重叠信息
+  ! 派生类型：存储peer的重叠信息和MPI subarray类型
   ! ============================================================
   type peer_overlap_t
     integer :: peer_rank            ! peer进程的world rank
@@ -25,6 +25,9 @@ program dida
     integer :: overlap_yed          ! 重叠区域纬度终点
     integer :: overlap_memst        ! 重叠区域集合成员起点
     integer :: overlap_memed        ! 重叠区域集合成员终点
+    ! MPI subarray类型 (用于通信)
+    ! 数据格式: (lon, lat, lev, mem) - DA reshape后的格式，与NN格式一致
+    integer :: subarray             ! MPI subarray类型，用于发送/接收overlap区域
   end type peer_overlap_t
 
   integer :: i, ierr
@@ -166,18 +169,25 @@ contains
   ! 主子程序：计算LETKF(DA)和AI(NN)的网格重叠
   ! 通过MPI_Allgather收集所有进程的区域信息，然后计算与不同color进程的重叠
   ! 重叠条件：lon、lat、member三个维度都必须有交集
+  ! 同时为每个peer创建MPI subarray类型用于通信
   ! ============================================================
   subroutine calc_letkf_ai_grid_overlap(mpi_comm, my_color, &
                                         my_xst, my_xed, my_yst, my_yed, my_memst, my_memed, &
-                                        num_peers, my_peers)
+                                        num_lon, num_lat, num_lev, &
+                                        num_peers, my_peers, verbose)
     implicit none
     integer, intent(in) :: mpi_comm            ! MPI通信域 (通常是MPI_COMM_WORLD)
     integer, intent(in) :: my_color            ! 本进程的color (DA_Color或NN_Color)
     integer, intent(in) :: my_xst, my_xed      ! 本进程负责的经度范围
     integer, intent(in) :: my_yst, my_yed      ! 本进程负责的纬度范围
     integer, intent(in) :: my_memst, my_memed  ! 本进程负责的集合成员范围
+    integer, intent(in) :: num_lon             ! 全场经度数
+    integer, intent(in) :: num_lat             ! 全场纬度数
+    integer, intent(in) :: num_lev             ! 层数
     integer, intent(out) :: num_peers          ! 输出：peer数量
     type(peer_overlap_t), allocatable, intent(out) :: my_peers(:)  ! 输出：peer数组
+    logical, intent(in), optional :: verbose   ! 可选：是否打印调试信息
+
     integer, parameter :: GATHER_SIZE = 7
     integer :: my_data(GATHER_SIZE)
     integer, allocatable :: all_data(:)
@@ -186,9 +196,29 @@ contains
     integer :: peer_rank, peer_color
     integer :: peer_xst, peer_xed, peer_yst, peer_yed
     integer :: peer_mem_st, peer_mem_ed
+    logical :: do_print
+
+    ! 本地数组维度 (用于MPI subarray)
+    integer :: my_nx, my_ny, my_nlev, my_nmem
+
+    ! MPI subarray参数
+    ! 数据格式: (lon, lat, lev, mem)
+    integer :: array_of_sizes(4)     ! 完整本地数组各维度大小
+    integer :: array_of_subsizes(4)  ! 子数组各维度大小
+    integer :: array_of_starts(4)    ! 子数组起始位置 (0-based)
+
+    ! 处理可选参数
+    do_print = .false.
+    if (present(verbose)) do_print = verbose
 
     call MPI_Comm_rank(mpi_comm, world_rank, ierr)
     call MPI_Comm_size(mpi_comm, world_size, ierr)
+
+    ! 计算本地数组维度
+    my_nx = my_xed - my_xst + 1
+    my_ny = my_yed - my_yst + 1
+    my_nlev = num_lev
+    my_nmem = my_memed - my_memst + 1
 
     my_data(1) = my_color
     my_data(2) = my_xst
@@ -222,8 +252,15 @@ contains
     end do
     num_peers = count
 
-    ! 第二遍：填充peer信息
+    ! 第二遍：填充peer信息并创建MPI subarray
     allocate(my_peers(num_peers))
+
+    ! 设置完整本地数组大小 (lon, lat, lev, mem)
+    array_of_sizes(1) = my_nx
+    array_of_sizes(2) = my_ny
+    array_of_sizes(3) = my_nlev
+    array_of_sizes(4) = my_nmem
+
     count = 0
     do i = 0, world_size - 1
       peer_rank = i
@@ -247,13 +284,80 @@ contains
           my_peers(count)%overlap_yed = min(my_yed, peer_yed)
           my_peers(count)%overlap_memst = max(my_memst, peer_mem_st)
           my_peers(count)%overlap_memed = min(my_memed, peer_mem_ed)
+
+          ! ============================================================
+          ! 创建MPI subarray类型
+          ! 数据格式: (lon, lat, lev, mem)
+          ! 本地数组的第1个元素对应全局坐标 (my_xst, my_yst, 1, my_memst)
+          ! ============================================================
+
+          ! 子数组大小 = overlap区域大小
+          array_of_subsizes(1) = my_peers(count)%overlap_xed - my_peers(count)%overlap_xst + 1  ! lon
+          array_of_subsizes(2) = my_peers(count)%overlap_yed - my_peers(count)%overlap_yst + 1  ! lat
+          array_of_subsizes(3) = my_nlev                                                         ! lev (全部层)
+          array_of_subsizes(4) = my_peers(count)%overlap_memed - my_peers(count)%overlap_memst + 1  ! mem
+
+          ! 起始位置 (0-based, 全局坐标转本地坐标)
+          ! 本地Fortran索引: local_idx = global_coord - my_start + 1
+          ! MPI starts (0-based): starts = local_idx - 1 = global_coord - my_start
+          array_of_starts(1) = my_peers(count)%overlap_xst - my_xst      ! lon
+          array_of_starts(2) = my_peers(count)%overlap_yst - my_yst      ! lat
+          array_of_starts(3) = 0                                          ! lev (从第1层开始)
+          array_of_starts(4) = my_peers(count)%overlap_memst - my_memst  ! mem
+
+          ! 创建并提交subarray类型
+          call MPI_Type_create_subarray(4, array_of_sizes, array_of_subsizes, &
+                                        array_of_starts, MPI_ORDER_FORTRAN, &
+                                        MPI_INTEGER8, my_peers(count)%subarray, ierr)
+          call MPI_Type_commit(my_peers(count)%subarray, ierr)
+
+          ! 打印该peer的调试信息
+          if (do_print) then
+            call log_notice("  peer["//to_str(count)//"]: rank="//to_str(my_peers(count)%peer_rank)// &
+                            " color="//to_str(my_peers(count)%peer_color)// &
+                            " overlap_lon["//to_str(my_peers(count)%overlap_xst)//":"//to_str(my_peers(count)%overlap_xed)//"]"// &
+                            " overlap_lat["//to_str(my_peers(count)%overlap_yst)//":"//to_str(my_peers(count)%overlap_yed)//"]"// &
+                            " overlap_mem["//to_str(my_peers(count)%overlap_memst)//":"//to_str(my_peers(count)%overlap_memed)//"]")
+            call log_notice("    subarray: sizes=("// &
+                            to_str(array_of_sizes(1))//","//to_str(array_of_sizes(2))//","// &
+                            to_str(array_of_sizes(3))//","//to_str(array_of_sizes(4))//") "// &
+                            "subsizes=("// &
+                            to_str(array_of_subsizes(1))//","//to_str(array_of_subsizes(2))//","// &
+                            to_str(array_of_subsizes(3))//","//to_str(array_of_subsizes(4))//") "// &
+                            "starts=("// &
+                            to_str(array_of_starts(1))//","//to_str(array_of_starts(2))//","// &
+                            to_str(array_of_starts(3))//","//to_str(array_of_starts(4))//")")
+          end if
         end if
       end if
     end do
 
     deallocate(all_data)
 
+    ! 打印汇总信息
+    if (do_print) then
+      call log_notice("calc_letkf_ai_grid_overlap: my_range lon["//to_str(my_xst)//":"//to_str(my_xed)//"]"// &
+                      " lat["//to_str(my_yst)//":"//to_str(my_yed)//"]"// &
+                      " mem["//to_str(my_memst)//":"//to_str(my_memed)//"]"// &
+                      " num_peers="//to_str(num_peers))
+    end if
+
   end subroutine calc_letkf_ai_grid_overlap
+
+  ! ============================================================
+  ! 辅助子程序：释放peer数组中的MPI subarray类型
+  ! 调用者在使用完my_peers后应调用此函数释放资源
+  ! ============================================================
+  subroutine free_peer_subarrays(num_peers, my_peers)
+    implicit none
+    integer, intent(in) :: num_peers
+    type(peer_overlap_t), intent(inout) :: my_peers(:)
+    integer :: i, ierr
+
+    do i = 1, num_peers
+      call MPI_Type_free(my_peers(i)%subarray, ierr)
+    end do
+  end subroutine free_peer_subarrays
 
   subroutine test_grid_overlap()
     implicit none
@@ -288,8 +392,9 @@ contains
     ! 数据数组
     ! DA (LETKF) 格式: (mem, lev, lat, lon)
     ! NN 格式: (lon, lat, lev, mem)
-    integer(8), allocatable :: da_data(:,:,:,:)  ! (mem, lev, lat, lon)
-    integer(8), allocatable :: nn_data(:,:,:,:)  ! (lon, lat, lev, mem)
+    integer(8), allocatable :: da_data(:,:,:,:)           ! (mem, lev, lat, lon)
+    integer(8), allocatable :: da_reshaped_data(:,:,:,:)  ! (lon, lat, lev, mem) - DA数据reshape为NN格式
+    integer(8), allocatable :: nn_data(:,:,:,:)           ! (lon, lat, lev, mem)
 
     ! overlap计算输出
     integer :: num_peers
@@ -525,6 +630,22 @@ contains
                       to_str(my_nmem)//","//to_str(my_nlev)//","// &
                       to_str(my_ny)//","//to_str(my_nx)//") = "// &
                       to_str(my_nmem * my_nlev * my_ny * my_nx)//" elements")
+
+      ! 将DA数据reshape为NN格式: (mem, lev, lat, lon) -> (lon, lat, lev, mem)
+      ! shape=[my_nx, my_ny, my_nlev, my_nmem] 表示:
+      ! 转置结果da_reshaped_data的第1维为lon, 第2维为lat, 第3维为lev, 第4维为mem
+      ! order=[4,3,2,1] 表示:
+      ! 转置结果da_reshaped_data的第1维是转置源da_data的第4维(lon),
+      ! 第2维是转置源da_data的第3维(lat),
+      ! 第3维是转置源da_data的第2维(lev),
+      ! 第4维是转置源da_data的第1维(mem)
+      allocate(da_reshaped_data(my_nx, my_ny, my_nlev, my_nmem))
+      da_reshaped_data = reshape(da_data(1:my_nmem, 1:my_nlev, 1:my_ny, 1:my_nx), &
+                                 shape=[my_nx, my_ny, my_nlev, my_nmem], &
+                                 order=[4, 3, 2, 1])
+      call log_notice("test_grid_overlap: DA data reshaped to NN format, shape=("// &
+                      to_str(my_nx)//","//to_str(my_ny)//","// &
+                      to_str(my_nlev)//","//to_str(my_nmem)//")")
     else if (is_nn) then
       ! NN 数据格式: (lon, lat, lev, mem)
       allocate(nn_data(my_nx, my_ny, my_nlev, my_nmem))
@@ -536,38 +657,30 @@ contains
     end if
 
     ! ============================================================
-    ! 8. 调用overlap计算函数
+    ! 8. 调用overlap计算函数 (同时创建MPI subarray，verbose=.true.打印调试信息)
     ! ============================================================
     call calc_letkf_ai_grid_overlap(MPI_COMM_WORLD, my_color, &
                                     my_xst, my_xed, my_yst, my_yed, &
                                     my_memst, my_memed, &
-                                    num_peers, my_peers)
-
-    ! ============================================================
-    ! 9. 打印结果
-    ! ============================================================
-    call log_notice("test_grid_overlap: my_range lon["//to_str(my_xst)//":"//to_str(my_xed)//"]"// &
-                    " lat["//to_str(my_yst)//":"//to_str(my_yed)//"]"// &
-                    " mem["//to_str(my_memst)//":"//to_str(my_memed)//"]"// &
-                    " num_peers="//to_str(num_peers))
-    do i = 1, num_peers
-      call log_notice("  peer["//to_str(i)//"]: rank="//to_str(my_peers(i)%peer_rank)// &
-                      " color="//to_str(my_peers(i)%peer_color)// &
-                      " overlap_lon["//to_str(my_peers(i)%overlap_xst)//":"//to_str(my_peers(i)%overlap_xed)//"]"// &
-                      " overlap_lat["//to_str(my_peers(i)%overlap_yst)//":"//to_str(my_peers(i)%overlap_yed)//"]"// &
-                      " overlap_mem["//to_str(my_peers(i)%overlap_memst)//":"//to_str(my_peers(i)%overlap_memed)//"]")
-    end do
+                                    num_lon, num_lat, num_lev, &
+                                    num_peers, my_peers, verbose=.true.)
 
     call MPI_Barrier(MPI_COMM_WORLD, ierr)
     call MPI_Barrier(MPI_COMM_WORLD, ierr)
     call log_print_master("END: test_grid_overlap")
+
     ! ============================================================
-    ! 10. 清理
+    ! 11. 清理
     ! ============================================================
-    if (allocated(my_peers)) deallocate(my_peers)
+    ! 释放MPI subarray类型 (存储在my_peers中)
+    if (allocated(my_peers)) then
+      call free_peer_subarrays(num_peers, my_peers)
+      deallocate(my_peers)
+    end if
     if (allocated(da_ranks)) deallocate(da_ranks)
     if (allocated(nn_ranks)) deallocate(nn_ranks)
     if (allocated(da_data)) deallocate(da_data)
+    if (allocated(da_reshaped_data)) deallocate(da_reshaped_data)
     if (allocated(nn_data)) deallocate(nn_data)
 
   end subroutine test_grid_overlap
