@@ -31,11 +31,7 @@ program dida
   ! 派生类型：存储peer的MPI通信描述信息
   ! ============================================================
   type peer_comm_desc_t
-    ! MPI subarray类型 (用于通信)
-    ! 数据格式: (lon, lat, lev, mem) - DA reshape后的格式，与NN格式一致
-    integer :: subarray             ! MPI subarray类型，用于发送/接收overlap区域
-    ! 通信描述信息 (类似stage1_send_desc)
-    integer :: payload_count        ! MPI subarray的元素数量
+    integer :: payload_count        ! overlap区域的元素数量
     integer :: src_rank             ! 源进程的world rank (发送方)
     integer :: dst_rank             ! 目标进程的world rank (接收方)
     integer :: forwarder_rank       ! 转发进程的world rank (-1表示直接通信)
@@ -180,11 +176,10 @@ contains
   ! 主子程序：计算LETKF(DA)和AI(NN)的网格重叠
   ! 通过MPI_Allgather收集所有进程的区域信息，然后计算与不同color进程的重叠
   ! 重叠条件：lon、lat、member三个维度都必须有交集
-  ! 同时为每个peer创建MPI subarray类型用于通信
   ! ============================================================
   subroutine calc_letkf_ai_grid_overlap(mpi_comm, my_color, &
                                         my_xst, my_xed, my_yst, my_yed, my_memst, my_memed, &
-                                        num_lon, num_lat, num_lev, mpi_datatype, &
+                                        num_lon, num_lat, num_lev, &
                                         num_peers, my_peers, my_comm_descs, verbose)
     implicit none
     integer, intent(in) :: mpi_comm            ! MPI通信域 (通常是MPI_COMM_WORLD)
@@ -192,10 +187,9 @@ contains
     integer, intent(in) :: my_xst, my_xed      ! 本进程负责的经度范围
     integer, intent(in) :: my_yst, my_yed      ! 本进程负责的纬度范围
     integer, intent(in) :: my_memst, my_memed  ! 本进程负责的集合成员范围
-    integer, intent(in) :: num_lon             ! 全场经度数
-    integer, intent(in) :: num_lat             ! 全场纬度数
+    integer, intent(in) :: num_lon             ! 全场经度数 (未使用，保留用于未来扩展)
+    integer, intent(in) :: num_lat             ! 全场纬度数 (未使用，保留用于未来扩展)
     integer, intent(in) :: num_lev             ! 层数
-    integer, intent(in) :: mpi_datatype        ! MPI基本数据类型 (如MPI_INTEGER8, MPI_REAL8等)
     integer, intent(out) :: num_peers          ! 输出：peer数量
     type(peer_overlap_t), allocatable, intent(out) :: my_peers(:)       ! 输出：网格重叠信息数组
     type(peer_comm_desc_t), allocatable, intent(out) :: my_comm_descs(:) ! 输出：通信描述信息数组
@@ -211,16 +205,11 @@ contains
     integer :: peer_mem_st, peer_mem_ed
     logical :: do_print
 
-    ! 本地数组维度 (用于MPI subarray)
-    integer :: my_nx, my_ny, my_nlev, my_nmem
+    ! 本地数组维度
+    integer :: my_nlev
 
-    ! MPI subarray参数
-    ! 数据格式: (lon, lat, lev, mem)
-    integer :: array_of_sizes(4)     ! 完整本地数组各维度大小
-    integer :: subarray_size         ! MPI_Type_size返回的subarray字节大小
-    integer :: basetype_size         ! 基本数据类型的字节大小
-    integer :: array_of_subsizes(4)  ! 子数组各维度大小
-    integer :: array_of_starts(4)    ! 子数组起始位置 (0-based)
+    ! overlap区域大小计算变量
+    integer :: overlap_nx, overlap_ny, overlap_nmem
 
     ! 处理可选参数
     do_print = .false.
@@ -229,11 +218,7 @@ contains
     call MPI_Comm_rank(mpi_comm, world_rank, ierr)
     call MPI_Comm_size(mpi_comm, world_size, ierr)
 
-    ! 计算本地数组维度
-    my_nx = my_xed - my_xst + 1
-    my_ny = my_yed - my_yst + 1
     my_nlev = num_lev
-    my_nmem = my_memed - my_memst + 1
 
     my_data(1) = my_color
     my_data(2) = my_xst
@@ -267,15 +252,9 @@ contains
     end do
     num_peers = count
 
-    ! 第二遍：填充peer信息并创建MPI subarray
+    ! 第二遍：填充peer信息和通信描述
     allocate(my_peers(num_peers))
     allocate(my_comm_descs(num_peers))
-
-    ! 设置完整本地数组大小 (lon, lat, lev, mem)
-    array_of_sizes(1) = my_nx
-    array_of_sizes(2) = my_ny
-    array_of_sizes(3) = my_nlev
-    array_of_sizes(4) = my_nmem
 
     count = 0
     do i = 0, world_size - 1
@@ -301,48 +280,14 @@ contains
           my_peers(count)%overlap_memst = max(my_memst, peer_mem_st)
           my_peers(count)%overlap_memed = min(my_memed, peer_mem_ed)
 
-          ! ============================================================
-          ! 创建MPI subarray类型
-          ! 数据格式: (lon, lat, lev, mem)
-          ! 本地数组的第1个元素对应全局坐标 (my_xst, my_yst, 1, my_memst)
-          ! ============================================================
+          ! 计算 overlap 区域大小
+          overlap_nx = my_peers(count)%overlap_xed - my_peers(count)%overlap_xst + 1
+          overlap_ny = my_peers(count)%overlap_yed - my_peers(count)%overlap_yst + 1
+          overlap_nmem = my_peers(count)%overlap_memed - my_peers(count)%overlap_memst + 1
 
-          ! 子数组大小 = overlap区域大小
-          array_of_subsizes(1) = my_peers(count)%overlap_xed - my_peers(count)%overlap_xst + 1  ! lon
-          array_of_subsizes(2) = my_peers(count)%overlap_yed - my_peers(count)%overlap_yst + 1  ! lat
-          array_of_subsizes(3) = my_nlev                                                         ! lev (全部层)
-          array_of_subsizes(4) = my_peers(count)%overlap_memed - my_peers(count)%overlap_memst + 1  ! mem
+          ! payload_count = overlap区域元素总数 (lon * lat * lev * mem)
+          my_comm_descs(count)%payload_count = overlap_nx * overlap_ny * my_nlev * overlap_nmem
 
-          ! 起始位置 (0-based, 全局坐标转本地坐标)
-          ! 本地Fortran索引: local_idx = global_coord - my_start + 1
-          ! MPI starts (0-based): starts = local_idx - 1 = global_coord - my_start
-          array_of_starts(1) = my_peers(count)%overlap_xst - my_xst      ! lon
-          array_of_starts(2) = my_peers(count)%overlap_yst - my_yst      ! lat
-          array_of_starts(3) = 0                                          ! lev (从第1层开始)
-          array_of_starts(4) = my_peers(count)%overlap_memst - my_memst  ! mem
-
-          ! 创建并提交subarray类型
-          call MPI_Type_create_subarray(4, array_of_sizes, array_of_subsizes, &
-                                        array_of_starts, MPI_ORDER_FORTRAN, &
-                                        mpi_datatype, my_comm_descs(count)%subarray, ierr)
-          call MPI_Type_commit(my_comm_descs(count)%subarray, ierr)
-
-          ! 填充通信描述信息
-          ! payload_count = 子数组元素总数
-          my_comm_descs(count)%payload_count = array_of_subsizes(1) * array_of_subsizes(2) * &
-                                               array_of_subsizes(3) * array_of_subsizes(4)
-
-          ! 断言：验证MPI subarray大小与计算的payload_count一致
-          call MPI_Type_size(my_comm_descs(count)%subarray, subarray_size, ierr)
-          call MPI_Type_size(mpi_datatype, basetype_size, ierr)
-          if (subarray_size /= my_comm_descs(count)%payload_count * basetype_size) then
-            call log_error("calc_letkf_ai_grid_overlap: ASSERT FAILED! "// &
-                           "subarray_size="//to_str(subarray_size)// &
-                           " != payload_count*basetype_size="// &
-                           to_str(my_comm_descs(count)%payload_count * basetype_size)// &
-                           " (payload_count="//to_str(my_comm_descs(count)%payload_count)// &
-                           ", basetype_size="//to_str(basetype_size)//")")
-          end if
           ! src_rank 和 dst_rank 取决于本进程的角色
           ! DA进程发送数据给NN进程，NN进程从DA进程接收数据
           if (my_color == DA_Color) then
@@ -356,24 +301,12 @@ contains
 
           ! 打印该peer的调试信息
           if (do_print) then
-            call log_notice("  peer["//to_str(count)//"]: rank="//to_str(my_peers(count)%peer_rank)// &
+            call log_print_master("  peer["//to_str(count)//"]: rank="//to_str(my_peers(count)%peer_rank)// &
                             " color="//to_str(my_peers(count)%peer_color)// &
                             " overlap_lon["//to_str(my_peers(count)%overlap_xst)//":"//to_str(my_peers(count)%overlap_xed)//"]"// &
                             " overlap_lat["//to_str(my_peers(count)%overlap_yst)//":"//to_str(my_peers(count)%overlap_yed)//"]"// &
-                            " overlap_mem["//to_str(my_peers(count)%overlap_memst)//":"//to_str(my_peers(count)%overlap_memed)//"]")
-            call log_notice("    subarray: sizes=("// &
-                            to_str(array_of_sizes(1))//","//to_str(array_of_sizes(2))//","// &
-                            to_str(array_of_sizes(3))//","//to_str(array_of_sizes(4))//") "// &
-                            "subsizes=("// &
-                            to_str(array_of_subsizes(1))//","//to_str(array_of_subsizes(2))//","// &
-                            to_str(array_of_subsizes(3))//","//to_str(array_of_subsizes(4))//") "// &
-                            "starts=("// &
-                            to_str(array_of_starts(1))//","//to_str(array_of_starts(2))//","// &
-                            to_str(array_of_starts(3))//","//to_str(array_of_starts(4))//")")
-            call log_notice("    comm_desc: payload_count="//to_str(my_comm_descs(count)%payload_count)// &
-                            " src_rank="//to_str(my_comm_descs(count)%src_rank)// &
-                            " dst_rank="//to_str(my_comm_descs(count)%dst_rank)// &
-                            " forwarder_rank="//to_str(my_comm_descs(count)%forwarder_rank))
+                            " overlap_mem["//to_str(my_peers(count)%overlap_memst)//":"//to_str(my_peers(count)%overlap_memed)//"]"// &
+                            " payload_count="//to_str(my_comm_descs(count)%payload_count))
           end if
         end if
       end if
@@ -383,7 +316,7 @@ contains
 
     ! 打印汇总信息
     if (do_print) then
-      call log_notice("calc_letkf_ai_grid_overlap: my_range lon["//to_str(my_xst)//":"//to_str(my_xed)//"]"// &
+      call log_print_master("calc_letkf_ai_grid_overlap: my_range lon["//to_str(my_xst)//":"//to_str(my_xed)//"]"// &
                       " lat["//to_str(my_yst)//":"//to_str(my_yed)//"]"// &
                       " mem["//to_str(my_memst)//":"//to_str(my_memed)//"]"// &
                       " num_peers="//to_str(num_peers))
@@ -392,83 +325,830 @@ contains
   end subroutine calc_letkf_ai_grid_overlap
 
   ! ============================================================
-  ! 辅助子程序：释放通信描述数组中的MPI subarray类型
-  ! 调用者在使用完my_comm_descs后应调用此函数释放资源
+  ! 辅助子程序：计算并填充forwarder_rank
+  ! 采用分组对齐策略：DA进程按nn_size分组，组内第i个DA作为发往NN[i]的forwarder
   ! ============================================================
-  subroutine free_comm_desc_subarrays(num_peers, my_comm_descs)
-    implicit none
-    integer, intent(in) :: num_peers
-    type(peer_comm_desc_t), intent(inout) :: my_comm_descs(:)
-    integer :: i, ierr
-
-    do i = 1, num_peers
-      call MPI_Type_free(my_comm_descs(i)%subarray, ierr)
-    end do
-  end subroutine free_comm_desc_subarrays
-
-  ! ============================================================
-  ! 子程序：执行网格数据传输
-  ! 根据本进程的color和peer的color决定发送或接收
-  ! sender_color -> recv_color 方向传输
-  ! ============================================================
-  subroutine grid_transfer_naive(mpi_comm, my_color, sender_color, recv_color, &
-                           num_peers, my_peers, my_comm_descs, data_array, tag)
+  subroutine calc_forwarder_mapping(mpi_comm, my_color, sender_color, recv_color, &
+                                    num_peers, my_comm_descs)
     implicit none
     integer, intent(in) :: mpi_comm             ! MPI通信域
     integer, intent(in) :: my_color             ! 本进程的color
     integer, intent(in) :: sender_color         ! 发送方的color
     integer, intent(in) :: recv_color           ! 接收方的color
     integer, intent(in) :: num_peers            ! peer数量
-    type(peer_overlap_t), intent(in) :: my_peers(:)         ! 网格重叠信息数组 (用于获取peer_color)
+    type(peer_comm_desc_t), intent(inout) :: my_comm_descs(:)  ! 通信描述数组
+
+    integer :: world_rank, world_size, ierr
+    integer :: i, j, recv_idx
+    integer :: group_size, group_idx, slot, fwd_sender_local_idx
+    integer :: my_sender_local_idx
+    integer :: dst_recv_rank, src_sender_rank
+    logical :: is_sender, is_receiver
+
+    ! 收集所有进程的color
+    integer, allocatable :: all_colors(:)
+    integer :: sender_size, recv_size
+    integer, allocatable :: sender_ranks(:), recv_ranks(:)
+
+    if (num_peers <= 0) return
+
+    call MPI_Comm_rank(mpi_comm, world_rank, ierr)
+    call MPI_Comm_size(mpi_comm, world_size, ierr)
+
+    is_sender = (my_color == sender_color)
+    is_receiver = (my_color == recv_color)
+
+    ! 收集所有进程的color
+    allocate(all_colors(0:world_size-1))
+    call MPI_Allgather(my_color, 1, MPI_INTEGER, all_colors, 1, MPI_INTEGER, mpi_comm, ierr)
+
+    ! 构建sender_ranks和recv_ranks数组
+    sender_size = 0
+    recv_size = 0
+    do i = 0, world_size - 1
+      if (all_colors(i) == sender_color) sender_size = sender_size + 1
+      if (all_colors(i) == recv_color) recv_size = recv_size + 1
+    end do
+
+    allocate(sender_ranks(sender_size))
+    allocate(recv_ranks(recv_size))
+    sender_size = 0
+    recv_size = 0
+    do i = 0, world_size - 1
+      if (all_colors(i) == sender_color) then
+        sender_size = sender_size + 1
+        sender_ranks(sender_size) = i
+      end if
+      if (all_colors(i) == recv_color) then
+        recv_size = recv_size + 1
+        recv_ranks(recv_size) = i
+      end if
+    end do
+
+    if (is_sender) then
+      ! Sender进程：计算本进程在Sender组内的索引
+      my_sender_local_idx = -1
+      do i = 1, sender_size
+        if (sender_ranks(i) == world_rank) then
+          my_sender_local_idx = i
+          exit
+        end if
+      end do
+
+      ! 分组对齐策略
+      group_size = recv_size
+      group_idx = (my_sender_local_idx - 1) / group_size  ! 0-based组号
+
+      do i = 1, num_peers
+        dst_recv_rank = my_comm_descs(i)%dst_rank
+        ! 找到dst_recv在recv_ranks中的索引
+        recv_idx = -1
+        do j = 1, recv_size
+          if (recv_ranks(j) == dst_recv_rank) then
+            recv_idx = j
+            exit
+          end if
+        end do
+
+        ! 计算forwarder
+        slot = recv_idx
+        fwd_sender_local_idx = group_idx * group_size + slot
+        if (fwd_sender_local_idx > sender_size) then
+          fwd_sender_local_idx = mod(fwd_sender_local_idx - 1, sender_size) + 1
+        end if
+        my_comm_descs(i)%forwarder_rank = sender_ranks(fwd_sender_local_idx)
+      end do
+
+    else if (is_receiver) then
+      ! Receiver进程：根据src_sender计算其对应的forwarder
+      do i = 1, num_peers
+        src_sender_rank = my_comm_descs(i)%src_rank
+        ! 找到src_sender在sender_ranks中的索引
+        my_sender_local_idx = -1
+        do j = 1, sender_size
+          if (sender_ranks(j) == src_sender_rank) then
+            my_sender_local_idx = j
+            exit
+          end if
+        end do
+
+        ! 找到本Receiver在recv_ranks中的索引
+        recv_idx = -1
+        do j = 1, recv_size
+          if (recv_ranks(j) == world_rank) then
+            recv_idx = j
+            exit
+          end if
+        end do
+
+        ! 计算forwarder (与Sender侧相同的逻辑)
+        group_size = recv_size
+        group_idx = (my_sender_local_idx - 1) / group_size
+        slot = recv_idx
+        fwd_sender_local_idx = group_idx * group_size + slot
+        if (fwd_sender_local_idx > sender_size) then
+          fwd_sender_local_idx = mod(fwd_sender_local_idx - 1, sender_size) + 1
+        end if
+        my_comm_descs(i)%forwarder_rank = sender_ranks(fwd_sender_local_idx)
+      end do
+    end if
+
+    deallocate(all_colors)
+    deallocate(sender_ranks)
+    deallocate(recv_ranks)
+
+  end subroutine calc_forwarder_mapping
+
+  ! ============================================================
+  ! 辅助子程序：将overlap区域数据打包到连续缓冲区
+  ! 打包顺序 (Fortran order): lon变化最快, 然后lat, lev, mem
+  ! 最内层使用数组切片赋值，充分利用lon维度的连续性
+  ! ============================================================
+  subroutine pack_overlap_segment(data_array, my_xst, my_yst, my_memst, &
+                                  ov_xst, ov_xed, ov_yst, ov_yed, ov_mst, ov_med, &
+                                  buf)
+    implicit none
+    integer(8), intent(in) :: data_array(:,:,:,:)     ! (lon, lat, lev, mem)
+    integer, intent(in) :: my_xst, my_yst, my_memst   ! 本进程的全局坐标起点
+    integer, intent(in) :: ov_xst, ov_xed             ! overlap区域的经度范围 (全局坐标)
+    integer, intent(in) :: ov_yst, ov_yed             ! overlap区域的纬度范围 (全局坐标)
+    integer, intent(in) :: ov_mst, ov_med             ! overlap区域的成员范围 (全局坐标)
+    integer(8), intent(out) :: buf(:)                 ! 输出缓冲区
+
+    integer :: nx, ix1, ix2
+    integer :: im, iz, iy
+    integer :: lm, ly
+    integer :: pos
+
+    nx  = ov_xed - ov_xst + 1
+    ix1 = ov_xst - my_xst + 1     ! 本地经度起始索引
+    ix2 = ix1 + nx - 1            ! 本地经度结束索引
+    pos = 1
+
+    do im = ov_mst, ov_med
+      lm = im - my_memst + 1      ! 本地成员索引
+      do iz = 1, size(data_array, 3)
+        do iy = ov_yst, ov_yed
+          ly = iy - my_yst + 1    ! 本地纬度索引
+          buf(pos:pos+nx-1) = data_array(ix1:ix2, ly, iz, lm)
+          pos = pos + nx
+        end do
+      end do
+    end do
+  end subroutine pack_overlap_segment
+
+  ! ============================================================
+  ! 辅助子程序：将连续缓冲区数据解包到overlap区域
+  ! 解包顺序与打包顺序一致 (Fortran order): lon变化最快
+  ! ============================================================
+  subroutine unpack_overlap_segment(buf, data_array, my_xst, my_yst, my_memst, &
+                                    ov_xst, ov_xed, ov_yst, ov_yed, ov_mst, ov_med)
+    implicit none
+    integer(8), intent(in) :: buf(:)                  ! 输入缓冲区
+    integer(8), intent(inout) :: data_array(:,:,:,:) ! (lon, lat, lev, mem)
+    integer, intent(in) :: my_xst, my_yst, my_memst  ! 本进程的全局坐标起点
+    integer, intent(in) :: ov_xst, ov_xed            ! overlap区域的经度范围 (全局坐标)
+    integer, intent(in) :: ov_yst, ov_yed            ! overlap区域的纬度范围 (全局坐标)
+    integer, intent(in) :: ov_mst, ov_med            ! overlap区域的成员范围 (全局坐标)
+
+    integer :: nx, ix1, ix2
+    integer :: im, iz, iy
+    integer :: lm, ly
+    integer :: pos
+
+    nx  = ov_xed - ov_xst + 1
+    ix1 = ov_xst - my_xst + 1     ! 本地经度起始索引
+    ix2 = ix1 + nx - 1            ! 本地经度结束索引
+    pos = 1
+
+    do im = ov_mst, ov_med
+      lm = im - my_memst + 1      ! 本地成员索引
+      do iz = 1, size(data_array, 3)
+        do iy = ov_yst, ov_yed
+          ly = iy - my_yst + 1    ! 本地纬度索引
+          data_array(ix1:ix2, ly, iz, lm) = buf(pos:pos+nx-1)
+          pos = pos + nx
+        end do
+      end do
+    end do
+  end subroutine unpack_overlap_segment
+
+  ! ============================================================
+  ! 子程序：执行网格数据传输 (naive版本，直接通信，无forwarder)
+  ! 根据本进程的color和peer的color决定发送或接收
+  ! sender_color -> recv_color 方向传输
+  ! 使用手动打包/解包方式传输overlap区域数据
+  ! ============================================================
+  subroutine grid_transfer_naive(mpi_comm, my_color, sender_color, recv_color, &
+                                 my_xst, my_yst, my_memst, &
+                                 num_peers, my_peers, my_comm_descs, data_array, tag)
+    implicit none
+    integer, intent(in) :: mpi_comm             ! MPI通信域
+    integer, intent(in) :: my_color             ! 本进程的color
+    integer, intent(in) :: sender_color         ! 发送方的color
+    integer, intent(in) :: recv_color           ! 接收方的color
+    integer, intent(in) :: my_xst, my_yst       ! 本进程的全局坐标起点
+    integer, intent(in) :: my_memst             ! 本进程的成员起点
+    integer, intent(in) :: num_peers            ! peer数量
+    type(peer_overlap_t), intent(in) :: my_peers(:)         ! 网格重叠信息数组
     type(peer_comm_desc_t), intent(in) :: my_comm_descs(:)  ! 通信描述数组
     integer(8), intent(inout) :: data_array(:,:,:,:)        ! 数据数组 (lon, lat, lev, mem)
     integer, intent(in) :: tag                  ! MPI消息tag
 
-    integer, allocatable :: reqs(:)
-    integer :: i, ierr, req_count
+    integer, allocatable :: send_reqs(:), recv_reqs(:)
+    integer(8), allocatable :: send_bufs(:), recv_bufs(:)
+    integer, allocatable :: send_offsets(:), recv_offsets(:)
+    integer :: i, ierr, send_count, recv_count
     integer :: world_rank
+    integer :: total_send_size, total_recv_size
+    integer :: payload_count
 
     if (num_peers <= 0) return
 
     call MPI_Comm_rank(mpi_comm, world_rank, ierr)
 
-    allocate(reqs(num_peers))
-    req_count = 0
+    ! 统计发送和接收数量，计算缓冲区大小
+    send_count = 0
+    recv_count = 0
+    total_send_size = 0
+    total_recv_size = 0
 
     do i = 1, num_peers
       if (my_color == sender_color .and. my_peers(i)%peer_color == recv_color) then
-        ! 本进程是发送方，peer是接收方 -> 发送数据
-        req_count = req_count + 1
-        if (world_rank == 78) then
-          call log_notice("grid_transfer_naive: SEND payload_count="//to_str(my_comm_descs(i)%payload_count)// &
-                          " to rank="//to_str(my_comm_descs(i)%dst_rank)// &
-                          " overlap_lon["//to_str(my_peers(i)%overlap_xst)//":"//to_str(my_peers(i)%overlap_xed)//"]"// &
-                          " overlap_lat["//to_str(my_peers(i)%overlap_yst)//":"//to_str(my_peers(i)%overlap_yed)//"]"// &
-                          " overlap_mem["//to_str(my_peers(i)%overlap_memst)//":"//to_str(my_peers(i)%overlap_memed)//"]")
-        end if
-        call MPI_Isend(data_array, 1, my_comm_descs(i)%subarray, &
-                       my_comm_descs(i)%dst_rank, tag, mpi_comm, reqs(req_count), ierr)
+        send_count = send_count + 1
+        total_send_size = total_send_size + my_comm_descs(i)%payload_count
       else if (my_color == recv_color .and. my_peers(i)%peer_color == sender_color) then
-        ! 本进程是接收方，peer是发送方 -> 接收数据
-        req_count = req_count + 1
-        if (world_rank == 78) then
-          call log_notice("grid_transfer_naive: RECV payload_count="//to_str(my_comm_descs(i)%payload_count)// &
-                          " from rank="//to_str(my_comm_descs(i)%src_rank)// &
-                          " overlap_lon["//to_str(my_peers(i)%overlap_xst)//":"//to_str(my_peers(i)%overlap_xed)//"]"// &
-                          " overlap_lat["//to_str(my_peers(i)%overlap_yst)//":"//to_str(my_peers(i)%overlap_yed)//"]"// &
-                          " overlap_mem["//to_str(my_peers(i)%overlap_memst)//":"//to_str(my_peers(i)%overlap_memed)//"]")
-        end if
-        call MPI_Irecv(data_array, 1, my_comm_descs(i)%subarray, &
-                       my_comm_descs(i)%src_rank, tag, mpi_comm, reqs(req_count), ierr)
+        recv_count = recv_count + 1
+        total_recv_size = total_recv_size + my_comm_descs(i)%payload_count
       end if
     end do
 
-    if (req_count > 0) then
-      call MPI_Waitall(req_count, reqs, MPI_STATUSES_IGNORE, ierr)
+    ! 分配发送缓冲区并打包
+    if (send_count > 0) then
+      allocate(send_bufs(total_send_size))
+      allocate(send_offsets(num_peers))
+      allocate(send_reqs(send_count))
+
+      total_send_size = 0
+      do i = 1, num_peers
+        send_offsets(i) = total_send_size
+        if (my_color == sender_color .and. my_peers(i)%peer_color == recv_color) then
+          payload_count = my_comm_descs(i)%payload_count
+          call pack_overlap_segment(data_array, my_xst, my_yst, my_memst, &
+                                    my_peers(i)%overlap_xst, my_peers(i)%overlap_xed, &
+                                    my_peers(i)%overlap_yst, my_peers(i)%overlap_yed, &
+                                    my_peers(i)%overlap_memst, my_peers(i)%overlap_memed, &
+                                    send_bufs(send_offsets(i)+1 : send_offsets(i)+payload_count))
+          total_send_size = total_send_size + payload_count
+        end if
+      end do
     end if
-    deallocate(reqs)
+
+    ! 分配接收缓冲区
+    if (recv_count > 0) then
+      allocate(recv_bufs(total_recv_size))
+      allocate(recv_offsets(num_peers))
+      allocate(recv_reqs(recv_count))
+
+      total_recv_size = 0
+      do i = 1, num_peers
+        recv_offsets(i) = total_recv_size
+        if (my_color == recv_color .and. my_peers(i)%peer_color == sender_color) then
+          total_recv_size = total_recv_size + my_comm_descs(i)%payload_count
+        end if
+      end do
+    end if
+
+    ! 发送数据
+    send_count = 0
+    do i = 1, num_peers
+      if (my_color == sender_color .and. my_peers(i)%peer_color == recv_color) then
+        send_count = send_count + 1
+        payload_count = my_comm_descs(i)%payload_count
+        call MPI_Isend(send_bufs(send_offsets(i) + 1), payload_count, MPI_INTEGER8, &
+                       my_comm_descs(i)%dst_rank, tag, mpi_comm, send_reqs(send_count), ierr)
+      end if
+    end do
+
+    ! 接收数据
+    recv_count = 0
+    do i = 1, num_peers
+      if (my_color == recv_color .and. my_peers(i)%peer_color == sender_color) then
+        recv_count = recv_count + 1
+        payload_count = my_comm_descs(i)%payload_count
+        call MPI_Irecv(recv_bufs(recv_offsets(i) + 1), payload_count, MPI_INTEGER8, &
+                       my_comm_descs(i)%src_rank, tag, mpi_comm, recv_reqs(recv_count), ierr)
+      end if
+    end do
+
+    ! 等待接收完成并解包
+    if (recv_count > 0) then
+      call MPI_Waitall(recv_count, recv_reqs, MPI_STATUSES_IGNORE, ierr)
+      do i = 1, num_peers
+        if (my_color == recv_color .and. my_peers(i)%peer_color == sender_color) then
+          payload_count = my_comm_descs(i)%payload_count
+          call unpack_overlap_segment( &
+            recv_bufs(recv_offsets(i)+1 : recv_offsets(i)+payload_count), &
+            data_array, my_xst, my_yst, my_memst, &
+            my_peers(i)%overlap_xst, my_peers(i)%overlap_xed, &
+            my_peers(i)%overlap_yst, my_peers(i)%overlap_yed, &
+            my_peers(i)%overlap_memst, my_peers(i)%overlap_memed)
+        end if
+      end do
+      deallocate(recv_bufs)
+      deallocate(recv_offsets)
+      deallocate(recv_reqs)
+    end if
+
+    ! 等待发送完成并清理
+    if (send_count > 0) then
+      call MPI_Waitall(send_count, send_reqs, MPI_STATUSES_IGNORE, ierr)
+      deallocate(send_bufs)
+      deallocate(send_offsets)
+      deallocate(send_reqs)
+    end if
 
   end subroutine grid_transfer_naive
+
+  ! ============================================================
+  ! 子程序：执行两阶段网格数据传输
+  ! Stage 1: Sender -> Forwarder (组内聚合)
+  ! Stage 2: Forwarder -> Receiver (跨组传输)
+  ! 通过forwarder聚合减少消息数量，从O(da*nn)降到O(da+nn)
+  ! 注意：调用前需先调用 calc_forwarder_mapping 填充 forwarder_rank
+  ! ============================================================
+  subroutine grid_transfer_2stage(mpi_comm, my_color, sender_color, recv_color, &
+                                  my_xst, my_yst, my_memst, &
+                                  num_peers, my_peers, my_comm_descs, &
+                                  data_array, tag)
+    implicit none
+    integer, intent(in) :: mpi_comm             ! MPI通信域
+    integer, intent(in) :: my_color             ! 本进程的color
+    integer, intent(in) :: sender_color         ! 发送方的color
+    integer, intent(in) :: recv_color           ! 接收方的color
+    integer, intent(in) :: my_xst, my_yst       ! 本进程的全局坐标起点 (经度, 纬度)
+    integer, intent(in) :: my_memst             ! 本进程的成员起点
+    integer, intent(in) :: num_peers            ! peer数量
+    type(peer_overlap_t), intent(in) :: my_peers(:)         ! 网格重叠信息数组
+    type(peer_comm_desc_t), intent(in) :: my_comm_descs(:)  ! 通信描述数组 (forwarder_rank已填充)
+    integer(8), intent(inout) :: data_array(:,:,:,:)        ! 数据数组 (lon, lat, lev, mem)
+    integer, intent(in) :: tag                  ! MPI消息tag基础值
+
+    ! MPI变量
+    integer :: world_rank, world_size, ierr
+    logical :: is_sender, is_receiver
+
+    ! Stage 1 描述信息
+    ! desc = [payload_count, src_rank, forwarder_rank, dst_rank]
+    integer, parameter :: DESC_SIZE = 4
+    integer :: tag_desc_s1, tag_desc_s2, tag_payload_s1, tag_payload_s2
+    integer, allocatable :: n_desc_per_fwd(:)      ! (world_size) 每个forwarder收到的描述数
+    integer :: my_n_fwd_recv                       ! 本进程作为forwarder收到的描述数
+    integer, allocatable :: n_desc_per_recv(:)    ! (world_size) 每个receiver收到的描述数
+    integer, allocatable :: stage1_send_descs(:,:) ! (DESC_SIZE, num_peers) 发送的描述
+    integer, allocatable :: fwd_recv_descs(:,:)    ! (DESC_SIZE, my_n_fwd_recv) forwarder收到的描述
+    integer, allocatable :: stage1_desc_send_reqs(:)
+    integer, allocatable :: stage2_desc_send_reqs(:)
+
+    ! Forwarder缓冲区
+    integer :: fwd_buf_total_size
+    integer, allocatable :: fwd_buf_offsets(:)     ! (my_n_fwd_recv) 每个segment在fwd_buf中的偏移
+    integer(8), allocatable :: fwd_buf(:)          ! forwarder接收缓冲区
+    integer, allocatable :: fwd_recv_reqs(:)       ! forwarder接收请求
+
+    ! 聚合发送 (Forwarder -> Receiver)
+    integer :: n_unique_dst                        ! unique目标Receiver数量
+    integer, allocatable :: seg_to_agg(:)          ! (my_n_fwd_recv) segment到聚合组的映射
+    integer, allocatable :: agg_dst(:)             ! (n_unique_dst) 每个聚合组的目标Receiver
+    integer, allocatable :: agg_count(:)           ! (n_unique_dst) 每个聚合组的元素数
+    integer, allocatable :: agg_offset(:)          ! (n_unique_dst) 每个聚合组在agg_buf中的偏移
+    integer(8), allocatable :: agg_buf(:)          ! 聚合发送缓冲区
+    integer, allocatable :: bucket_pos(:)          ! (n_unique_dst) 每个bucket的写入位置
+    integer, allocatable :: fwd_send_reqs(:)       ! forwarder发送请求
+
+    ! Sender stage1发送
+    integer, allocatable :: stage1_payload_send_reqs(:)
+    integer(8), allocatable :: send_buf(:)            ! 发送缓冲区 (连续)
+    integer, allocatable :: send_offsets(:)           ! 每个peer在send_buf中的偏移
+    integer :: total_send_size                        ! send_buf总大小
+
+    ! Receiver接收
+    integer :: n_stage2_recv                       ! Receiver收到的描述数 (通过Allreduce获取)
+    integer, allocatable :: stage2_recv_descs(:,:) ! (DESC_SIZE, n_stage2_recv)
+    integer :: recv_total_size
+    integer, allocatable :: recv_offsets(:)        ! (n_stage2_recv)
+    integer :: n_fwd_for_recv                      ! 向本Receiver发送数据的forwarder数量
+    integer, allocatable :: recv_fwd_ranks(:)      ! (n_fwd_for_recv) forwarder的rank
+    integer, allocatable :: recv_fwd_counts(:)     ! (n_fwd_for_recv) 每个forwarder发送的元素数
+    integer, allocatable :: recv_fwd_offsets(:)    ! (n_fwd_for_recv) 每个forwarder数据在recv_agg_buf中的偏移
+    integer(8), allocatable :: recv_agg_buf(:)     ! Receiver聚合接收缓冲区
+    integer, allocatable :: recv_agg_reqs(:)       ! Receiver接收请求
+
+    ! 循环和临时变量
+    integer :: i, j, min_idx, temp_desc(DESC_SIZE)
+    integer :: fwd_rank, peer_idx, dst_rank
+    integer :: src_rank, payload_count
+    logical :: found
+
+    if (num_peers <= 0 .and. my_color /= recv_color) return
+
+    call MPI_Comm_rank(mpi_comm, world_rank, ierr)
+    call MPI_Comm_size(mpi_comm, world_size, ierr)
+    is_sender = (my_color == sender_color)
+    is_receiver = (my_color == recv_color)
+
+    ! 使用 tag 参数作为 base，避免与其他通信冲突
+    tag_desc_s1    = tag + 0
+    tag_desc_s2    = tag + 1
+    tag_payload_s1 = tag + 2
+    tag_payload_s2 = tag + 3
+
+    ! ============================================================
+    ! Phase 1: 描述信息分发 (Sender -> Forwarder)
+    ! ============================================================
+
+    ! 统计每个forwarder将收到多少条描述 (在整个mpi_comm中统计)
+    allocate(n_desc_per_fwd(0:world_size-1))
+    n_desc_per_fwd = 0
+    if (is_sender) then
+      do i = 1, num_peers
+        fwd_rank = my_comm_descs(i)%forwarder_rank
+        n_desc_per_fwd(fwd_rank) = n_desc_per_fwd(fwd_rank) + 1
+      end do
+    end if
+
+    ! Allreduce获取全局统计 (所有进程向每个forwarder发送的描述总数)
+    call MPI_Allreduce(MPI_IN_PLACE, n_desc_per_fwd, world_size, &
+                       MPI_INTEGER, MPI_SUM, mpi_comm, ierr)
+    my_n_fwd_recv = n_desc_per_fwd(world_rank)
+
+    if (is_sender) then
+      ! Sender: 准备并发送描述信息
+      allocate(stage1_send_descs(DESC_SIZE, num_peers))
+      allocate(stage1_desc_send_reqs(num_peers))
+      do i = 1, num_peers
+        stage1_send_descs(1, i) = my_comm_descs(i)%payload_count
+        stage1_send_descs(2, i) = world_rank                        ! src sender
+        stage1_send_descs(3, i) = my_comm_descs(i)%forwarder_rank   ! forwarder
+        stage1_send_descs(4, i) = my_comm_descs(i)%dst_rank         ! dst receiver
+        call MPI_Isend(stage1_send_descs(1, i), DESC_SIZE, MPI_INTEGER, &
+                       my_comm_descs(i)%forwarder_rank, tag_desc_s1, mpi_comm, &
+                       stage1_desc_send_reqs(i), ierr)
+      end do
+    end if
+
+    ! Forwarder: 接收描述信息
+    if (my_n_fwd_recv > 0) then
+      allocate(fwd_recv_descs(DESC_SIZE, my_n_fwd_recv))
+      do i = 1, my_n_fwd_recv
+        call MPI_Recv(fwd_recv_descs(1, i), DESC_SIZE, MPI_INTEGER, &
+                      MPI_ANY_SOURCE, tag_desc_s1, mpi_comm, MPI_STATUS_IGNORE, ierr)
+      end do
+
+      ! 按dst排序，使同一目标的segment连续
+      do i = 1, my_n_fwd_recv - 1
+        min_idx = i
+        do j = i + 1, my_n_fwd_recv
+          if (fwd_recv_descs(4, j) < fwd_recv_descs(4, min_idx) .or. &
+              (fwd_recv_descs(4, j) == fwd_recv_descs(4, min_idx) .and. &
+               fwd_recv_descs(2, j) < fwd_recv_descs(2, min_idx))) then
+            min_idx = j
+          end if
+        end do
+        if (min_idx /= i) then
+          temp_desc = fwd_recv_descs(:, i)
+          fwd_recv_descs(:, i) = fwd_recv_descs(:, min_idx)
+          fwd_recv_descs(:, min_idx) = temp_desc
+        end if
+      end do
+
+      ! 计算fwd_buf偏移
+      allocate(fwd_buf_offsets(my_n_fwd_recv))
+      fwd_buf_total_size = 0
+      do i = 1, my_n_fwd_recv
+        fwd_buf_offsets(i) = fwd_buf_total_size
+        fwd_buf_total_size = fwd_buf_total_size + fwd_recv_descs(1, i)
+      end do
+    end if
+
+    if (is_sender) then
+      call MPI_Waitall(num_peers, stage1_desc_send_reqs, MPI_STATUSES_IGNORE, ierr)
+      deallocate(stage1_desc_send_reqs)
+    end if
+    deallocate(n_desc_per_fwd)
+
+    ! ============================================================
+    ! Phase 2: Forwarder聚合预处理
+    ! ============================================================
+    if (my_n_fwd_recv > 0) then
+      allocate(fwd_buf(fwd_buf_total_size))
+      allocate(fwd_recv_reqs(my_n_fwd_recv))
+
+      ! 统计unique dst数量
+      n_unique_dst = 0
+      allocate(seg_to_agg(my_n_fwd_recv))
+      do i = 1, my_n_fwd_recv
+        if (i == 1) then
+          n_unique_dst = 1
+          seg_to_agg(i) = 1
+        else
+          if (fwd_recv_descs(4, i) /= fwd_recv_descs(4, i-1)) then
+            n_unique_dst = n_unique_dst + 1
+          end if
+          seg_to_agg(i) = n_unique_dst
+        end if
+      end do
+
+      ! 构建聚合计划
+      allocate(agg_dst(n_unique_dst))
+      allocate(agg_count(n_unique_dst))
+      allocate(agg_offset(n_unique_dst))
+      allocate(fwd_send_reqs(n_unique_dst))
+      agg_count = 0
+      do i = 1, my_n_fwd_recv
+        j = seg_to_agg(i)
+        if (agg_count(j) == 0) then
+          agg_dst(j) = fwd_recv_descs(4, i)
+        end if
+        agg_count(j) = agg_count(j) + fwd_recv_descs(1, i)
+      end do
+      agg_offset(1) = 0
+      do i = 2, n_unique_dst
+        agg_offset(i) = agg_offset(i-1) + agg_count(i-1)
+      end do
+
+      allocate(agg_buf(fwd_buf_total_size))
+      allocate(bucket_pos(n_unique_dst))
+    end if
+
+    ! ============================================================
+    ! Phase 3: 描述信息转发 (Forwarder -> Receiver)
+    ! Forwarder可以是sender或receiver进程
+    ! ============================================================
+
+    ! 统计每个receiver将收到多少条描述（来自forwarder转发）
+    allocate(n_desc_per_recv(0:world_size-1))
+    n_desc_per_recv = 0
+    if (my_n_fwd_recv > 0) then
+      do i = 1, my_n_fwd_recv
+        dst_rank = fwd_recv_descs(4, i)
+        n_desc_per_recv(dst_rank) = n_desc_per_recv(dst_rank) + 1
+      end do
+    end if
+
+    ! Allreduce获取全局统计 (所有forwarder向每个receiver发送的描述总数)
+    call MPI_Allreduce(MPI_IN_PLACE, n_desc_per_recv, world_size, &
+                       MPI_INTEGER, MPI_SUM, mpi_comm, ierr)
+    n_stage2_recv = n_desc_per_recv(world_rank)
+    deallocate(n_desc_per_recv)
+
+    ! Forwarder: 发送描述信息 (MPI_Isend)
+    if (my_n_fwd_recv > 0) then
+      allocate(stage2_desc_send_reqs(my_n_fwd_recv))
+      do i = 1, my_n_fwd_recv
+        dst_rank = fwd_recv_descs(4, i)
+        call MPI_Isend(fwd_recv_descs(1, i), DESC_SIZE, MPI_INTEGER, &
+                       dst_rank, tag_desc_s2, mpi_comm, &
+                       stage2_desc_send_reqs(i), ierr)
+      end do
+    end if
+
+    ! Receiver: 接收描述信息 (MPI_Recv 阻塞)
+    if (is_receiver) then
+      allocate(stage2_recv_descs(DESC_SIZE, n_stage2_recv))
+      do i = 1, n_stage2_recv
+        call MPI_Recv(stage2_recv_descs(1, i), DESC_SIZE, MPI_INTEGER, &
+                      MPI_ANY_SOURCE, tag_desc_s2, mpi_comm, MPI_STATUS_IGNORE, ierr)
+      end do
+    end if
+
+    ! Forwarder: 等待发送完成
+    if (my_n_fwd_recv > 0) then
+      call MPI_Waitall(my_n_fwd_recv, stage2_desc_send_reqs, MPI_STATUSES_IGNORE, ierr)
+      deallocate(stage2_desc_send_reqs)
+    end if
+
+    ! Receiver处理描述信息
+    if (is_receiver) then
+
+      ! 按forwarder排序，便于聚合接收
+      do i = 1, n_stage2_recv - 1
+        min_idx = i
+        do j = i + 1, n_stage2_recv
+          if (stage2_recv_descs(3, j) < stage2_recv_descs(3, min_idx) .or. &
+              (stage2_recv_descs(3, j) == stage2_recv_descs(3, min_idx) .and. &
+               stage2_recv_descs(2, j) < stage2_recv_descs(2, min_idx))) then
+            min_idx = j
+          end if
+        end do
+        if (min_idx /= i) then
+          temp_desc = stage2_recv_descs(:, i)
+          stage2_recv_descs(:, i) = stage2_recv_descs(:, min_idx)
+          stage2_recv_descs(:, min_idx) = temp_desc
+        end if
+      end do
+
+      ! 计算接收缓冲区偏移
+      allocate(recv_offsets(n_stage2_recv))
+      recv_total_size = 0
+      do i = 1, n_stage2_recv
+        recv_offsets(i) = recv_total_size
+        recv_total_size = recv_total_size + stage2_recv_descs(1, i)
+      end do
+
+      ! 统计unique forwarder数量
+      n_fwd_for_recv = 0
+      allocate(recv_fwd_ranks(n_stage2_recv))
+      allocate(recv_fwd_counts(n_stage2_recv))
+      recv_fwd_counts = 0
+      do i = 1, n_stage2_recv
+        fwd_rank = stage2_recv_descs(3, i)
+        found = .false.
+        do j = 1, n_fwd_for_recv
+          if (recv_fwd_ranks(j) == fwd_rank) then
+            found = .true.
+            recv_fwd_counts(j) = recv_fwd_counts(j) + stage2_recv_descs(1, i)
+            exit
+          end if
+        end do
+        if (.not. found) then
+          n_fwd_for_recv = n_fwd_for_recv + 1
+          recv_fwd_ranks(n_fwd_for_recv) = fwd_rank
+          recv_fwd_counts(n_fwd_for_recv) = stage2_recv_descs(1, i)
+        end if
+      end do
+
+      ! 计算每个forwarder的偏移
+      if (n_fwd_for_recv > 0) then
+        allocate(recv_fwd_offsets(n_fwd_for_recv))
+        recv_fwd_offsets(1) = 0
+        do i = 2, n_fwd_for_recv
+          recv_fwd_offsets(i) = recv_fwd_offsets(i-1) + recv_fwd_counts(i-1)
+        end do
+        allocate(recv_agg_reqs(n_fwd_for_recv))
+      end if
+
+      if (recv_total_size > 0) then
+        allocate(recv_agg_buf(recv_total_size))
+      end if
+    end if
+
+    ! ============================================================
+    ! Phase 4: Stage 1 数据传输 (Sender -> Forwarder)
+    ! Sender 手动打包 overlap 数据到连续缓冲区，然后发送
+    ! Forwarder 用连续 buffer 接收 (MPI_INTEGER8)
+    ! ============================================================
+    if (is_sender .and. num_peers > 0) then
+      ! 计算总发送大小并分配缓冲区
+      total_send_size = 0
+      allocate(send_offsets(num_peers))
+      do i = 1, num_peers
+        send_offsets(i) = total_send_size
+        total_send_size = total_send_size + my_comm_descs(i)%payload_count
+      end do
+      allocate(send_buf(total_send_size))
+      allocate(stage1_payload_send_reqs(num_peers))
+
+      ! 打包每个 peer 的 overlap 数据到连续缓冲区
+      do i = 1, num_peers
+        payload_count = my_comm_descs(i)%payload_count
+        call pack_overlap_segment(data_array, my_xst, my_yst, my_memst, &
+                                  my_peers(i)%overlap_xst, my_peers(i)%overlap_xed, &
+                                  my_peers(i)%overlap_yst, my_peers(i)%overlap_yed, &
+                                  my_peers(i)%overlap_memst, my_peers(i)%overlap_memed, &
+                                  send_buf(send_offsets(i)+1 : send_offsets(i)+payload_count))
+      end do
+
+      ! 发送各 peer 的数据段
+      do i = 1, num_peers
+        payload_count = my_comm_descs(i)%payload_count
+        call MPI_Isend(send_buf(send_offsets(i) + 1), payload_count, MPI_INTEGER8, &
+                       my_comm_descs(i)%forwarder_rank, tag_payload_s1, mpi_comm, &
+                       stage1_payload_send_reqs(i), ierr)
+      end do
+    end if
+
+    ! Forwarder (可以是sender或receiver): 接收数据
+    if (my_n_fwd_recv > 0) then
+      do i = 1, my_n_fwd_recv
+        call MPI_Irecv(fwd_buf(fwd_buf_offsets(i) + 1), fwd_recv_descs(1, i), &
+                       MPI_INTEGER8, fwd_recv_descs(2, i), tag_payload_s1, &
+                       mpi_comm, fwd_recv_reqs(i), ierr)
+      end do
+      call MPI_Waitall(my_n_fwd_recv, fwd_recv_reqs, MPI_STATUSES_IGNORE, ierr)
+    end if
+
+    if (is_sender .and. num_peers > 0) then
+      call MPI_Waitall(num_peers, stage1_payload_send_reqs, MPI_STATUSES_IGNORE, ierr)
+      deallocate(stage1_payload_send_reqs)
+      deallocate(send_buf)
+      deallocate(send_offsets)
+    end if
+
+    ! ============================================================
+    ! Phase 5: 聚合打包 & Stage 2 发送 (Forwarder -> Receiver)
+    ! 注意：先让receiver post非阻塞接收，再让forwarder发送，避免死锁
+    ! ============================================================
+    
+    ! Receiver先post非阻塞接收
+    if (is_receiver .and. n_fwd_for_recv > 0) then
+      do i = 1, n_fwd_for_recv
+        call MPI_Irecv(recv_agg_buf(recv_fwd_offsets(i) + 1), recv_fwd_counts(i), &
+                       MPI_INTEGER8, recv_fwd_ranks(i), tag_payload_s2, &
+                       mpi_comm, recv_agg_reqs(i), ierr)
+      end do
+    end if
+
+    ! Forwarder聚合打包并发送
+    if (my_n_fwd_recv > 0) then
+      ! 按dst重新打包数据
+      bucket_pos = 0
+      do i = 1, my_n_fwd_recv
+        j = seg_to_agg(i)
+        agg_buf(agg_offset(j) + bucket_pos(j) + 1 : &
+                agg_offset(j) + bucket_pos(j) + fwd_recv_descs(1, i)) = &
+          fwd_buf(fwd_buf_offsets(i) + 1 : &
+                  fwd_buf_offsets(i) + fwd_recv_descs(1, i))
+        bucket_pos(j) = bucket_pos(j) + fwd_recv_descs(1, i)
+      end do
+
+      ! 发送聚合后的数据给每个unique dst
+      do i = 1, n_unique_dst
+        call MPI_Isend(agg_buf(agg_offset(i) + 1), agg_count(i), MPI_INTEGER8, &
+                       agg_dst(i), tag_payload_s2, mpi_comm, &
+                       fwd_send_reqs(i), ierr)
+      end do
+      call MPI_Waitall(n_unique_dst, fwd_send_reqs, MPI_STATUSES_IGNORE, ierr)
+    end if
+
+    ! Receiver等待接收完成
+    if (is_receiver .and. n_fwd_for_recv > 0) then
+      call MPI_Waitall(n_fwd_for_recv, recv_agg_reqs, MPI_STATUSES_IGNORE, ierr)
+    end if
+
+    ! ============================================================
+    ! Phase 6: 解包到 data_array
+    ! 使用 unpack_overlap_segment 将连续缓冲区数据写入 data_array
+    ! ============================================================
+    if (is_receiver .and. n_stage2_recv > 0) then
+      do i = 1, n_stage2_recv
+        src_rank = stage2_recv_descs(2, i)
+
+        ! 找到对应的peer信息
+        peer_idx = -1
+        do j = 1, num_peers
+          if (my_comm_descs(j)%src_rank == src_rank) then
+            peer_idx = j
+            exit
+          end if
+        end do
+
+        if (peer_idx > 0) then
+          payload_count = stage2_recv_descs(1, i)
+          call unpack_overlap_segment( &
+            recv_agg_buf(recv_offsets(i)+1 : recv_offsets(i)+payload_count), &
+            data_array, my_xst, my_yst, my_memst, &
+            my_peers(peer_idx)%overlap_xst, my_peers(peer_idx)%overlap_xed, &
+            my_peers(peer_idx)%overlap_yst, my_peers(peer_idx)%overlap_yed, &
+            my_peers(peer_idx)%overlap_memst, my_peers(peer_idx)%overlap_memed)
+        end if
+      end do
+    end if
+
+    ! ============================================================
+    ! Phase 7: 清理
+    ! ============================================================
+    if (allocated(n_desc_per_fwd)) deallocate(n_desc_per_fwd)
+
+    if (is_sender) then
+      if (allocated(stage1_send_descs)) deallocate(stage1_send_descs)
+    end if
+
+    if (my_n_fwd_recv > 0) then
+      if (allocated(fwd_recv_descs)) deallocate(fwd_recv_descs)
+      if (allocated(fwd_buf_offsets)) deallocate(fwd_buf_offsets)
+      if (allocated(fwd_buf)) deallocate(fwd_buf)
+      if (allocated(fwd_recv_reqs)) deallocate(fwd_recv_reqs)
+      if (allocated(seg_to_agg)) deallocate(seg_to_agg)
+      if (allocated(agg_dst)) deallocate(agg_dst)
+      if (allocated(agg_count)) deallocate(agg_count)
+      if (allocated(agg_offset)) deallocate(agg_offset)
+      if (allocated(agg_buf)) deallocate(agg_buf)
+      if (allocated(bucket_pos)) deallocate(bucket_pos)
+      if (allocated(fwd_send_reqs)) deallocate(fwd_send_reqs)
+    end if
+
+    if (is_receiver) then
+      if (allocated(stage2_recv_descs)) deallocate(stage2_recv_descs)
+      if (allocated(recv_offsets)) deallocate(recv_offsets)
+      if (allocated(recv_fwd_ranks)) deallocate(recv_fwd_ranks)
+      if (allocated(recv_fwd_counts)) deallocate(recv_fwd_counts)
+      if (allocated(recv_fwd_offsets)) deallocate(recv_fwd_offsets)
+      if (allocated(recv_agg_buf)) deallocate(recv_agg_buf)
+      if (allocated(recv_agg_reqs)) deallocate(recv_agg_reqs)
+    end if
+
+  end subroutine grid_transfer_2stage
 
   subroutine test_grid_overlap()
     implicit none
@@ -731,7 +1411,7 @@ contains
         end if
       end if
 
-      call log_notice("test_grid_overlap: NN mode="//to_str(nn_mode)// &
+      call log_print_master("test_grid_overlap: NN mode="//to_str(nn_mode)// &
                       " (1=one-to-one, 2=one-to-many, 3=many-to-one)")
     end if
 
@@ -747,7 +1427,7 @@ contains
       ! DA (LETKF) 数据格式: (mem, lev, lat, lon)
       allocate(da_data(my_nmem, my_nlev, my_ny, my_nx))
       da_data = 0
-      call log_notice("test_grid_overlap: DA data allocated, shape=("// &
+      call log_print_master("test_grid_overlap: DA data allocated, shape=("// &
                       to_str(my_nmem)//","//to_str(my_nlev)//","// &
                       to_str(my_ny)//","//to_str(my_nx)//") = "// &
                       to_str(my_nmem * my_nlev * my_ny * my_nx)//" elements")
@@ -764,14 +1444,14 @@ contains
       da_reshaped_data = reshape(da_data(1:my_nmem, 1:my_nlev, 1:my_ny, 1:my_nx), &
                                  shape=[my_nx, my_ny, my_nlev, my_nmem], &
                                  order=[4, 3, 2, 1])
-      call log_notice("test_grid_overlap: DA data reshaped to NN format, shape=("// &
+      call log_print_master("test_grid_overlap: DA data reshaped to NN format, shape=("// &
                       to_str(my_nx)//","//to_str(my_ny)//","// &
                       to_str(my_nlev)//","//to_str(my_nmem)//")")
     else if (is_nn) then
       ! NN 数据格式: (lon, lat, lev, mem)
       allocate(nn_data(my_nx, my_ny, my_nlev, my_nmem))
       nn_data = 0
-      call log_notice("test_grid_overlap: NN data allocated, shape=("// &
+      call log_print_master("test_grid_overlap: NN data allocated, shape=("// &
                       to_str(my_nx)//","//to_str(my_ny)//","// &
                       to_str(my_nlev)//","//to_str(my_nmem)//") = "// &
                       to_str(my_nx * my_ny * my_nlev * my_nmem)//" elements")
@@ -783,7 +1463,7 @@ contains
     call calc_letkf_ai_grid_overlap(MPI_COMM_WORLD, my_color, &
                                     my_xst, my_xed, my_yst, my_yed, &
                                     my_memst, my_memed, &
-                                    num_lon, num_lat, num_lev, MPI_INTEGER8, &
+                                    num_lon, num_lat, num_lev, &
                                     num_peers, my_peers, my_comm_descs, verbose=.true.)
 
     ! ============================================================
@@ -803,7 +1483,7 @@ contains
           end do
         end do
       end do
-      call log_notice("test_grid_overlap: DA data filled with global coordinates encoding")
+      call log_print_master("test_grid_overlap: DA data filled with global coordinates encoding")
     end if
 
     ! ============================================================
@@ -831,10 +1511,12 @@ contains
     ! DA->NN 传输: sender_color=DA_Color, recv_color=NN_Color
     if (is_da) then
       call grid_transfer_naive(MPI_COMM_WORLD, my_color, DA_Color, NN_Color, &
-                         num_peers, my_peers, my_comm_descs, da_reshaped_data, tag)
+                               my_xst, my_yst, my_memst, &
+                               num_peers, my_peers, my_comm_descs, da_reshaped_data, tag)
     else if (is_nn) then
       call grid_transfer_naive(MPI_COMM_WORLD, my_color, DA_Color, NN_Color, &
-                         num_peers, my_peers, my_comm_descs, nn_data, tag)
+                               my_xst, my_yst, my_memst, &
+                               num_peers, my_peers, my_comm_descs, nn_data, tag)
     end if
 
     call MPI_Barrier(MPI_COMM_WORLD, ierr)
@@ -871,22 +1553,90 @@ contains
     ! 汇总所有进程的错误数
     call MPI_Allreduce(err_count, total_err_count, 1, MPI_INTEGER, MPI_SUM, MPI_COMM_WORLD, ierr)
     if (total_err_count == 0) then
-      call log_print_master("test_grid_overlap: VALIDATION PASSED!")
+      call log_print_master("test_grid_overlap: NAIVE VALIDATION PASSED!")
     else
-      call log_print_master("test_grid_overlap: VALIDATION FAILED! total_errors="//to_str(total_err_count))
+      call log_print_master("test_grid_overlap: NAIVE VALIDATION FAILED! total_errors="//to_str(total_err_count))
+    end if
+
+    call MPI_Barrier(MPI_COMM_WORLD, ierr)
+
+    ! ============================================================
+    ! 12. 重置NN数据，测试两阶段通信
+    ! ============================================================
+    if (is_nn) then
+      nn_data = 0_8
+    end if
+    call MPI_Barrier(MPI_COMM_WORLD, ierr)
+
+    ! ============================================================
+    ! 13. 计算forwarder映射 (为两阶段通信做准备)
+    ! ============================================================
+    call calc_forwarder_mapping(MPI_COMM_WORLD, my_color, DA_Color, NN_Color, &
+                                num_peers, my_comm_descs)
+
+    ! ============================================================
+    ! 14. DA->NN 两阶段通信
+    ! ============================================================
+    tag = 4001
+    call log_print_master("test_grid_overlap: Testing grid_transfer_2stage...")
+
+    if (is_da) then
+      call grid_transfer_2stage(MPI_COMM_WORLD, my_color, DA_Color, NN_Color, &
+                                my_xst, my_yst, my_memst, &
+                                num_peers, my_peers, my_comm_descs, da_reshaped_data, tag)
+    else if (is_nn) then
+      call grid_transfer_2stage(MPI_COMM_WORLD, my_color, DA_Color, NN_Color, &
+                                my_xst, my_yst, my_memst, &
+                                num_peers, my_peers, my_comm_descs, nn_data, tag)
+    end if
+
+    call MPI_Barrier(MPI_COMM_WORLD, ierr)
+
+    ! ============================================================
+    ! 15. 验证两阶段通信结果
+    ! ============================================================
+    err_count = 0
+    if (is_nn) then
+      do im = 1, my_nmem
+        do iz = 1, my_nlev
+          do iy = 1, my_ny
+            do ix = 1, my_nx
+              global_x = my_xst + ix - 1
+              global_y = my_yst + iy - 1
+              expect_val = int(my_memst + im - 1, 8) * 100000000_8 + &
+                           int(global_x, 8) * 100000_8 + int(global_y, 8) * 100_8 + int(iz, 8)
+              if (nn_data(ix, iy, iz, im) /= expect_val) then
+                err_count = err_count + 1
+                if (err_count <= 5) then
+                  call log_error("test_grid_overlap 2STAGE: MISMATCH at local("// &
+                                 to_str(ix)//","//to_str(iy)//","//to_str(iz)//","//to_str(im)//") "// &
+                                 "global_mem="//to_str(my_memst + im - 1)//" "// &
+                                 "global("//to_str(global_x)//","//to_str(global_y)//") "// &
+                                 "got="//to_str(nn_data(ix, iy, iz, im))//" expect="//to_str(expect_val))
+                end if
+              end if
+            end do
+          end do
+        end do
+      end do
+    end if
+
+    ! 汇总所有进程的错误数
+    call MPI_Allreduce(err_count, total_err_count, 1, MPI_INTEGER, MPI_SUM, MPI_COMM_WORLD, ierr)
+    if (total_err_count == 0) then
+      call log_print_master("test_grid_overlap: 2STAGE VALIDATION PASSED!")
+    else
+      call log_print_master("test_grid_overlap: 2STAGE VALIDATION FAILED! total_errors="//to_str(total_err_count))
     end if
 
     call MPI_Barrier(MPI_COMM_WORLD, ierr)
     call log_print_master("END: test_grid_overlap")
 
     ! ============================================================
-    ! 11. 清理
+    ! 16. 清理
     ! ============================================================
-    ! 释放MPI subarray类型 (存储在my_comm_descs中)
-    if (allocated(my_comm_descs)) then
-      call free_comm_desc_subarrays(num_peers, my_comm_descs)
-      deallocate(my_comm_descs)
-    end if
+    ! 释放通信描述数组
+    if (allocated(my_comm_descs)) deallocate(my_comm_descs)
     if (allocated(my_peers)) deallocate(my_peers)
     if (allocated(da_ranks)) deallocate(da_ranks)
     if (allocated(nn_ranks)) deallocate(nn_ranks)
