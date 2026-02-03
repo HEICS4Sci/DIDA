@@ -1072,6 +1072,12 @@ contains
         bucket_pos(j) = bucket_pos(j) + fwd_recv_descs(1, i)
       end do
 
+      ! ! DEBUG: 注入毒值测试验证逻辑 (取消注释以启用)
+      ! if (world_rank == 0 .and. fwd_buf_total_size > 0) then
+      !   agg_buf(1) = -999999_8
+      !   call log_notice("DEBUG: Forwarder rank "//to_str(world_rank)//" injected poison value at agg_buf(1)")
+      ! end if
+
       ! 发送聚合后的数据给每个unique dst
       do i = 1, n_unique_dst
         call MPI_Isend(agg_buf(agg_offset(i) + 1), agg_count(i), MPI_INTEGER8, &
