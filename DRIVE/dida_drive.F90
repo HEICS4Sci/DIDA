@@ -1185,7 +1185,8 @@ contains
     ! NN 格式: (lon, lat, lev, mem)
     integer(8), allocatable :: da_data(:,:,:,:)           ! (mem, lev, lat, lon)
     integer(8), allocatable :: da_reshaped_data(:,:,:,:)  ! (lon, lat, lev, mem) - DA数据reshape为NN格式
-    integer(8), allocatable :: nn_data(:,:,:,:)           ! (lon, lat, lev, mem)
+    integer(8), allocatable :: nn_data_naive(:,:,:,:)     ! (lon, lat, lev, mem) - naive传输结果
+    integer(8), allocatable :: nn_data_2stage(:,:,:,:)    ! (lon, lat, lev, mem) - 2stage传输结果
 
     ! overlap计算输出
     integer :: num_peers
@@ -1449,8 +1450,11 @@ contains
                       to_str(my_nlev)//","//to_str(my_nmem)//")")
     else if (is_nn) then
       ! NN 数据格式: (lon, lat, lev, mem)
-      allocate(nn_data(my_nx, my_ny, my_nlev, my_nmem))
-      nn_data = 0
+      ! 分配两个数组分别用于 naive 和 2stage 传输
+      allocate(nn_data_naive(my_nx, my_ny, my_nlev, my_nmem))
+      allocate(nn_data_2stage(my_nx, my_ny, my_nlev, my_nmem))
+      nn_data_naive = 0
+      nn_data_2stage = 0
       call log_print_master("test_grid_overlap: NN data allocated, shape=("// &
                       to_str(my_nx)//","//to_str(my_ny)//","// &
                       to_str(my_nlev)//","//to_str(my_nmem)//") = "// &
@@ -1516,13 +1520,13 @@ contains
     else if (is_nn) then
       call grid_transfer_naive(MPI_COMM_WORLD, my_color, DA_Color, NN_Color, &
                                my_xst, my_yst, my_memst, &
-                               num_peers, my_peers, my_comm_descs, nn_data, tag)
+                               num_peers, my_peers, my_comm_descs, nn_data_naive, tag)
     end if
 
     call MPI_Barrier(MPI_COMM_WORLD, ierr)
 
     ! ============================================================
-    ! 11. 验证NN接收的数据
+    ! 11. 验证NN接收的数据 (naive)
     ! ============================================================
     err_count = 0
     if (is_nn) then
@@ -1534,14 +1538,14 @@ contains
               global_y = my_yst + iy - 1
               expect_val = int(my_memst + im - 1, 8) * 100000000_8 + &
                            int(global_x, 8) * 100000_8 + int(global_y, 8) * 100_8 + int(iz, 8)
-              if (nn_data(ix, iy, iz, im) /= expect_val) then
+              if (nn_data_naive(ix, iy, iz, im) /= expect_val) then
                 err_count = err_count + 1
                 if (err_count <= 5) then
-                  call log_error("test_grid_overlap: MISMATCH at local("// &
+                  call log_error("test_grid_overlap NAIVE: MISMATCH at local("// &
                                  to_str(ix)//","//to_str(iy)//","//to_str(iz)//","//to_str(im)//") "// &
                                  "global_mem="//to_str(my_memst + im - 1)//" "// &
                                  "global("//to_str(global_x)//","//to_str(global_y)//") "// &
-                                 "got="//to_str(nn_data(ix, iy, iz, im))//" expect="//to_str(expect_val))
+                                 "got="//to_str(nn_data_naive(ix, iy, iz, im))//" expect="//to_str(expect_val))
                 end if
               end if
             end do
@@ -1556,20 +1560,13 @@ contains
       call log_print_master("test_grid_overlap: NAIVE VALIDATION PASSED!")
     else
       call log_print_master("test_grid_overlap: NAIVE VALIDATION FAILED! total_errors="//to_str(total_err_count))
+      call MPI_Abort(MPI_COMM_WORLD, 1, ierr)
     end if
 
     call MPI_Barrier(MPI_COMM_WORLD, ierr)
 
     ! ============================================================
-    ! 12. 重置NN数据，测试两阶段通信
-    ! ============================================================
-    if (is_nn) then
-      nn_data = 0_8
-    end if
-    call MPI_Barrier(MPI_COMM_WORLD, ierr)
-
-    ! ============================================================
-    ! 13. 计算forwarder映射 (为两阶段通信做准备)
+    ! 12. 计算forwarder映射 (为两阶段通信做准备)
     ! ============================================================
     call calc_forwarder_mapping(MPI_COMM_WORLD, my_color, DA_Color, NN_Color, &
                                 num_peers, my_comm_descs)
@@ -1587,13 +1584,13 @@ contains
     else if (is_nn) then
       call grid_transfer_2stage(MPI_COMM_WORLD, my_color, DA_Color, NN_Color, &
                                 my_xst, my_yst, my_memst, &
-                                num_peers, my_peers, my_comm_descs, nn_data, tag)
+                                num_peers, my_peers, my_comm_descs, nn_data_2stage, tag)
     end if
 
     call MPI_Barrier(MPI_COMM_WORLD, ierr)
 
     ! ============================================================
-    ! 15. 验证两阶段通信结果
+    ! 14. 验证两阶段通信结果
     ! ============================================================
     err_count = 0
     if (is_nn) then
@@ -1605,14 +1602,14 @@ contains
               global_y = my_yst + iy - 1
               expect_val = int(my_memst + im - 1, 8) * 100000000_8 + &
                            int(global_x, 8) * 100000_8 + int(global_y, 8) * 100_8 + int(iz, 8)
-              if (nn_data(ix, iy, iz, im) /= expect_val) then
+              if (nn_data_2stage(ix, iy, iz, im) /= expect_val) then
                 err_count = err_count + 1
                 if (err_count <= 5) then
                   call log_error("test_grid_overlap 2STAGE: MISMATCH at local("// &
                                  to_str(ix)//","//to_str(iy)//","//to_str(iz)//","//to_str(im)//") "// &
                                  "global_mem="//to_str(my_memst + im - 1)//" "// &
                                  "global("//to_str(global_x)//","//to_str(global_y)//") "// &
-                                 "got="//to_str(nn_data(ix, iy, iz, im))//" expect="//to_str(expect_val))
+                                 "got="//to_str(nn_data_2stage(ix, iy, iz, im))//" expect="//to_str(expect_val))
                 end if
               end if
             end do
@@ -1627,6 +1624,42 @@ contains
       call log_print_master("test_grid_overlap: 2STAGE VALIDATION PASSED!")
     else
       call log_print_master("test_grid_overlap: 2STAGE VALIDATION FAILED! total_errors="//to_str(total_err_count))
+      call MPI_Abort(MPI_COMM_WORLD, 1, ierr)
+    end if
+
+    ! ============================================================
+    ! 15. 对比验证: 2stage结果 vs naive结果
+    ! ============================================================
+    err_count = 0
+    if (is_nn) then
+      do im = 1, my_nmem
+        do iz = 1, my_nlev
+          do iy = 1, my_ny
+            do ix = 1, my_nx
+              if (nn_data_2stage(ix, iy, iz, im) /= nn_data_naive(ix, iy, iz, im)) then
+                err_count = err_count + 1
+                if (err_count <= 5) then
+                  global_x = my_xst + ix - 1
+                  global_y = my_yst + iy - 1
+                  call log_error("test_grid_overlap COMPARE: MISMATCH at local("// &
+                                 to_str(ix)//","//to_str(iy)//","//to_str(iz)//","//to_str(im)//") "// &
+                                 "global("//to_str(global_x)//","//to_str(global_y)//") "// &
+                                 "2stage="//to_str(nn_data_2stage(ix, iy, iz, im))//" naive="//to_str(nn_data_naive(ix, iy, iz, im)))
+                end if
+              end if
+            end do
+          end do
+        end do
+      end do
+    end if
+
+    ! 汇总对比验证的错误数
+    call MPI_Allreduce(err_count, total_err_count, 1, MPI_INTEGER, MPI_SUM, MPI_COMM_WORLD, ierr)
+    if (total_err_count == 0) then
+      call log_print_master("test_grid_overlap: 2STAGE vs NAIVE COMPARISON PASSED!")
+    else
+      call log_print_master("test_grid_overlap: 2STAGE vs NAIVE COMPARISON FAILED! total_errors="//to_str(total_err_count))
+      call MPI_Abort(MPI_COMM_WORLD, 1, ierr)
     end if
 
     call MPI_Barrier(MPI_COMM_WORLD, ierr)
@@ -1642,7 +1675,8 @@ contains
     if (allocated(nn_ranks)) deallocate(nn_ranks)
     if (allocated(da_data)) deallocate(da_data)
     if (allocated(da_reshaped_data)) deallocate(da_reshaped_data)
-    if (allocated(nn_data)) deallocate(nn_data)
+    if (allocated(nn_data_naive)) deallocate(nn_data_naive)
+    if (allocated(nn_data_2stage)) deallocate(nn_data_2stage)
 
   end subroutine test_grid_overlap
 
