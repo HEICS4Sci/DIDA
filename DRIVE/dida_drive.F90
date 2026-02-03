@@ -217,6 +217,8 @@ contains
     ! MPI subarray参数
     ! 数据格式: (lon, lat, lev, mem)
     integer :: array_of_sizes(4)     ! 完整本地数组各维度大小
+    integer :: subarray_size         ! MPI_Type_size返回的subarray字节大小
+    integer :: basetype_size         ! 基本数据类型的字节大小
     integer :: array_of_subsizes(4)  ! 子数组各维度大小
     integer :: array_of_starts(4)    ! 子数组起始位置 (0-based)
 
@@ -329,6 +331,18 @@ contains
           ! payload_count = 子数组元素总数
           my_comm_descs(count)%payload_count = array_of_subsizes(1) * array_of_subsizes(2) * &
                                                array_of_subsizes(3) * array_of_subsizes(4)
+
+          ! 断言：验证MPI subarray大小与计算的payload_count一致
+          call MPI_Type_size(my_comm_descs(count)%subarray, subarray_size, ierr)
+          call MPI_Type_size(mpi_datatype, basetype_size, ierr)
+          if (subarray_size /= my_comm_descs(count)%payload_count * basetype_size) then
+            call log_error("calc_letkf_ai_grid_overlap: ASSERT FAILED! "// &
+                           "subarray_size="//to_str(subarray_size)// &
+                           " != payload_count*basetype_size="// &
+                           to_str(my_comm_descs(count)%payload_count * basetype_size)// &
+                           " (payload_count="//to_str(my_comm_descs(count)%payload_count)// &
+                           ", basetype_size="//to_str(basetype_size)//")")
+          end if
           ! src_rank 和 dst_rank 取决于本进程的角色
           ! DA进程发送数据给NN进程，NN进程从DA进程接收数据
           if (my_color == DA_Color) then
@@ -392,6 +406,70 @@ contains
     end do
   end subroutine free_comm_desc_subarrays
 
+  ! ============================================================
+  ! 子程序：执行网格数据传输
+  ! 根据本进程的color和peer的color决定发送或接收
+  ! sender_color -> recv_color 方向传输
+  ! ============================================================
+  subroutine grid_transfer_naive(mpi_comm, my_color, sender_color, recv_color, &
+                           num_peers, my_peers, my_comm_descs, data_array, tag)
+    implicit none
+    integer, intent(in) :: mpi_comm             ! MPI通信域
+    integer, intent(in) :: my_color             ! 本进程的color
+    integer, intent(in) :: sender_color         ! 发送方的color
+    integer, intent(in) :: recv_color           ! 接收方的color
+    integer, intent(in) :: num_peers            ! peer数量
+    type(peer_overlap_t), intent(in) :: my_peers(:)         ! 网格重叠信息数组 (用于获取peer_color)
+    type(peer_comm_desc_t), intent(in) :: my_comm_descs(:)  ! 通信描述数组
+    integer(8), intent(inout) :: data_array(:,:,:,:)        ! 数据数组 (lon, lat, lev, mem)
+    integer, intent(in) :: tag                  ! MPI消息tag
+
+    integer, allocatable :: reqs(:)
+    integer :: i, ierr, req_count
+    integer :: world_rank
+
+    if (num_peers <= 0) return
+
+    call MPI_Comm_rank(mpi_comm, world_rank, ierr)
+
+    allocate(reqs(num_peers))
+    req_count = 0
+
+    do i = 1, num_peers
+      if (my_color == sender_color .and. my_peers(i)%peer_color == recv_color) then
+        ! 本进程是发送方，peer是接收方 -> 发送数据
+        req_count = req_count + 1
+        if (world_rank == 78) then
+          call log_notice("grid_transfer_naive: SEND payload_count="//to_str(my_comm_descs(i)%payload_count)// &
+                          " to rank="//to_str(my_comm_descs(i)%dst_rank)// &
+                          " overlap_lon["//to_str(my_peers(i)%overlap_xst)//":"//to_str(my_peers(i)%overlap_xed)//"]"// &
+                          " overlap_lat["//to_str(my_peers(i)%overlap_yst)//":"//to_str(my_peers(i)%overlap_yed)//"]"// &
+                          " overlap_mem["//to_str(my_peers(i)%overlap_memst)//":"//to_str(my_peers(i)%overlap_memed)//"]")
+        end if
+        call MPI_Isend(data_array, 1, my_comm_descs(i)%subarray, &
+                       my_comm_descs(i)%dst_rank, tag, mpi_comm, reqs(req_count), ierr)
+      else if (my_color == recv_color .and. my_peers(i)%peer_color == sender_color) then
+        ! 本进程是接收方，peer是发送方 -> 接收数据
+        req_count = req_count + 1
+        if (world_rank == 78) then
+          call log_notice("grid_transfer_naive: RECV payload_count="//to_str(my_comm_descs(i)%payload_count)// &
+                          " from rank="//to_str(my_comm_descs(i)%src_rank)// &
+                          " overlap_lon["//to_str(my_peers(i)%overlap_xst)//":"//to_str(my_peers(i)%overlap_xed)//"]"// &
+                          " overlap_lat["//to_str(my_peers(i)%overlap_yst)//":"//to_str(my_peers(i)%overlap_yed)//"]"// &
+                          " overlap_mem["//to_str(my_peers(i)%overlap_memst)//":"//to_str(my_peers(i)%overlap_memed)//"]")
+        end if
+        call MPI_Irecv(data_array, 1, my_comm_descs(i)%subarray, &
+                       my_comm_descs(i)%src_rank, tag, mpi_comm, reqs(req_count), ierr)
+      end if
+    end do
+
+    if (req_count > 0) then
+      call MPI_Waitall(req_count, reqs, MPI_STATUSES_IGNORE, ierr)
+    end if
+    deallocate(reqs)
+
+  end subroutine grid_transfer_naive
+
   subroutine test_grid_overlap()
     implicit none
     ! MPI相关变量
@@ -433,6 +511,15 @@ contains
     integer :: num_peers
     type(peer_overlap_t), allocatable :: my_peers(:)
     type(peer_comm_desc_t), allocatable :: my_comm_descs(:)
+
+    ! MPI通信变量
+    integer :: tag
+
+    ! 验证变量
+    integer :: ix, iy, iz, im      ! 循环索引
+    integer :: global_x, global_y  ! 全局坐标
+    integer(8) :: fill_val, expect_val
+    integer :: err_count, total_err_count
 
     ! ============================================================
     ! 1. 获取MPI基本信息
@@ -699,7 +786,96 @@ contains
                                     num_lon, num_lat, num_lev, MPI_INTEGER8, &
                                     num_peers, my_peers, my_comm_descs, verbose=.true.)
 
+    ! ============================================================
+    ! 9. 填充DA数据 (用于验证)
+    ! ============================================================
+    if (is_da) then
+      do im = 1, my_nmem
+        do iz = 1, my_nlev
+          do iy = 1, my_ny
+            do ix = 1, my_nx
+              global_x = my_xst + ix - 1
+              global_y = my_yst + iy - 1
+              fill_val = int(my_memst + im - 1, 8) * 100000000_8 + &
+                         int(global_x, 8) * 100000_8 + int(global_y, 8) * 100_8 + int(iz, 8)
+              da_reshaped_data(ix, iy, iz, im) = fill_val
+            end do
+          end do
+        end do
+      end do
+      call log_notice("test_grid_overlap: DA data filled with global coordinates encoding")
+    end if
+
+    ! ============================================================
+    ! 10. DA->NN 直接通信 (无2-stage转发)
+    ! DA进程：发送overlap区域给每个NN peer
+    ! NN进程：从每个DA peer接收overlap区域
+    ! ============================================================
+    tag = 3001
     call MPI_Barrier(MPI_COMM_WORLD, ierr)
+
+    ! ! 打印通信信息
+    ! if (is_da) then
+    !   do i = 1, num_peers
+    !     call log_notice("test_grid_overlap: DA send to NN rank="//to_str(my_comm_descs(i)%dst_rank)// &
+    !                     " payload_count="//to_str(my_comm_descs(i)%payload_count))
+    !   end do
+    ! end if
+    ! if (is_nn) then
+    !   do i = 1, num_peers
+    !     call log_notice("test_grid_overlap: NN recv from DA rank="//to_str(my_comm_descs(i)%src_rank)// &
+    !                     " payload_count="//to_str(my_comm_descs(i)%payload_count))
+    !   end do
+    ! end if
+
+    ! DA->NN 传输: sender_color=DA_Color, recv_color=NN_Color
+    if (is_da) then
+      call grid_transfer_naive(MPI_COMM_WORLD, my_color, DA_Color, NN_Color, &
+                         num_peers, my_peers, my_comm_descs, da_reshaped_data, tag)
+    else if (is_nn) then
+      call grid_transfer_naive(MPI_COMM_WORLD, my_color, DA_Color, NN_Color, &
+                         num_peers, my_peers, my_comm_descs, nn_data, tag)
+    end if
+
+    call MPI_Barrier(MPI_COMM_WORLD, ierr)
+
+    ! ============================================================
+    ! 11. 验证NN接收的数据
+    ! ============================================================
+    err_count = 0
+    if (is_nn) then
+      do im = 1, my_nmem
+        do iz = 1, my_nlev
+          do iy = 1, my_ny
+            do ix = 1, my_nx
+              global_x = my_xst + ix - 1
+              global_y = my_yst + iy - 1
+              expect_val = int(my_memst + im - 1, 8) * 100000000_8 + &
+                           int(global_x, 8) * 100000_8 + int(global_y, 8) * 100_8 + int(iz, 8)
+              if (nn_data(ix, iy, iz, im) /= expect_val) then
+                err_count = err_count + 1
+                if (err_count <= 5) then
+                  call log_error("test_grid_overlap: MISMATCH at local("// &
+                                 to_str(ix)//","//to_str(iy)//","//to_str(iz)//","//to_str(im)//") "// &
+                                 "global_mem="//to_str(my_memst + im - 1)//" "// &
+                                 "global("//to_str(global_x)//","//to_str(global_y)//") "// &
+                                 "got="//to_str(nn_data(ix, iy, iz, im))//" expect="//to_str(expect_val))
+                end if
+              end if
+            end do
+          end do
+        end do
+      end do
+    end if
+
+    ! 汇总所有进程的错误数
+    call MPI_Allreduce(err_count, total_err_count, 1, MPI_INTEGER, MPI_SUM, MPI_COMM_WORLD, ierr)
+    if (total_err_count == 0) then
+      call log_print_master("test_grid_overlap: VALIDATION PASSED!")
+    else
+      call log_print_master("test_grid_overlap: VALIDATION FAILED! total_errors="//to_str(total_err_count))
+    end if
+
     call MPI_Barrier(MPI_COMM_WORLD, ierr)
     call log_print_master("END: test_grid_overlap")
 
