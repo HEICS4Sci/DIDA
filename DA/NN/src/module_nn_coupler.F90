@@ -172,8 +172,9 @@ contains
     integer :: gt_num_peers_reverse
     type(gt_peer_overlap_t), allocatable :: gt_my_peers_reverse(:)
     type(gt_peer_comm_desc_t), allocatable :: gt_my_comm_descs_reverse(:)
-    real(8), allocatable :: gt_send_data_reverse(:,:,:,:)  ! (lon, lat, lev, mem) 格式 - naive 反向发送
+    real(8), allocatable :: gt_send_data_reverse(:,:,:,:)  ! (lon, lat, lev, mem) 格式 - 反向发送
     logical :: gt_reverse_initialized = .false.
+    logical :: gt_fwd_reverse_initialized = .false.
     ! 验证变量
     integer :: gt_err_count, gt_total_err
     real(8) :: gt_diff, gt_max_diff, gt_tol
@@ -424,6 +425,26 @@ contains
                                   gt_send_data_reverse, gt_tag)
       call GPTLstop("nn_grid_transfer_reverse_send")
       call log_notice("END: grid_transfer naive NN->DA, Cycle "//to_str(ts))
+
+      ! ============================================================
+      ! grid_transfer_2stage 反向发送 (NN->DA)
+      ! ============================================================
+      call GPTLstart("nn_grid_transfer_reverse_2stage_send")
+      ! 首次调用时计算反向 forwarder 映射
+      if (.not. gt_fwd_reverse_initialized) then
+        call gt_calc_forwarder_mapping(MPI_COMM_WORLD, NN_Color, NN_Color, DA_Color, &
+                                       gt_num_peers_reverse, gt_my_comm_descs_reverse)
+        gt_fwd_reverse_initialized = .true.
+        call log_notice("grid_transfer: NN reverse forwarder mapping calculated")
+      end if
+
+      gt_tag = 8001 + ts
+      call gt_transfer_2stage_r8(MPI_COMM_WORLD, NN_Color, NN_Color, DA_Color, &
+                                  lon_st, lat_st, mem_st, &
+                                  gt_num_peers_reverse, gt_my_peers_reverse, gt_my_comm_descs_reverse, &
+                                  gt_send_data_reverse, gt_tag)
+      call GPTLstop("nn_grid_transfer_reverse_2stage_send")
+      call log_notice("END: grid_transfer 2stage NN->DA, Cycle "//to_str(ts))
 
     end do
     deallocate (recvdata)
