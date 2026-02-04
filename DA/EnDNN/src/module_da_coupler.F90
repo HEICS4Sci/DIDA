@@ -506,6 +506,16 @@ contains
     integer :: gt_ix, gt_iy, gt_iz, gt_im
     integer :: gt_reverse_2stage_err_count, gt_reverse_2stage_total_err
     real(8) :: gt_reverse_2stage_diff, gt_reverse_2stage_max_diff
+    ! 数据有效性检查变量
+    real(8) :: gt_mct_min, gt_mct_max, gt_naive_min, gt_naive_max
+    integer :: gt_mct_nonzero, gt_naive_nonzero
+    ! Roundtrip 验证变量 (DA->NN->DA 完整往返)
+    integer :: gt_roundtrip_mct_err_count, gt_roundtrip_mct_total_err
+    integer :: gt_roundtrip_gt_err_count, gt_roundtrip_gt_total_err
+    real(8) :: gt_roundtrip_mct_diff, gt_roundtrip_mct_max_diff
+    real(8) :: gt_roundtrip_gt_diff, gt_roundtrip_gt_max_diff
+    real(8) :: gt_orig_min, gt_orig_max
+    integer :: gt_orig_nonzero
 
     call GPTLstart("initial_members")
     call log_notice("BEGIN: initial_members")
@@ -646,13 +656,15 @@ contains
     !   print *, "perlin_member_counts=", perlin_member_counts
     !   print *, "perlin_std_profile=", perlin_std_profile
     ! end if
+    call log_print_master("BEGIN: generate_members_main")
     call GPTLstart("generate_members_main")
-    ! call generate_members_main(mem_num, num_members_files, init_root_path, &
-    !                            octaves, persistence, amplitude, stretch, &
-    !                            perlin_member_counts, perlin_std_profile, &
-    !                            num_lon, num_lat, dnn_max, num_grids, &
-    !                            MPI_DA_GROUP, perlin_data)
+    call generate_members_main(mem_num, num_members_files, init_root_path, &
+                               octaves, persistence, amplitude, stretch, &
+                               perlin_member_counts, perlin_std_profile, &
+                               num_lon, num_lat, dnn_max, num_grids, &
+                               MPI_DA_GROUP, perlin_data)
     call GPTLstop("generate_members_main")
+    call log_print_master("END: generate_members_main")
 
     ! TODO: fixed nc_mem=1
     if (nc_mem > 0) then
@@ -758,6 +770,24 @@ contains
         end do
         n_start = n_start + da_var_lev(i)
       end do
+
+      ! ============================================================
+      ! 填充测试数据 (用于验证 grid_transfer)
+      ! 使用全局坐标生成唯一值: value = lon + lat*1000 + lev*1000000 + mem*1000000000
+      ! ============================================================
+      ! do gt_im = 1, svr_ensemble
+      !   do gt_iz = 1, dnn_max
+      !     do gt_iy = 1, ny
+      !       do gt_ix = 1, nx
+      !         data_to_svr(gt_im, gt_iz, gt_iy, gt_ix) = &
+      !           dble(xst + gt_ix - 1) + &                    ! lon (全局)
+      !           dble(yst + gt_iy - 1) * 1.0d3 + &            ! lat (全局) * 1000
+      !           dble(gt_iz) * 1.0d6 + &                      ! lev * 1000000
+      !           dble(gt_im) * 1.0d9                          ! mem * 1000000000
+      !       end do
+      !     end do
+      !   end do
+      ! end do
 
       nn_data_4dview = reshape(data_to_svr(1:svr_ensemble, 1:dnn_max, 1:ny, 1:nx), &
                                shape=[dnn_max, nx, ny, mem_num], &
@@ -873,11 +903,25 @@ contains
       gt_reverse_tol = 1.0d-17
       gt_reverse_err_count = 0
       gt_reverse_max_diff = 0.0d0
+      ! 数据有效性检查：统计最小值、最大值和非零元素数
+      gt_mct_min = huge(1.0d0)
+      gt_mct_max = -huge(1.0d0)
+      gt_naive_min = huge(1.0d0)
+      gt_naive_max = -huge(1.0d0)
+      gt_mct_nonzero = 0
+      gt_naive_nonzero = 0
 
       do gt_im = 1, svr_ensemble
         do gt_iz = 1, dnn_max
           do gt_iy = 1, ny
             do gt_ix = 1, nx
+              ! 数据有效性检查
+              gt_mct_min = min(gt_mct_min, dble(data_from_svr(gt_im, gt_iz, gt_iy, gt_ix)))
+              gt_mct_max = max(gt_mct_max, dble(data_from_svr(gt_im, gt_iz, gt_iy, gt_ix)))
+              gt_naive_min = min(gt_naive_min, gt_recv_data_reverse(gt_ix, gt_iy, gt_iz, gt_im))
+              gt_naive_max = max(gt_naive_max, gt_recv_data_reverse(gt_ix, gt_iy, gt_iz, gt_im))
+              if (abs(dble(data_from_svr(gt_im, gt_iz, gt_iy, gt_ix))) > 1.0d-30) gt_mct_nonzero = gt_mct_nonzero + 1
+              if (abs(gt_recv_data_reverse(gt_ix, gt_iy, gt_iz, gt_im)) > 1.0d-30) gt_naive_nonzero = gt_naive_nonzero + 1
               ! data_from_svr(mem, lev, lat, lon) vs gt_recv_data_reverse(lon, lat, lev, mem)
               gt_reverse_diff = abs(data_from_svr(gt_im, gt_iz, gt_iy, gt_ix) - &
                                     gt_recv_data_reverse(gt_ix, gt_iy, gt_iz, gt_im))
@@ -901,6 +945,17 @@ contains
       call MPI_Allreduce(gt_reverse_err_count, gt_reverse_total_err, 1, MPI_INTEGER, MPI_SUM, MPI_DA_GROUP, ierr)
 
       if (myrank == 0) then
+        ! 打印数据有效性信息
+        write(gt_reverse_log_msg, '(A,E12.5,A,E12.5,A,I0)') &
+          'REVERSE DATA CHECK: MCT min=', gt_mct_min, ' max=', gt_mct_max, ' nonzero=', gt_mct_nonzero
+        call log_notice(trim(gt_reverse_log_msg))
+        write(gt_reverse_log_msg, '(A,E12.5,A,E12.5,A,I0)') &
+          'REVERSE DATA CHECK: NAIVE min=', gt_naive_min, ' max=', gt_naive_max, ' nonzero=', gt_naive_nonzero
+        call log_notice(trim(gt_reverse_log_msg))
+        ! 警告：如果数据全为0
+        if (gt_mct_nonzero == 0 .and. gt_naive_nonzero == 0) then
+          call log_warning('WARNING: Both MCT and NAIVE reverse data are all zeros! Validation may be meaningless.')
+        end if
         if (gt_reverse_total_err == 0) then
           write(gt_reverse_log_msg, '(A,I0,A,E15.8)') &
             'grid_transfer REVERSE VALIDATION PASSED! Cycle ', ts, ' max_diff=', gt_reverse_max_diff
@@ -983,6 +1038,98 @@ contains
         end if
       end if
       call GPTLstop("letkf_grid_transfer_reverse_2stage_validate")
+
+      ! ============================================================
+      ! Roundtrip 验证: 验证数据经过 DA->NN->DA 往返后是否一致
+      ! 原始数据 data_to_svr 经过发送和接收后应该与 data_from_svr 完全一致
+      ! ============================================================
+      call GPTLstart("letkf_grid_transfer_roundtrip_validate")
+      gt_roundtrip_mct_err_count = 0
+      gt_roundtrip_mct_max_diff = 0.0d0
+      gt_roundtrip_gt_err_count = 0
+      gt_roundtrip_gt_max_diff = 0.0d0
+      ! 统计原始数据的有效性
+      gt_orig_min = huge(1.0d0)
+      gt_orig_max = -huge(1.0d0)
+      gt_orig_nonzero = 0
+
+      do gt_im = 1, svr_ensemble
+        do gt_iz = 1, dnn_max
+          do gt_iy = 1, ny
+            do gt_ix = 1, nx
+              ! 原始数据有效性检查 (data_to_svr 格式: mem, lev, lat, lon)
+              gt_orig_min = min(gt_orig_min, dble(data_to_svr(gt_im, gt_iz, gt_iy, gt_ix)))
+              gt_orig_max = max(gt_orig_max, dble(data_to_svr(gt_im, gt_iz, gt_iy, gt_ix)))
+              if (abs(dble(data_to_svr(gt_im, gt_iz, gt_iy, gt_ix))) > 1.0d-30) gt_orig_nonzero = gt_orig_nonzero + 1
+
+              ! MCT roundtrip 验证: data_to_svr vs data_from_svr
+              gt_roundtrip_mct_diff = abs(dble(data_to_svr(gt_im, gt_iz, gt_iy, gt_ix)) - &
+                                          dble(data_from_svr(gt_im, gt_iz, gt_iy, gt_ix)))
+              gt_roundtrip_mct_max_diff = max(gt_roundtrip_mct_max_diff, gt_roundtrip_mct_diff)
+              if (gt_roundtrip_mct_diff > gt_reverse_tol) then
+                gt_roundtrip_mct_err_count = gt_roundtrip_mct_err_count + 1
+                if (gt_roundtrip_mct_err_count <= 5) then
+                  write(gt_reverse_log_msg, '(A,I0,A,I0,A,I0,A,I0,A,E15.8,A,E15.8)') &
+                    'MCT ROUNDTRIP MISMATCH at (', gt_ix, ',', gt_iy, ',', gt_iz, ',', gt_im, &
+                    ') orig=', data_to_svr(gt_im, gt_iz, gt_iy, gt_ix), &
+                    ' recv=', data_from_svr(gt_im, gt_iz, gt_iy, gt_ix)
+                  call log_error(trim(gt_reverse_log_msg))
+                end if
+              end if
+
+              ! grid_transfer 2stage roundtrip 验证: gt_send_data vs gt_recv_data_reverse_2stage
+              ! gt_send_data 格式: (lon, lat, lev, mem), gt_recv_data_reverse_2stage 格式: (lon, lat, lev, mem)
+              gt_roundtrip_gt_diff = abs(gt_send_data(gt_ix, gt_iy, gt_iz, gt_im) - &
+                                         gt_recv_data_reverse_2stage(gt_ix, gt_iy, gt_iz, gt_im))
+              gt_roundtrip_gt_max_diff = max(gt_roundtrip_gt_max_diff, gt_roundtrip_gt_diff)
+              if (gt_roundtrip_gt_diff > gt_reverse_tol) then
+                gt_roundtrip_gt_err_count = gt_roundtrip_gt_err_count + 1
+                if (gt_roundtrip_gt_err_count <= 5) then
+                  write(gt_reverse_log_msg, '(A,I0,A,I0,A,I0,A,I0,A,E15.8,A,E15.8)') &
+                    'GT 2STAGE ROUNDTRIP MISMATCH at (', gt_ix, ',', gt_iy, ',', gt_iz, ',', gt_im, &
+                    ') orig=', gt_send_data(gt_ix, gt_iy, gt_iz, gt_im), &
+                    ' recv=', gt_recv_data_reverse_2stage(gt_ix, gt_iy, gt_iz, gt_im)
+                  call log_error(trim(gt_reverse_log_msg))
+                end if
+              end if
+            end do
+          end do
+        end do
+      end do
+
+      ! 汇总所有 DA 进程的错误数
+      call MPI_Allreduce(gt_roundtrip_mct_err_count, gt_roundtrip_mct_total_err, 1, MPI_INTEGER, MPI_SUM, MPI_DA_GROUP, ierr)
+      call MPI_Allreduce(gt_roundtrip_gt_err_count, gt_roundtrip_gt_total_err, 1, MPI_INTEGER, MPI_SUM, MPI_DA_GROUP, ierr)
+
+      if (myrank == 0) then
+        ! 打印原始数据有效性信息
+        write(gt_reverse_log_msg, '(A,E12.5,A,E12.5,A,I0)') &
+          'ROUNDTRIP ORIGINAL DATA: min=', gt_orig_min, ' max=', gt_orig_max, ' nonzero=', gt_orig_nonzero
+        call log_notice(trim(gt_reverse_log_msg))
+
+        ! MCT roundtrip 结果
+        if (gt_roundtrip_mct_total_err == 0) then
+          write(gt_reverse_log_msg, '(A,I0,A,E15.8)') &
+            'MCT ROUNDTRIP VALIDATION PASSED! Cycle ', ts, ' max_diff=', gt_roundtrip_mct_max_diff
+          call log_notice(trim(gt_reverse_log_msg))
+        else
+          write(gt_reverse_log_msg, '(A,I0,A,I0)') &
+            'MCT ROUNDTRIP VALIDATION FAILED! Cycle ', ts, ' total_errors=', gt_roundtrip_mct_total_err
+          call log_error(trim(gt_reverse_log_msg))
+        end if
+
+        ! grid_transfer 2stage roundtrip 结果
+        if (gt_roundtrip_gt_total_err == 0) then
+          write(gt_reverse_log_msg, '(A,I0,A,E15.8)') &
+            'GT 2STAGE ROUNDTRIP VALIDATION PASSED! Cycle ', ts, ' max_diff=', gt_roundtrip_gt_max_diff
+          call log_notice(trim(gt_reverse_log_msg))
+        else
+          write(gt_reverse_log_msg, '(A,I0,A,I0)') &
+            'GT 2STAGE ROUNDTRIP VALIDATION FAILED! Cycle ', ts, ' total_errors=', gt_roundtrip_gt_total_err
+          call log_error(trim(gt_reverse_log_msg))
+        end if
+      end if
+      call GPTLstop("letkf_grid_transfer_roundtrip_validate")
 
       ! ! check recv data
       ! open (10, &

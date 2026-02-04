@@ -181,6 +181,9 @@ contains
     integer :: gt_2stage_err_count, gt_2stage_total_err
     real(8) :: gt_2stage_diff, gt_2stage_max_diff
     character(len=256) :: gt_log_msg
+    ! 数据有效性检查变量
+    real(8) :: gt_mct_min, gt_mct_max, gt_naive_min, gt_naive_max
+    integer :: gt_mct_nonzero, gt_naive_nonzero
 
     da_start_time = create_datetime(year=da_start_time_array(1), &
                                     month=da_start_time_array(2), &
@@ -256,11 +259,26 @@ contains
       gt_tol = 1.0d-17
       gt_err_count = 0
       gt_max_diff = 0.0d0
+      ! 数据有效性检查：统计最小值、最大值和非零元素数
+      gt_mct_min = huge(1.0d0)
+      gt_mct_max = -huge(1.0d0)
+      gt_naive_min = huge(1.0d0)
+      gt_naive_max = -huge(1.0d0)
+      gt_mct_nonzero = 0
+      gt_naive_nonzero = 0
 
       do im = 1, local_nmem
         do iz = 1, dnn_max
           do iy = 1, local_nlat
             do ix = 1, local_nlon
+              ! 数据有效性检查
+              gt_mct_min = min(gt_mct_min, dble(data_in(ix, iy, iz, im)))
+              gt_mct_max = max(gt_mct_max, dble(data_in(ix, iy, iz, im)))
+              gt_naive_min = min(gt_naive_min, gt_recv_data(ix, iy, iz, im))
+              gt_naive_max = max(gt_naive_max, gt_recv_data(ix, iy, iz, im))
+              if (abs(dble(data_in(ix, iy, iz, im))) > 1.0d-30) gt_mct_nonzero = gt_mct_nonzero + 1
+              if (abs(gt_recv_data(ix, iy, iz, im)) > 1.0d-30) gt_naive_nonzero = gt_naive_nonzero + 1
+              ! 差异检查
               gt_diff = abs(dble(data_in(ix, iy, iz, im)) - gt_recv_data(ix, iy, iz, im))
               gt_max_diff = max(gt_max_diff, gt_diff)
               if (gt_diff > gt_tol) then
@@ -281,6 +299,17 @@ contains
       call MPI_Allreduce(gt_err_count, gt_total_err, 1, MPI_INTEGER, MPI_SUM, MPI_NN_GROUP, nn_ierr)
 
       if (nn_comm_rk == 0) then
+        ! 打印数据有效性信息
+        write(gt_log_msg, '(A,E12.5,A,E12.5,A,I0)') &
+          'DATA CHECK: MCT min=', gt_mct_min, ' max=', gt_mct_max, ' nonzero=', gt_mct_nonzero
+        call log_notice(trim(gt_log_msg))
+        write(gt_log_msg, '(A,E12.5,A,E12.5,A,I0)') &
+          'DATA CHECK: NAIVE min=', gt_naive_min, ' max=', gt_naive_max, ' nonzero=', gt_naive_nonzero
+        call log_notice(trim(gt_log_msg))
+        ! 警告：如果数据全为0
+        if (gt_mct_nonzero == 0 .and. gt_naive_nonzero == 0) then
+          call log_warning('WARNING: Both MCT and NAIVE data are all zeros! Validation may be meaningless.')
+        end if
         if (gt_total_err == 0) then
           write(gt_log_msg, '(A,I0,A,E15.8)') &
             'grid_transfer VALIDATION PASSED! Cycle ', ts, ' max_diff=', gt_max_diff
@@ -370,7 +399,7 @@ contains
     !         recl=local_nlon*local_nlat*dnn_max*local_nmem*yb_size)
     !   write (10, rec=1) data_in
     !   close (10)
-    !   data_out = data_in
+      data_out = data_in
 
       call GPTLstart("nn_predict")
       call log_notice("BEGIN: nn_predict")
@@ -387,6 +416,25 @@ contains
       call GPTLstop("nn_predict")
 
       call log_notice("BEGIN: NN->LETKF, Cycle "//to_str(ts))
+
+      ! ! ============================================================
+      ! ! 填充测试数据 (用于验证 grid_transfer 反向通信)
+      ! ! 使用全局坐标生成唯一值: value = lon + lat*1000 + lev*1000000 + mem*1000000000
+      ! ! ============================================================
+      ! do im = 1, local_nmem
+      !   do iz = 1, dnn_max
+      !     do iy = 1, local_nlat
+      !       do ix = 1, local_nlon
+      !         data_out(ix, iy, iz, im) = &
+      !           dble(lon_st + ix - 1) + &                    ! lon (全局)
+      !           dble(lat_st + iy - 1) * 1.0d3 + &            ! lat (全局) * 1000
+      !           dble(iz) * 1.0d6 + &                         ! lev * 1000000
+      !           dble(mem_st + im - 1) * 1.0d9                ! mem (全局) * 1000000000
+      !       end do
+      !     end do
+      !   end do
+      ! end do
+
       call GPTLstart("nn_mct_send_pack")
       recvdata_4dview = reshape(data_out(1:local_nlon, 1:local_nlat, 1:dnn_max, 1:local_nmem), &
                                 shape=[dnn_max, local_nlon, local_nlat, local_nmem], &
