@@ -27,7 +27,7 @@ module nn_coupler
   use m_Transfer, only: MCT_Recv => recv
 
   use da_parallel
-  use da_coupler
+  use da_coupler  ! 提供 gt_peer_overlap_t, gt_peer_comm_desc_t, gt_calc_grid_overlap, gt_transfer_naive_r8
   use coupler_config
   use pro_info
   !use redis_mod
@@ -158,6 +158,19 @@ contains
     real(4), allocatable, dimension(:, :, :) :: data_in_slice_fp32
     real(4), allocatable, dimension(:, :, :) :: data_out_slice_fp32
 
+    ! grid_transfer 相关变量
+    integer, parameter :: DA_Color = 1, NN_Color = 2
+    integer :: gt_num_peers
+    type(gt_peer_overlap_t), allocatable :: gt_my_peers(:)
+    type(gt_peer_comm_desc_t), allocatable :: gt_my_comm_descs(:)
+    real(8), allocatable :: gt_recv_data(:,:,:,:)  ! (lon, lat, lev, mem) 格式
+    integer :: gt_tag
+    logical :: gt_initialized = .false.
+    ! 验证变量
+    integer :: gt_err_count, gt_total_err
+    real(8) :: gt_diff, gt_max_diff, gt_tol
+    character(len=256) :: gt_log_msg
+
     da_start_time = create_datetime(year=da_start_time_array(1), &
                                     month=da_start_time_array(2), &
                                     day=da_start_time_array(3), &
@@ -197,6 +210,77 @@ contains
                         order=[3, 1, 2, 4])
       call log_notice("END: NN<-LETKF, Cycle "//to_str(ts))
       call GPTLstop("nn_mct_recv_unpack")
+
+      ! ============================================================
+      ! grid_transfer_naive 接收 (用于对比验证 MCT)
+      ! ============================================================
+      call GPTLstart("nn_grid_transfer_recv")
+      ! 首次调用时计算 overlap
+      if (.not. gt_initialized) then
+        ! NN 端: lon_st:lon_ed, lat_st:lat_ed 是经纬度范围，mem_st:mem_ed 是成员范围
+        call gt_calc_grid_overlap(MPI_COMM_WORLD, NN_Color, DA_Color, NN_Color, &
+                               lon_st, lon_ed, lat_st, lat_ed, mem_st, mem_ed, &
+                               dnn_max, gt_num_peers, gt_my_peers, gt_my_comm_descs)
+        gt_initialized = .true.
+        call log_notice("grid_transfer: NN overlap calculated, num_peers="//to_str(gt_num_peers))
+      end if
+
+      ! 分配接收缓冲区 (lon, lat, lev, mem)
+      if (.not. allocated(gt_recv_data)) then
+        allocate(gt_recv_data(local_nlon, local_nlat, dnn_max, local_nmem))
+      end if
+      gt_recv_data = 0.0d0
+
+      gt_tag = 5001 + ts
+      call gt_transfer_naive_r8(MPI_COMM_WORLD, NN_Color, DA_Color, NN_Color, &
+                                  lon_st, lat_st, mem_st, &
+                                  gt_num_peers, gt_my_peers, gt_my_comm_descs, gt_recv_data, gt_tag)
+      call GPTLstop("nn_grid_transfer_recv")
+      call log_notice("END: grid_transfer NN<-DA, Cycle "//to_str(ts))
+
+      ! ============================================================
+      ! 验证: 对比 MCT 接收的 data_in 和 grid_transfer 接收的 gt_recv_data
+      ! ============================================================
+      call GPTLstart("nn_grid_transfer_validate")
+      gt_tol = 1.0d-17
+      gt_err_count = 0
+      gt_max_diff = 0.0d0
+
+      do im = 1, local_nmem
+        do iz = 1, dnn_max
+          do iy = 1, local_nlat
+            do ix = 1, local_nlon
+              gt_diff = abs(dble(data_in(ix, iy, iz, im)) - gt_recv_data(ix, iy, iz, im))
+              gt_max_diff = max(gt_max_diff, gt_diff)
+              if (gt_diff > gt_tol) then
+                gt_err_count = gt_err_count + 1
+                if (gt_err_count <= 5) then
+                  write(gt_log_msg, '(A,I0,A,I0,A,I0,A,I0,A,E15.8,A,E15.8)') &
+                    'MCT vs NAIVE MISMATCH at (', ix, ',', iy, ',', iz, ',', im, &
+                    ') mct=', dble(data_in(ix,iy,iz,im)), ' naive=', gt_recv_data(ix,iy,iz,im)
+                  call log_error(trim(gt_log_msg))
+                end if
+              end if
+            end do
+          end do
+        end do
+      end do
+
+      ! 汇总所有 NN 进程的错误数
+      call MPI_Allreduce(gt_err_count, gt_total_err, 1, MPI_INTEGER, MPI_SUM, MPI_NN_GROUP, nn_ierr)
+
+      if (nn_comm_rk == 0) then
+        if (gt_total_err == 0) then
+          write(gt_log_msg, '(A,I0,A,E15.8)') &
+            'grid_transfer VALIDATION PASSED! Cycle ', ts, ' max_diff=', gt_max_diff
+          call log_notice(trim(gt_log_msg))
+        else
+          write(gt_log_msg, '(A,I0,A,I0)') &
+            'grid_transfer VALIDATION FAILED! Cycle ', ts, ' total_errors=', gt_total_err
+          call log_error(trim(gt_log_msg))
+        end if
+      end if
+      call GPTLstop("nn_grid_transfer_validate")
 
     !   ! check recv data
     !   open (10, &
@@ -244,6 +328,10 @@ contains
       deallocate (data_in_slice_fp32)
       deallocate (data_out_slice_fp32)
     end if
+    ! 释放 grid_transfer 相关内存
+    if (allocated(gt_recv_data)) deallocate(gt_recv_data)
+    if (allocated(gt_my_peers)) deallocate(gt_my_peers)
+    if (allocated(gt_my_comm_descs)) deallocate(gt_my_comm_descs)
   end subroutine nn_run
 
 !   subroutine nn_predict(input_buf, output_buf, indx, rk)

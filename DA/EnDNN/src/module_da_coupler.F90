@@ -46,6 +46,33 @@ module da_coupler
 
   implicit none
 
+  ! grid_transfer 相关的公开类型和子程序
+  public  :: gt_peer_overlap_t
+  public  :: gt_peer_comm_desc_t
+  public  :: gt_calc_grid_overlap
+  public  :: gt_transfer_naive_r8
+
+  ! grid_transfer 相关的派生类型定义
+  ! 派生类型：存储peer的网格重叠信息
+  type :: gt_peer_overlap_t
+    integer :: peer_rank            ! peer进程的world rank
+    integer :: peer_color           ! peer进程的color (sender_color或recv_color)
+    integer :: overlap_xst          ! 重叠区域经度起点
+    integer :: overlap_xed          ! 重叠区域经度终点
+    integer :: overlap_yst          ! 重叠区域纬度起点
+    integer :: overlap_yed          ! 重叠区域纬度终点
+    integer :: overlap_memst        ! 重叠区域集合成员起点
+    integer :: overlap_memed        ! 重叠区域集合成员终点
+  end type gt_peer_overlap_t
+
+  ! 派生类型：存储peer的MPI通信描述信息
+  type :: gt_peer_comm_desc_t
+    integer :: payload_count        ! overlap区域的元素数量
+    integer :: src_rank             ! 源进程的world rank (发送方)
+    integer :: dst_rank             ! 目标进程的world rank (接收方)
+    integer :: forwarder_rank       ! 转发进程的world rank (-1表示直接通信)
+  end type gt_peer_comm_desc_t
+
   ! LETKF data layout (Rearranger)
   type(GlobalSegMap)   :: DA_GSMap    ! DA segmap (with halo)
   type(AttrVect) :: DA_AV             ! DA attr vector (without halo)
@@ -482,6 +509,15 @@ contains
     integer :: checkpoint_fid
     character(len=2048) :: msg_buffer
 
+    ! grid_transfer 相关变量
+    integer, parameter :: DA_Color = 1, NN_Color = 2
+    integer :: gt_num_peers
+    type(gt_peer_overlap_t), allocatable :: gt_my_peers(:)
+    type(gt_peer_comm_desc_t), allocatable :: gt_my_comm_descs(:)
+    real(8), allocatable :: gt_send_data(:,:,:,:)  ! (lon, lat, lev, mem) 格式
+    integer :: gt_tag
+    logical :: gt_initialized = .false.
+
     call GPTLstart("initial_members")
     call log_notice("BEGIN: initial_members")
     checkpoint_fid = 0
@@ -749,6 +785,35 @@ contains
       call GPTLstop("letkf_mct_send")
       call log_notice("END: LETKF->NN, Cycle "//to_str(ts))
 
+      ! ============================================================
+      ! grid_transfer_naive 发送 (用于对比验证 MCT)
+      ! ============================================================
+      call GPTLstart("letkf_grid_transfer_send")
+      ! 首次调用时计算 overlap
+      if (.not. gt_initialized) then
+        call gt_calc_grid_overlap(MPI_COMM_WORLD, DA_Color, DA_Color, NN_Color, &
+                               xst, xed, yst, yed, 1, svr_ensemble, &
+                               dnn_max, gt_num_peers, gt_my_peers, gt_my_comm_descs)
+        gt_initialized = .true.
+        call log_notice("grid_transfer: DA overlap calculated, num_peers="//to_str(gt_num_peers))
+      end if
+
+      ! 分配并 reshape 数据为 (lon, lat, lev, mem) 格式
+      if (.not. allocated(gt_send_data)) then
+        allocate(gt_send_data(nx, ny, dnn_max, svr_ensemble))
+      end if
+      ! data_to_svr 格式: (mem, lev, lat, lon) -> gt_send_data 格式: (lon, lat, lev, mem)
+      gt_send_data = reshape(data_to_svr(1:svr_ensemble, 1:dnn_max, 1:ny, 1:nx), &
+                             shape=[nx, ny, dnn_max, svr_ensemble], &
+                             order=[4, 3, 2, 1])
+
+      gt_tag = 5001 + ts
+      call gt_transfer_naive_r8(MPI_COMM_WORLD, DA_Color, DA_Color, NN_Color, &
+                                  xst, yst, 1, &
+                                  gt_num_peers, gt_my_peers, gt_my_comm_descs, gt_send_data, gt_tag)
+      call GPTLstop("letkf_grid_transfer_send")
+      call log_notice("END: grid_transfer DA->NN, Cycle "//to_str(ts))
+
       call log_notice("BEGIN: LETKF<-NN, Cycle "//to_str(ts))
       call GPTLstart("letkf_mct_recv")
       call MCT_Recv(DA_AV_NN, R_DA2NN)
@@ -967,6 +1032,10 @@ contains
     deallocate (data_to_svr)
     deallocate (data_from_svr)
     deallocate (perlin_data)
+    ! 释放 grid_transfer 相关内存
+    if (allocated(gt_send_data)) deallocate(gt_send_data)
+    if (allocated(gt_my_peers)) deallocate(gt_my_peers)
+    if (allocated(gt_my_comm_descs)) deallocate(gt_my_comm_descs)
   end subroutine
 
   subroutine clean_da_coupler()
@@ -1006,5 +1075,628 @@ contains
       static_string(i:i) = ts
     end do
   end function static_string
+
+!~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+! ============================================================
+! 以下是 grid_transfer 相关的子程序
+! 用于测试对比 grid_transfer_naive 和 MCT_Send/Recv
+! ============================================================
+!~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+!    辅助子程序：将overlap区域数据打包到连续缓冲区 (real(8) 版本)
+!    打包顺序 (Fortran order): lon变化最快, 然后lat, lev, mem
+!BOP -------------------------------------------------------------------
+subroutine pack_overlap_segment_r8(data_array, my_xst, my_yst, my_memst, &
+                                   ov_xst, ov_xed, ov_yst, ov_yed, ov_mst, ov_med, &
+                                   buf)
+  implicit none
+  real(8), intent(in) :: data_array(:,:,:,:)     ! (lon, lat, lev, mem)
+  integer, intent(in) :: my_xst, my_yst, my_memst   ! 本进程的全局坐标起点
+  integer, intent(in) :: ov_xst, ov_xed             ! overlap区域的经度范围 (全局坐标)
+  integer, intent(in) :: ov_yst, ov_yed             ! overlap区域的纬度范围 (全局坐标)
+  integer, intent(in) :: ov_mst, ov_med             ! overlap区域的成员范围 (全局坐标)
+  real(8), intent(out) :: buf(:)                    ! 输出缓冲区
+
+  integer :: nx, ix1, ix2
+  integer :: im, iz, iy
+  integer :: lm, ly
+  integer :: pos
+
+  nx  = ov_xed - ov_xst + 1
+  ix1 = ov_xst - my_xst + 1     ! 本地经度起始索引
+  ix2 = ix1 + nx - 1            ! 本地经度结束索引
+  pos = 1
+
+  do im = ov_mst, ov_med
+    lm = im - my_memst + 1      ! 本地成员索引
+    do iz = 1, size(data_array, 3)
+      do iy = ov_yst, ov_yed
+        ly = iy - my_yst + 1    ! 本地纬度索引
+        buf(pos:pos+nx-1) = data_array(ix1:ix2, ly, iz, lm)
+        pos = pos + nx
+      end do
+    end do
+  end do
+end subroutine pack_overlap_segment_r8
+
+!~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+!    辅助子程序：将连续缓冲区数据解包到overlap区域 (real(8) 版本)
+!    解包顺序与打包顺序一致 (Fortran order): lon变化最快
+!BOP -------------------------------------------------------------------
+subroutine unpack_overlap_segment_r8(buf, data_array, my_xst, my_yst, my_memst, &
+                                     ov_xst, ov_xed, ov_yst, ov_yed, ov_mst, ov_med)
+  implicit none
+  real(8), intent(in) :: buf(:)                     ! 输入缓冲区
+  real(8), intent(inout) :: data_array(:,:,:,:)    ! (lon, lat, lev, mem)
+  integer, intent(in) :: my_xst, my_yst, my_memst  ! 本进程的全局坐标起点
+  integer, intent(in) :: ov_xst, ov_xed            ! overlap区域的经度范围 (全局坐标)
+  integer, intent(in) :: ov_yst, ov_yed            ! overlap区域的纬度范围 (全局坐标)
+  integer, intent(in) :: ov_mst, ov_med            ! overlap区域的成员范围 (全局坐标)
+
+  integer :: nx, ix1, ix2
+  integer :: im, iz, iy
+  integer :: lm, ly
+  integer :: pos
+
+  nx  = ov_xed - ov_xst + 1
+  ix1 = ov_xst - my_xst + 1     ! 本地经度起始索引
+  ix2 = ix1 + nx - 1            ! 本地经度结束索引
+  pos = 1
+
+  do im = ov_mst, ov_med
+    lm = im - my_memst + 1      ! 本地成员索引
+    do iz = 1, size(data_array, 3)
+      do iy = ov_yst, ov_yed
+        ly = iy - my_yst + 1    ! 本地纬度索引
+        data_array(ix1:ix2, ly, iz, lm) = buf(pos:pos+nx-1)
+        pos = pos + nx
+      end do
+    end do
+  end do
+end subroutine unpack_overlap_segment_r8
+
+!~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+!    计算网格重叠子程序
+!    通过MPI_Allgather收集所有进程的区域信息，然后计算与不同color进程的重叠
+!    重叠条件：lon、lat、member三个维度都必须有交集
+!BOP -------------------------------------------------------------------
+subroutine gt_calc_grid_overlap(mpi_comm, my_color, sender_color, recv_color, &
+                             my_xst, my_xed, my_yst, my_yed, my_memst, my_memed, &
+                             num_lev, num_peers, my_peers, my_comm_descs)
+  implicit none
+  integer, intent(in) :: mpi_comm            ! MPI通信域 (通常是MPI_COMM_WORLD)
+  integer, intent(in) :: my_color            ! 本进程的color
+  integer, intent(in) :: sender_color        ! 发送方的color
+  integer, intent(in) :: recv_color          ! 接收方的color
+  integer, intent(in) :: my_xst, my_xed      ! 本进程负责的经度范围
+  integer, intent(in) :: my_yst, my_yed      ! 本进程负责的纬度范围
+  integer, intent(in) :: my_memst, my_memed  ! 本进程负责的集合成员范围
+  integer, intent(in) :: num_lev             ! 层数
+  integer, intent(out) :: num_peers          ! 输出：peer数量
+  type(gt_peer_overlap_t), allocatable, intent(out) :: my_peers(:)       ! 输出：网格重叠信息数组
+  type(gt_peer_comm_desc_t), allocatable, intent(out) :: my_comm_descs(:) ! 输出：通信描述信息数组
+
+  integer, parameter :: GATHER_SIZE = 7
+  integer :: my_data(GATHER_SIZE)
+  integer, allocatable :: all_data(:)
+  integer :: world_rank, world_size, ierr
+  integer :: i, cnt
+  integer :: peer_rank, peer_color
+  integer :: peer_xst, peer_xed, peer_yst, peer_yed
+  integer :: peer_mem_st, peer_mem_ed
+  integer :: overlap_nx, overlap_ny, overlap_nmem
+
+  call MPI_Comm_rank(mpi_comm, world_rank, ierr)
+  call MPI_Comm_size(mpi_comm, world_size, ierr)
+
+  my_data(1) = my_color
+  my_data(2) = my_xst
+  my_data(3) = my_xed
+  my_data(4) = my_yst
+  my_data(5) = my_yed
+  my_data(6) = my_memst
+  my_data(7) = my_memed
+  allocate(all_data(world_size * GATHER_SIZE))
+  call MPI_Allgather(my_data, GATHER_SIZE, MPI_INTEGER, &
+                     all_data, GATHER_SIZE, MPI_INTEGER, &
+                     mpi_comm, ierr)
+
+  ! 第一遍：统计有多少个peer与自己有重叠 (color不同且三维都有交集)
+  cnt = 0
+  do i = 0, world_size - 1
+    peer_color = all_data(i * GATHER_SIZE + 1)
+    if (peer_color /= my_color) then
+      peer_xst = all_data(i * GATHER_SIZE + 2)
+      peer_xed = all_data(i * GATHER_SIZE + 3)
+      peer_yst = all_data(i * GATHER_SIZE + 4)
+      peer_yed = all_data(i * GATHER_SIZE + 5)
+      peer_mem_st = all_data(i * GATHER_SIZE + 6)
+      peer_mem_ed = all_data(i * GATHER_SIZE + 7)
+      if (my_xst <= peer_xed .and. my_xed >= peer_xst .and. &
+          my_yst <= peer_yed .and. my_yed >= peer_yst .and. &
+          my_memst <= peer_mem_ed .and. my_memed >= peer_mem_st) then
+        cnt = cnt + 1
+      end if
+    end if
+  end do
+  num_peers = cnt
+
+  ! 第二遍：填充peer信息和通信描述
+  allocate(my_peers(num_peers))
+  allocate(my_comm_descs(num_peers))
+
+  cnt = 0
+  do i = 0, world_size - 1
+    peer_rank = i
+    peer_color = all_data(i * GATHER_SIZE + 1)
+    if (peer_color /= my_color) then
+      peer_xst = all_data(i * GATHER_SIZE + 2)
+      peer_xed = all_data(i * GATHER_SIZE + 3)
+      peer_yst = all_data(i * GATHER_SIZE + 4)
+      peer_yed = all_data(i * GATHER_SIZE + 5)
+      peer_mem_st = all_data(i * GATHER_SIZE + 6)
+      peer_mem_ed = all_data(i * GATHER_SIZE + 7)
+      if (my_xst <= peer_xed .and. my_xed >= peer_xst .and. &
+          my_yst <= peer_yed .and. my_yed >= peer_yst .and. &
+          my_memst <= peer_mem_ed .and. my_memed >= peer_mem_st) then
+        cnt = cnt + 1
+        my_peers(cnt)%peer_rank = peer_rank
+        my_peers(cnt)%peer_color = peer_color
+        my_peers(cnt)%overlap_xst = max(my_xst, peer_xst)
+        my_peers(cnt)%overlap_xed = min(my_xed, peer_xed)
+        my_peers(cnt)%overlap_yst = max(my_yst, peer_yst)
+        my_peers(cnt)%overlap_yed = min(my_yed, peer_yed)
+        my_peers(cnt)%overlap_memst = max(my_memst, peer_mem_st)
+        my_peers(cnt)%overlap_memed = min(my_memed, peer_mem_ed)
+
+        ! 计算 overlap 区域大小
+        overlap_nx = my_peers(cnt)%overlap_xed - my_peers(cnt)%overlap_xst + 1
+        overlap_ny = my_peers(cnt)%overlap_yed - my_peers(cnt)%overlap_yst + 1
+        overlap_nmem = my_peers(cnt)%overlap_memed - my_peers(cnt)%overlap_memst + 1
+
+        ! payload_count = overlap区域元素总数 (lon * lat * lev * mem)
+        my_comm_descs(cnt)%payload_count = overlap_nx * overlap_ny * num_lev * overlap_nmem
+
+        ! src_rank 和 dst_rank 取决于本进程的角色
+        if (my_color == sender_color) then
+          my_comm_descs(cnt)%src_rank = world_rank   ! 本进程是发送方
+          my_comm_descs(cnt)%dst_rank = peer_rank    ! peer是接收方
+        else
+          my_comm_descs(cnt)%src_rank = peer_rank    ! peer是发送方
+          my_comm_descs(cnt)%dst_rank = world_rank   ! 本进程是接收方
+        end if
+        my_comm_descs(cnt)%forwarder_rank = -1       ! 暂时不使用转发
+      end if
+    end if
+  end do
+
+  deallocate(all_data)
+
+end subroutine gt_calc_grid_overlap
+
+!~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+!    子程序：执行网格数据传输 (naive版本，直接通信，无forwarder)
+!    根据本进程的color和peer的color决定发送或接收
+!    sender_color -> recv_color 方向传输
+!    使用手动打包/解包方式传输overlap区域数据
+!    数据类型为 real(8)
+!BOP -------------------------------------------------------------------
+subroutine gt_transfer_naive_r8(mpi_comm, my_color, sender_color, recv_color, &
+                                  my_xst, my_yst, my_memst, &
+                                  num_peers, my_peers, my_comm_descs, data_array, tag)
+  implicit none
+  integer, intent(in) :: mpi_comm             ! MPI通信域
+  integer, intent(in) :: my_color             ! 本进程的color
+  integer, intent(in) :: sender_color         ! 发送方的color
+  integer, intent(in) :: recv_color           ! 接收方的color
+  integer, intent(in) :: my_xst, my_yst       ! 本进程的全局坐标起点
+  integer, intent(in) :: my_memst             ! 本进程的成员起点
+  integer, intent(in) :: num_peers            ! peer数量
+  type(gt_peer_overlap_t), intent(in) :: my_peers(:)         ! 网格重叠信息数组
+  type(gt_peer_comm_desc_t), intent(in) :: my_comm_descs(:)  ! 通信描述数组
+  real(8), intent(inout) :: data_array(:,:,:,:)           ! 数据数组 (lon, lat, lev, mem)
+  integer, intent(in) :: tag                  ! MPI消息tag
+
+  integer, allocatable :: send_reqs(:), recv_reqs(:)
+  real(8), allocatable :: send_bufs(:), recv_bufs(:)
+  integer, allocatable :: send_offsets(:), recv_offsets(:)
+  integer :: i, ierr, send_count, recv_count
+  integer :: world_rank
+  integer :: total_send_size, total_recv_size
+  integer :: payload_count
+
+  if (num_peers <= 0) return
+
+  call MPI_Comm_rank(mpi_comm, world_rank, ierr)
+
+  ! 统计发送和接收数量，计算缓冲区大小
+  send_count = 0
+  recv_count = 0
+  total_send_size = 0
+  total_recv_size = 0
+
+  do i = 1, num_peers
+    if (my_color == sender_color .and. my_peers(i)%peer_color == recv_color) then
+      send_count = send_count + 1
+      total_send_size = total_send_size + my_comm_descs(i)%payload_count
+    else if (my_color == recv_color .and. my_peers(i)%peer_color == sender_color) then
+      recv_count = recv_count + 1
+      total_recv_size = total_recv_size + my_comm_descs(i)%payload_count
+    end if
+  end do
+
+  ! 分配发送缓冲区并打包
+  if (send_count > 0) then
+    allocate(send_bufs(total_send_size))
+    allocate(send_offsets(num_peers))
+    allocate(send_reqs(send_count))
+
+    total_send_size = 0
+    do i = 1, num_peers
+      send_offsets(i) = total_send_size
+      if (my_color == sender_color .and. my_peers(i)%peer_color == recv_color) then
+        payload_count = my_comm_descs(i)%payload_count
+        call pack_overlap_segment_r8(data_array, my_xst, my_yst, my_memst, &
+                                     my_peers(i)%overlap_xst, my_peers(i)%overlap_xed, &
+                                     my_peers(i)%overlap_yst, my_peers(i)%overlap_yed, &
+                                     my_peers(i)%overlap_memst, my_peers(i)%overlap_memed, &
+                                     send_bufs(send_offsets(i)+1 : send_offsets(i)+payload_count))
+        total_send_size = total_send_size + payload_count
+      end if
+    end do
+  end if
+
+  ! 分配接收缓冲区
+  if (recv_count > 0) then
+    allocate(recv_bufs(total_recv_size))
+    allocate(recv_offsets(num_peers))
+    allocate(recv_reqs(recv_count))
+
+    total_recv_size = 0
+    do i = 1, num_peers
+      recv_offsets(i) = total_recv_size
+      if (my_color == recv_color .and. my_peers(i)%peer_color == sender_color) then
+        total_recv_size = total_recv_size + my_comm_descs(i)%payload_count
+      end if
+    end do
+  end if
+
+  ! 发送数据
+  send_count = 0
+  do i = 1, num_peers
+    if (my_color == sender_color .and. my_peers(i)%peer_color == recv_color) then
+      send_count = send_count + 1
+      payload_count = my_comm_descs(i)%payload_count
+      call MPI_Isend(send_bufs(send_offsets(i) + 1), payload_count, MPI_REAL8, &
+                     my_comm_descs(i)%dst_rank, tag, mpi_comm, send_reqs(send_count), ierr)
+    end if
+  end do
+
+  ! 接收数据
+  recv_count = 0
+  do i = 1, num_peers
+    if (my_color == recv_color .and. my_peers(i)%peer_color == sender_color) then
+      recv_count = recv_count + 1
+      payload_count = my_comm_descs(i)%payload_count
+      call MPI_Irecv(recv_bufs(recv_offsets(i) + 1), payload_count, MPI_REAL8, &
+                     my_comm_descs(i)%src_rank, tag, mpi_comm, recv_reqs(recv_count), ierr)
+    end if
+  end do
+
+  ! 等待接收完成并解包
+  if (recv_count > 0) then
+    call MPI_Waitall(recv_count, recv_reqs, MPI_STATUSES_IGNORE, ierr)
+    do i = 1, num_peers
+      if (my_color == recv_color .and. my_peers(i)%peer_color == sender_color) then
+        payload_count = my_comm_descs(i)%payload_count
+        call unpack_overlap_segment_r8( &
+          recv_bufs(recv_offsets(i)+1 : recv_offsets(i)+payload_count), &
+          data_array, my_xst, my_yst, my_memst, &
+          my_peers(i)%overlap_xst, my_peers(i)%overlap_xed, &
+          my_peers(i)%overlap_yst, my_peers(i)%overlap_yed, &
+          my_peers(i)%overlap_memst, my_peers(i)%overlap_memed)
+      end if
+    end do
+    deallocate(recv_bufs)
+    deallocate(recv_offsets)
+    deallocate(recv_reqs)
+  end if
+
+  ! 等待发送完成并清理
+  if (send_count > 0) then
+    call MPI_Waitall(send_count, send_reqs, MPI_STATUSES_IGNORE, ierr)
+    deallocate(send_bufs)
+    deallocate(send_offsets)
+    deallocate(send_reqs)
+  end if
+
+end subroutine gt_transfer_naive_r8
+
+!~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+!    测试子程序：对比 grid_transfer_naive 和 MCT_Send/Recv 的结果
+!    参数说明:
+!      mpi_comm: 全局MPI通信域 (必须包含所有sender和receiver进程)
+!      my_color: 本进程的color
+!      sender_color: 发送方的color
+!      recv_color: 接收方的color
+!      my_xst, my_xed: 本进程经度范围
+!      my_yst, my_yed: 本进程纬度范围
+!      my_memst, my_memed: 本进程成员范围
+!      num_lev: 层数
+!      aV_send: 发送方的AttrVect (sender进程传入，receiver传空)
+!      aV_recv: 接收方的AttrVect (receiver进程传入，sender传空)
+!      Rout: Router对象
+!      mct_tag: MCT通信使用的tag
+!      grid_tag: grid_transfer使用的tag
+!BOP -------------------------------------------------------------------
+subroutine test_grid_overlap_vs_mct(mpi_comm, my_color, sender_color, recv_color, &
+                                    my_xst, my_xed, my_yst, my_yed, &
+                                    my_memst, my_memed, num_lev, &
+                                    aV_send, aV_recv, Rout, mct_tag, grid_tag)
+  implicit none
+  integer, intent(in) :: mpi_comm
+  integer, intent(in) :: my_color, sender_color, recv_color
+  integer, intent(in) :: my_xst, my_xed, my_yst, my_yed
+  integer, intent(in) :: my_memst, my_memed, num_lev
+  type(AttrVect), intent(inout) :: aV_send, aV_recv
+  type(Router), intent(inout) :: Rout
+  integer, intent(in) :: mct_tag, grid_tag
+
+  character(len=256) :: log_msg
+
+  ! grid_transfer 相关变量
+  integer :: num_peers
+  type(gt_peer_overlap_t), allocatable :: my_peers(:)
+  type(gt_peer_comm_desc_t), allocatable :: my_comm_descs(:)
+
+  ! 数据数组 (lon, lat, lev, mem) 格式
+  real(8), allocatable :: send_data(:,:,:,:)
+  real(8), allocatable :: recv_data_mct(:,:,:,:)
+  real(8), allocatable :: recv_data_naive(:,:,:,:)
+
+  ! 本地维度
+  integer :: my_nx, my_ny, my_nmem
+
+  ! 循环和验证变量
+  integer :: ix, iy, iz, im, idx
+  integer :: global_x, global_y, global_mem
+  real(8) :: fill_val, expect_val, diff, max_diff, tol
+  integer :: err_count, total_err_count
+  integer :: world_rank, ierr
+  logical :: is_sender, is_receiver
+
+  ! 计时变量
+  real(8) :: t_mct_start, t_mct_end, t_naive_start, t_naive_end
+  real(8) :: t_mct_elapsed, t_naive_elapsed
+
+  call MPI_Comm_rank(mpi_comm, world_rank, ierr)
+
+  is_sender = (my_color == sender_color)
+  is_receiver = (my_color == recv_color)
+
+  if (.not. is_sender .and. .not. is_receiver) then
+    return  ! 本进程不参与通信
+  end if
+
+  ! 计算本地数据维度
+  my_nx = my_xed - my_xst + 1
+  my_ny = my_yed - my_yst + 1
+  my_nmem = my_memed - my_memst + 1
+
+  ! 计算网格重叠
+  call gt_calc_grid_overlap(mpi_comm, my_color, sender_color, recv_color, &
+                         my_xst, my_xed, my_yst, my_yed, my_memst, my_memed, &
+                         num_lev, num_peers, my_peers, my_comm_descs)
+
+  write(log_msg, '(A,I0,A,I0,A,I0)') &
+    'test_grid_overlap_vs_mct: rank=', world_rank, &
+    ' color=', my_color, ' num_peers=', num_peers
+  call log_notice(trim(log_msg))
+
+  ! ============================================================
+  ! 1. 准备测试数据
+  ! ============================================================
+  if (is_sender) then
+    allocate(send_data(my_nx, my_ny, num_lev, my_nmem))
+    ! 填充测试数据: 使用全局坐标编码
+    ! fill_val = mem * 100000000 + x * 100000 + y * 100 + lev
+    do im = 1, my_nmem
+      global_mem = my_memst + im - 1
+      do iz = 1, num_lev
+        do iy = 1, my_ny
+          global_y = my_yst + iy - 1
+          do ix = 1, my_nx
+            global_x = my_xst + ix - 1
+            fill_val = dble(global_mem) * 100000000.0d0 + &
+                       dble(global_x) * 100000.0d0 + &
+                       dble(global_y) * 100.0d0 + dble(iz)
+            send_data(ix, iy, iz, im) = fill_val
+          end do
+        end do
+      end do
+    end do
+
+    ! 将数据导入 AttrVect (假设 AttrVect 按 (lev, lon, lat, mem) 顺序存储)
+    ! MCT AttrVect 的 rAttr 格式: rAttr(nRAttr, lsize)
+    ! 需要将 (lon, lat, lev, mem) 数据重排为 AttrVect 格式
+    idx = 0
+    do im = 1, my_nmem
+      do iy = 1, my_ny
+        do ix = 1, my_nx
+          idx = idx + 1
+          do iz = 1, num_lev
+            aV_send%rAttr(iz, idx) = send_data(ix, iy, iz, im)
+          end do
+        end do
+      end do
+    end do
+
+    write(log_msg, '(A,I0,A,I0,A,I0,A,I0,A,I0)') &
+      'test_grid_overlap_vs_mct: sender rank=', world_rank, &
+      ' data shape=(', my_nx, ',', my_ny, ',', num_lev, ',', my_nmem, ')'
+    call log_notice(trim(log_msg))
+  end if
+
+  if (is_receiver) then
+    allocate(recv_data_mct(my_nx, my_ny, num_lev, my_nmem))
+    allocate(recv_data_naive(my_nx, my_ny, num_lev, my_nmem))
+    recv_data_mct = 0.0d0
+    recv_data_naive = 0.0d0
+
+    write(log_msg, '(A,I0,A,I0,A,I0,A,I0,A,I0)') &
+      'test_grid_overlap_vs_mct: receiver rank=', world_rank, &
+      ' data shape=(', my_nx, ',', my_ny, ',', num_lev, ',', my_nmem, ')'
+    call log_notice(trim(log_msg))
+  end if
+
+  call MPI_Barrier(mpi_comm, ierr)
+
+  ! ============================================================
+  ! 2. MCT 通信测试
+  ! ============================================================
+  t_mct_start = MPI_Wtime()
+
+  if (is_sender) then
+    call MCT_Send(aV_send, Rout, mct_tag)
+  else if (is_receiver) then
+    call MCT_Recv(aV_recv, Rout, mct_tag)
+  end if
+
+  t_mct_end = MPI_Wtime()
+  t_mct_elapsed = t_mct_end - t_mct_start
+
+  ! 从 AttrVect 导出数据到 recv_data_mct
+  if (is_receiver) then
+    idx = 0
+    do im = 1, my_nmem
+      do iy = 1, my_ny
+        do ix = 1, my_nx
+          idx = idx + 1
+          do iz = 1, num_lev
+            recv_data_mct(ix, iy, iz, im) = aV_recv%rAttr(iz, idx)
+          end do
+        end do
+      end do
+    end do
+  end if
+
+  call MPI_Barrier(mpi_comm, ierr)
+
+  ! ============================================================
+  ! 3. grid_transfer_naive 通信测试
+  ! ============================================================
+  t_naive_start = MPI_Wtime()
+
+  if (is_sender) then
+    call gt_transfer_naive_r8(mpi_comm, my_color, sender_color, recv_color, &
+                                my_xst, my_yst, my_memst, &
+                                num_peers, my_peers, my_comm_descs, send_data, grid_tag)
+  else if (is_receiver) then
+    call gt_transfer_naive_r8(mpi_comm, my_color, sender_color, recv_color, &
+                                my_xst, my_yst, my_memst, &
+                                num_peers, my_peers, my_comm_descs, recv_data_naive, grid_tag)
+  end if
+
+  t_naive_end = MPI_Wtime()
+  t_naive_elapsed = t_naive_end - t_naive_start
+
+  call MPI_Barrier(mpi_comm, ierr)
+
+  ! ============================================================
+  ! 4. 验证结果
+  ! ============================================================
+  tol = 1.0d-10
+  err_count = 0
+  max_diff = 0.0d0
+
+  if (is_receiver) then
+    do im = 1, my_nmem
+      global_mem = my_memst + im - 1
+      do iz = 1, num_lev
+        do iy = 1, my_ny
+          global_y = my_yst + iy - 1
+          do ix = 1, my_nx
+            global_x = my_xst + ix - 1
+
+            ! 期望值
+            expect_val = dble(global_mem) * 100000000.0d0 + &
+                         dble(global_x) * 100000.0d0 + &
+                         dble(global_y) * 100.0d0 + dble(iz)
+
+            ! 比较 MCT 结果和期望值
+            diff = abs(recv_data_mct(ix, iy, iz, im) - expect_val)
+            if (diff > tol) then
+              err_count = err_count + 1
+              if (err_count <= 5) then
+                write(log_msg, '(A,I0,A,I0,A,I0,A,I0,A,I0,A,E15.8,A,E15.8)') &
+                  'MCT MISMATCH at (', ix, ',', iy, ',', iz, ',', im, &
+                  ') global_mem=', global_mem, ' got=', recv_data_mct(ix,iy,iz,im), &
+                  ' expect=', expect_val
+                call log_error(trim(log_msg))
+              end if
+            end if
+
+            ! 比较 naive 结果和期望值
+            diff = abs(recv_data_naive(ix, iy, iz, im) - expect_val)
+            if (diff > tol) then
+              err_count = err_count + 1
+              if (err_count <= 5) then
+                write(log_msg, '(A,I0,A,I0,A,I0,A,I0,A,I0,A,E15.8,A,E15.8)') &
+                  'NAIVE MISMATCH at (', ix, ',', iy, ',', iz, ',', im, &
+                  ') global_mem=', global_mem, ' got=', recv_data_naive(ix,iy,iz,im), &
+                  ' expect=', expect_val
+                call log_error(trim(log_msg))
+              end if
+            end if
+
+            ! 比较 MCT 和 naive 结果
+            diff = abs(recv_data_mct(ix, iy, iz, im) - recv_data_naive(ix, iy, iz, im))
+            max_diff = max(max_diff, diff)
+            if (diff > tol) then
+              err_count = err_count + 1
+              if (err_count <= 5) then
+                write(log_msg, '(A,I0,A,I0,A,I0,A,I0,A,E15.8,A,E15.8)') &
+                  'MCT vs NAIVE MISMATCH at (', ix, ',', iy, ',', iz, ',', im, &
+                  ') mct=', recv_data_mct(ix,iy,iz,im), &
+                  ' naive=', recv_data_naive(ix,iy,iz,im)
+                call log_error(trim(log_msg))
+              end if
+            end if
+          end do
+        end do
+      end do
+    end do
+  end if
+
+  ! 汇总所有进程的错误数
+  call MPI_Allreduce(err_count, total_err_count, 1, MPI_INTEGER, MPI_SUM, mpi_comm, ierr)
+
+  if (world_rank == 0) then
+    if (total_err_count == 0) then
+      write(log_msg, '(A,E15.8)') &
+        'test_grid_overlap_vs_mct: VALIDATION PASSED! max_diff=', max_diff
+      call log_notice(trim(log_msg))
+    else
+      write(log_msg, '(A,I0)') &
+        'test_grid_overlap_vs_mct: VALIDATION FAILED! total_errors=', total_err_count
+      call log_error(trim(log_msg))
+    end if
+
+    write(log_msg, '(A,F10.6,A,F10.6,A)') &
+      'test_grid_overlap_vs_mct: MCT time=', t_mct_elapsed, &
+      's, naive time=', t_naive_elapsed, 's'
+    call log_notice(trim(log_msg))
+  end if
+
+  ! ============================================================
+  ! 5. 清理
+  ! ============================================================
+  if (allocated(send_data)) deallocate(send_data)
+  if (allocated(recv_data_mct)) deallocate(recv_data_mct)
+  if (allocated(recv_data_naive)) deallocate(recv_data_naive)
+  if (allocated(my_peers)) deallocate(my_peers)
+  if (allocated(my_comm_descs)) deallocate(my_comm_descs)
+
+end subroutine test_grid_overlap_vs_mct
+
 
 end module da_coupler
