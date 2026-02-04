@@ -158,16 +158,22 @@ contains
     real(4), allocatable, dimension(:, :, :) :: data_in_slice_fp32
     real(4), allocatable, dimension(:, :, :) :: data_out_slice_fp32
 
-    ! grid_transfer 相关变量
+    ! grid_transfer 相关变量 - 正向 (DA->NN)
     integer, parameter :: DA_Color = 1, NN_Color = 2
     integer :: gt_num_peers
     type(gt_peer_overlap_t), allocatable :: gt_my_peers(:)
     type(gt_peer_comm_desc_t), allocatable :: gt_my_comm_descs(:)
-    real(8), allocatable :: gt_recv_data(:,:,:,:)  ! (lon, lat, lev, mem) 格式 - naive
-    real(8), allocatable :: gt_recv_data_2stage(:,:,:,:)  ! (lon, lat, lev, mem) 格式 - 2stage
+    real(8), allocatable :: gt_recv_data(:,:,:,:)  ! (lon, lat, lev, mem) 格式 - naive 正向接收
+    real(8), allocatable :: gt_recv_data_2stage(:,:,:,:)  ! (lon, lat, lev, mem) 格式 - 2stage 正向接收
     integer :: gt_tag
     logical :: gt_initialized = .false.
     logical :: gt_fwd_initialized = .false.
+    ! grid_transfer 相关变量 - 反向 (NN->DA)
+    integer :: gt_num_peers_reverse
+    type(gt_peer_overlap_t), allocatable :: gt_my_peers_reverse(:)
+    type(gt_peer_comm_desc_t), allocatable :: gt_my_comm_descs_reverse(:)
+    real(8), allocatable :: gt_send_data_reverse(:,:,:,:)  ! (lon, lat, lev, mem) 格式 - naive 反向发送
+    logical :: gt_reverse_initialized = .false.
     ! 验证变量
     integer :: gt_err_count, gt_total_err
     real(8) :: gt_diff, gt_max_diff, gt_tol
@@ -390,8 +396,35 @@ contains
       call GPTLstart("nn_mct_send")
       call MCT_Send(NN_AV, R_NN2DA)
       call GPTLstop("nn_mct_send")
+      call log_notice("END: MCT NN->LETKF, Cycle "//to_str(ts))
 
-      call log_notice("END: NN->LETKF, Cycle "//to_str(ts))
+      ! ============================================================
+      ! grid_transfer_naive 反向发送 (NN->DA)
+      ! ============================================================
+      call GPTLstart("nn_grid_transfer_reverse_send")
+      ! 首次调用时计算反向 overlap (NN 作为 sender)
+      if (.not. gt_reverse_initialized) then
+        call gt_calc_grid_overlap(MPI_COMM_WORLD, NN_Color, NN_Color, DA_Color, &
+                               lon_st, lon_ed, lat_st, lat_ed, mem_st, mem_ed, &
+                               dnn_max, gt_num_peers_reverse, gt_my_peers_reverse, gt_my_comm_descs_reverse)
+        gt_reverse_initialized = .true.
+        call log_notice("grid_transfer: NN reverse overlap calculated, num_peers="//to_str(gt_num_peers_reverse))
+      end if
+
+      ! data_out 是 yb_type (可能是 real(4))，需要转换为 real(8)
+      if (.not. allocated(gt_send_data_reverse)) then
+        allocate(gt_send_data_reverse(local_nlon, local_nlat, dnn_max, local_nmem))
+      end if
+      gt_send_data_reverse = dble(data_out)
+
+      gt_tag = 7001 + ts
+      call gt_transfer_naive_r8(MPI_COMM_WORLD, NN_Color, NN_Color, DA_Color, &
+                                  lon_st, lat_st, mem_st, &
+                                  gt_num_peers_reverse, gt_my_peers_reverse, gt_my_comm_descs_reverse, &
+                                  gt_send_data_reverse, gt_tag)
+      call GPTLstop("nn_grid_transfer_reverse_send")
+      call log_notice("END: grid_transfer naive NN->DA, Cycle "//to_str(ts))
+
     end do
     deallocate (recvdata)
     deallocate (data_in)
@@ -400,11 +433,15 @@ contains
       deallocate (data_in_slice_fp32)
       deallocate (data_out_slice_fp32)
     end if
-    ! 释放 grid_transfer 相关内存
+    ! 释放 grid_transfer 相关内存 - 正向
     if (allocated(gt_recv_data)) deallocate(gt_recv_data)
     if (allocated(gt_recv_data_2stage)) deallocate(gt_recv_data_2stage)
     if (allocated(gt_my_peers)) deallocate(gt_my_peers)
     if (allocated(gt_my_comm_descs)) deallocate(gt_my_comm_descs)
+    ! 释放 grid_transfer 相关内存 - 反向
+    if (allocated(gt_send_data_reverse)) deallocate(gt_send_data_reverse)
+    if (allocated(gt_my_peers_reverse)) deallocate(gt_my_peers_reverse)
+    if (allocated(gt_my_comm_descs_reverse)) deallocate(gt_my_comm_descs_reverse)
   end subroutine nn_run
 
 !   subroutine nn_predict(input_buf, output_buf, indx, rk)

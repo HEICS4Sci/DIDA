@@ -511,15 +511,26 @@ contains
     integer :: checkpoint_fid
     character(len=2048) :: msg_buffer
 
-    ! grid_transfer 相关变量
+    ! grid_transfer 相关变量 - 正向 (DA->NN)
     integer, parameter :: DA_Color = 1, NN_Color = 2
     integer :: gt_num_peers
     type(gt_peer_overlap_t), allocatable :: gt_my_peers(:)
     type(gt_peer_comm_desc_t), allocatable :: gt_my_comm_descs(:)
-    real(8), allocatable :: gt_send_data(:,:,:,:)  ! (lon, lat, lev, mem) 格式
+    real(8), allocatable :: gt_send_data(:,:,:,:)  ! (lon, lat, lev, mem) 格式 - 正向发送
     integer :: gt_tag
     logical :: gt_initialized = .false.
     logical :: gt_fwd_initialized = .false.
+    ! grid_transfer 相关变量 - 反向 (NN->DA)
+    integer :: gt_num_peers_reverse
+    type(gt_peer_overlap_t), allocatable :: gt_my_peers_reverse(:)
+    type(gt_peer_comm_desc_t), allocatable :: gt_my_comm_descs_reverse(:)
+    real(8), allocatable :: gt_recv_data_reverse(:,:,:,:)  ! (lon, lat, lev, mem) 格式 - 反向接收
+    logical :: gt_reverse_initialized = .false.
+    ! 反向通信验证变量
+    integer :: gt_reverse_err_count, gt_reverse_total_err
+    real(8) :: gt_reverse_diff, gt_reverse_max_diff, gt_reverse_tol
+    character(len=256) :: gt_reverse_log_msg
+    integer :: gt_ix, gt_iy, gt_iz, gt_im
 
     call GPTLstart("initial_members")
     call log_notice("BEGIN: initial_members")
@@ -848,7 +859,83 @@ contains
                               shape=[mem_num, dnn_max, ny, nx], &
                               order=[2, 4, 3, 1])
       call GPTLstop("letkf_mct_recv_unpack")
-      call log_notice("END: LETKF<-NN, Cycle "//to_str(ts))
+      call log_notice("END: MCT LETKF<-NN, Cycle "//to_str(ts))
+
+      ! ============================================================
+      ! grid_transfer_naive 反向接收 (NN->DA) 并验证
+      ! ============================================================
+      call GPTLstart("letkf_grid_transfer_reverse_recv")
+      ! 首次调用时计算反向 overlap (DA 作为 receiver)
+      if (.not. gt_reverse_initialized) then
+        call gt_calc_grid_overlap(MPI_COMM_WORLD, DA_Color, NN_Color, DA_Color, &
+                               xst, xed, yst, yed, 1, svr_ensemble, &
+                               dnn_max, gt_num_peers_reverse, gt_my_peers_reverse, gt_my_comm_descs_reverse)
+        gt_reverse_initialized = .true.
+        call log_notice("grid_transfer: DA reverse overlap calculated, num_peers="//to_str(gt_num_peers_reverse))
+      end if
+
+      ! 分配接收缓冲区 (lon, lat, lev, mem)
+      if (.not. allocated(gt_recv_data_reverse)) then
+        allocate(gt_recv_data_reverse(nx, ny, dnn_max, svr_ensemble))
+      end if
+      gt_recv_data_reverse = 0.0d0
+
+      gt_tag = 7001 + ts
+      call gt_transfer_naive_r8(MPI_COMM_WORLD, DA_Color, NN_Color, DA_Color, &
+                                  xst, yst, 1, &
+                                  gt_num_peers_reverse, gt_my_peers_reverse, gt_my_comm_descs_reverse, &
+                                  gt_recv_data_reverse, gt_tag)
+      call GPTLstop("letkf_grid_transfer_reverse_recv")
+      call log_notice("END: grid_transfer naive DA<-NN, Cycle "//to_str(ts))
+
+      ! ============================================================
+      ! 验证: 对比 MCT 接收的 data_from_svr 和 grid_transfer 接收的 gt_recv_data_reverse
+      ! data_from_svr 格式: (mem, lev, lat, lon)
+      ! gt_recv_data_reverse 格式: (lon, lat, lev, mem)
+      ! ============================================================
+      call GPTLstart("letkf_grid_transfer_reverse_validate")
+      gt_reverse_tol = 1.0d-17
+      gt_reverse_err_count = 0
+      gt_reverse_max_diff = 0.0d0
+
+      do gt_im = 1, svr_ensemble
+        do gt_iz = 1, dnn_max
+          do gt_iy = 1, ny
+            do gt_ix = 1, nx
+              ! data_from_svr(mem, lev, lat, lon) vs gt_recv_data_reverse(lon, lat, lev, mem)
+              gt_reverse_diff = abs(data_from_svr(gt_im, gt_iz, gt_iy, gt_ix) - &
+                                    gt_recv_data_reverse(gt_ix, gt_iy, gt_iz, gt_im))
+              gt_reverse_max_diff = max(gt_reverse_max_diff, gt_reverse_diff)
+              if (gt_reverse_diff > gt_reverse_tol) then
+                gt_reverse_err_count = gt_reverse_err_count + 1
+                if (gt_reverse_err_count <= 5) then
+                  write(gt_reverse_log_msg, '(A,I0,A,I0,A,I0,A,I0,A,E15.8,A,E15.8)') &
+                    'REVERSE MCT vs NAIVE MISMATCH at (', gt_ix, ',', gt_iy, ',', gt_iz, ',', gt_im, &
+                    ') mct=', data_from_svr(gt_im, gt_iz, gt_iy, gt_ix), &
+                    ' naive=', gt_recv_data_reverse(gt_ix, gt_iy, gt_iz, gt_im)
+                  call log_error(trim(gt_reverse_log_msg))
+                end if
+              end if
+            end do
+          end do
+        end do
+      end do
+
+      ! 汇总所有 DA 进程的错误数
+      call MPI_Allreduce(gt_reverse_err_count, gt_reverse_total_err, 1, MPI_INTEGER, MPI_SUM, MPI_DA_GROUP, ierr)
+
+      if (myrank == 0) then
+        if (gt_reverse_total_err == 0) then
+          write(gt_reverse_log_msg, '(A,I0,A,E15.8)') &
+            'grid_transfer REVERSE VALIDATION PASSED! Cycle ', ts, ' max_diff=', gt_reverse_max_diff
+          call log_notice(trim(gt_reverse_log_msg))
+        else
+          write(gt_reverse_log_msg, '(A,I0,A,I0)') &
+            'grid_transfer REVERSE VALIDATION FAILED! Cycle ', ts, ' total_errors=', gt_reverse_total_err
+          call log_error(trim(gt_reverse_log_msg))
+        end if
+      end if
+      call GPTLstop("letkf_grid_transfer_reverse_validate")
 
       ! ! check recv data
       ! open (10, &
@@ -1054,10 +1141,14 @@ contains
     deallocate (data_to_svr)
     deallocate (data_from_svr)
     deallocate (perlin_data)
-    ! 释放 grid_transfer 相关内存
+    ! 释放 grid_transfer 相关内存 - 正向
     if (allocated(gt_send_data)) deallocate(gt_send_data)
     if (allocated(gt_my_peers)) deallocate(gt_my_peers)
     if (allocated(gt_my_comm_descs)) deallocate(gt_my_comm_descs)
+    ! 释放 grid_transfer 相关内存 - 反向
+    if (allocated(gt_recv_data_reverse)) deallocate(gt_recv_data_reverse)
+    if (allocated(gt_my_peers_reverse)) deallocate(gt_my_peers_reverse)
+    if (allocated(gt_my_comm_descs_reverse)) deallocate(gt_my_comm_descs_reverse)
   end subroutine
 
   subroutine clean_da_coupler()
