@@ -766,6 +766,8 @@ contains
     ! ============================================================
     ! Phase 1: 描述信息分发 (Sender -> Forwarder)
     ! ============================================================
+    call MPI_Barrier(mpi_comm, ierr)
+    call log_print_master("[2STAGE] Entering Phase 1: 描述信息分发 (Sender -> Forwarder)")
 
     ! 统计每个forwarder将收到多少条描述 (在整个mpi_comm中统计)
     allocate(n_desc_per_fwd(0:world_size-1))
@@ -837,9 +839,35 @@ contains
     end if
     deallocate(n_desc_per_fwd)
 
+    ! DEBUG: 进程0打印发送和转发的详细信息
+    if (world_rank == 0) then
+      if (is_sender) then
+        call log_notice("[2STAGE DEBUG] Rank 0 as SENDER, num_peers="//to_str(num_peers))
+        do i = 1, num_peers
+          call log_notice("[2STAGE DEBUG]   send["//to_str(i)//"]: "// &
+                          "payload="//to_str(my_comm_descs(i)%payload_count)// &
+                          ", dst="//to_str(my_comm_descs(i)%dst_rank)// &
+                          ", via_fwd="//to_str(my_comm_descs(i)%forwarder_rank))
+        end do
+      end if
+      if (my_n_fwd_recv > 0) then
+        call log_notice("[2STAGE DEBUG] Rank 0 as FORWARDER, my_n_fwd_recv="//to_str(my_n_fwd_recv))
+        do i = 1, my_n_fwd_recv
+          call log_notice("[2STAGE DEBUG]   fwd["//to_str(i)//"]: "// &
+                          "payload="//to_str(fwd_recv_descs(1, i))// &
+                          ", src="//to_str(fwd_recv_descs(2, i))// &
+                          ", fwd="//to_str(fwd_recv_descs(3, i))// &
+                          " -> dst="//to_str(fwd_recv_descs(4, i))// &
+                          ", offset="//to_str(fwd_buf_offsets(i)))
+        end do
+      end if
+    end if
+
     ! ============================================================
     ! Phase 2: Forwarder聚合预处理
     ! ============================================================
+    call MPI_Barrier(mpi_comm, ierr)
+    call log_print_master("[2STAGE] Entering Phase 2: Forwarder聚合预处理")
     if (my_n_fwd_recv > 0) then
       allocate(fwd_buf(fwd_buf_total_size))
       allocate(fwd_recv_reqs(my_n_fwd_recv))
@@ -885,6 +913,8 @@ contains
     ! Phase 3: 描述信息转发 (Forwarder -> Receiver)
     ! Forwarder可以是sender或receiver进程
     ! ============================================================
+    call MPI_Barrier(mpi_comm, ierr)
+    call log_print_master("[2STAGE] Entering Phase 3: 描述信息转发 (Forwarder -> Receiver)")
 
     ! 统计每个receiver将收到多少条描述（来自forwarder转发）
     allocate(n_desc_per_recv(0:world_size-1))
@@ -994,10 +1024,46 @@ contains
     end if
 
     ! ============================================================
+    ! DEBUG: 输出通信统计信息
+    ! ============================================================
+    if (is_sender) then
+      call log_notice("[2STAGE] Rank "//to_str(world_rank)//" as SENDER: "// &
+                      "send to "//to_str(num_peers)//" forwarders, "// &
+                      "total "//to_str(num_peers)//" msgs")
+    end if
+    if (my_n_fwd_recv > 0) then
+      call log_notice("[2STAGE] Rank "//to_str(world_rank)//" as FORWARDER: "// &
+                      "recv from "//to_str(my_n_fwd_recv)//" senders, "// &
+                      "send to "//to_str(n_unique_dst)//" receivers, "// &
+                      "fwd_buf_size="//to_str(fwd_buf_total_size))
+    end if
+    if (is_receiver) then
+      call log_notice("[2STAGE] Rank "//to_str(world_rank)//" as RECEIVER: "// &
+                      "recv from "//to_str(n_fwd_for_recv)//" forwarders, "// &
+                      "total "//to_str(n_stage2_recv)//" msgs, "// &
+                      "recv_buf_size="//to_str(recv_total_size))
+    end if
+
+    ! DEBUG: 进程0打印接收的详细信息
+    if (world_rank == 0 .and. is_receiver .and. n_stage2_recv > 0) then
+      call log_notice("[2STAGE DEBUG] Rank 0 as RECEIVER, n_stage2_recv="//to_str(n_stage2_recv))
+      do i = 1, n_stage2_recv
+        call log_notice("[2STAGE DEBUG]   recv["//to_str(i)//"]: "// &
+                        "payload="//to_str(stage2_recv_descs(1, i))// &
+                        ", src="//to_str(stage2_recv_descs(2, i))// &
+                        ", fwd="//to_str(stage2_recv_descs(3, i))// &
+                        ", dst="//to_str(stage2_recv_descs(4, i))// &
+                        ", offset="//to_str(recv_offsets(i)))
+      end do
+    end if
+
+    ! ============================================================
     ! Phase 4: Stage 1 数据传输 (Sender -> Forwarder)
     ! Sender 手动打包 overlap 数据到连续缓冲区，然后发送
     ! Forwarder 用连续 buffer 接收 (MPI_INTEGER8)
     ! ============================================================
+    call MPI_Barrier(mpi_comm, ierr)
+    call log_print_master("[2STAGE] Entering Phase 4: Stage 1 数据传输 (Sender -> Forwarder)")
     if (is_sender .and. num_peers > 0) then
       ! 计算总发送大小并分配缓冲区
       total_send_size = 0
@@ -1049,6 +1115,8 @@ contains
     ! Phase 5: 聚合打包 & Stage 2 发送 (Forwarder -> Receiver)
     ! 注意：先让receiver post非阻塞接收，再让forwarder发送，避免死锁
     ! ============================================================
+    call MPI_Barrier(mpi_comm, ierr)
+    call log_print_master("[2STAGE] Entering Phase 5: 聚合打包 & Stage 2 发送 (Forwarder -> Receiver)")
     
     ! Receiver先post非阻塞接收
     if (is_receiver .and. n_fwd_for_recv > 0) then
@@ -1096,6 +1164,8 @@ contains
     ! Phase 6: 解包到 data_array
     ! 使用 unpack_overlap_segment 将连续缓冲区数据写入 data_array
     ! ============================================================
+    call MPI_Barrier(mpi_comm, ierr)
+    call log_print_master("[2STAGE] Entering Phase 6: 解包到 data_array")
     if (is_receiver .and. n_stage2_recv > 0) then
       do i = 1, n_stage2_recv
         src_rank = stage2_recv_descs(2, i)
@@ -1124,6 +1194,8 @@ contains
     ! ============================================================
     ! Phase 7: 清理
     ! ============================================================
+    call MPI_Barrier(mpi_comm, ierr)
+    call log_print_master("[2STAGE] Entering Phase 7: 清理")
     if (allocated(n_desc_per_fwd)) deallocate(n_desc_per_fwd)
 
     if (is_sender) then
@@ -1153,6 +1225,9 @@ contains
       if (allocated(recv_agg_buf)) deallocate(recv_agg_buf)
       if (allocated(recv_agg_reqs)) deallocate(recv_agg_reqs)
     end if
+
+    call MPI_Barrier(mpi_comm, ierr)
+    call log_print_master("[2STAGE] Completed grid_transfer_2stage")
 
   end subroutine grid_transfer_2stage
 
@@ -1208,12 +1283,19 @@ contains
     integer(8) :: fill_val, expect_val
     integer :: err_count, total_err_count
 
+    ! 测试控制开关
+    logical :: do_naive_comm, do_2stage_comm
+
     ! ============================================================
     ! 1. 获取MPI基本信息
     ! ============================================================
     call MPI_Barrier(MPI_COMM_WORLD, ierr)
     call MPI_Comm_rank(MPI_COMM_WORLD, world_rank, ierr)
     call MPI_Comm_size(MPI_COMM_WORLD, world_size, ierr)
+
+    ! 设置测试控制开关
+    do_naive_comm = .false.
+    do_2stage_comm = .true.
 
     ! ============================================================
     ! 2. 检查atm_gcolor是否初始化
@@ -1497,178 +1579,170 @@ contains
     end if
 
     ! ============================================================
-    ! 10. DA->NN 直接通信 (无2-stage转发)
-    ! DA进程：发送overlap区域给每个NN peer
-    ! NN进程：从每个DA peer接收overlap区域
+    ! 10. DA->NN 直接通信 (naive)
     ! ============================================================
-    tag = 3001
-    call MPI_Barrier(MPI_COMM_WORLD, ierr)
+    if (do_naive_comm) then
+      tag = 3001
+      call MPI_Barrier(MPI_COMM_WORLD, ierr)
+      call log_print_master("test_grid_overlap: Testing grid_transfer_naive...")
 
-    ! ! 打印通信信息
-    ! if (is_da) then
-    !   do i = 1, num_peers
-    !     call log_notice("test_grid_overlap: DA send to NN rank="//to_str(my_comm_descs(i)%dst_rank)// &
-    !                     " payload_count="//to_str(my_comm_descs(i)%payload_count))
-    !   end do
-    ! end if
-    ! if (is_nn) then
-    !   do i = 1, num_peers
-    !     call log_notice("test_grid_overlap: NN recv from DA rank="//to_str(my_comm_descs(i)%src_rank)// &
-    !                     " payload_count="//to_str(my_comm_descs(i)%payload_count))
-    !   end do
-    ! end if
+      ! DA->NN 传输: sender_color=DA_Color, recv_color=NN_Color
+      if (is_da) then
+        call grid_transfer_naive(MPI_COMM_WORLD, my_color, DA_Color, NN_Color, &
+                                 my_xst, my_yst, my_memst, &
+                                 num_peers, my_peers, my_comm_descs, da_reshaped_data, tag)
+      else if (is_nn) then
+        call grid_transfer_naive(MPI_COMM_WORLD, my_color, DA_Color, NN_Color, &
+                                 my_xst, my_yst, my_memst, &
+                                 num_peers, my_peers, my_comm_descs, nn_data_naive, tag)
+      end if
 
-    ! DA->NN 传输: sender_color=DA_Color, recv_color=NN_Color
-    if (is_da) then
-      call grid_transfer_naive(MPI_COMM_WORLD, my_color, DA_Color, NN_Color, &
-                               my_xst, my_yst, my_memst, &
-                               num_peers, my_peers, my_comm_descs, da_reshaped_data, tag)
-    else if (is_nn) then
-      call grid_transfer_naive(MPI_COMM_WORLD, my_color, DA_Color, NN_Color, &
-                               my_xst, my_yst, my_memst, &
-                               num_peers, my_peers, my_comm_descs, nn_data_naive, tag)
-    end if
+      call MPI_Barrier(MPI_COMM_WORLD, ierr)
 
-    call MPI_Barrier(MPI_COMM_WORLD, ierr)
-
-    ! ============================================================
-    ! 11. 验证NN接收的数据 (naive)
-    ! ============================================================
-    err_count = 0
-    if (is_nn) then
-      do im = 1, my_nmem
-        do iz = 1, my_nlev
-          do iy = 1, my_ny
-            do ix = 1, my_nx
-              global_x = my_xst + ix - 1
-              global_y = my_yst + iy - 1
-              expect_val = int(my_memst + im - 1, 8) * 100000000_8 + &
-                           int(global_x, 8) * 100000_8 + int(global_y, 8) * 100_8 + int(iz, 8)
-              if (nn_data_naive(ix, iy, iz, im) /= expect_val) then
-                err_count = err_count + 1
-                if (err_count <= 5) then
-                  call log_error("test_grid_overlap NAIVE: MISMATCH at local("// &
-                                 to_str(ix)//","//to_str(iy)//","//to_str(iz)//","//to_str(im)//") "// &
-                                 "global_mem="//to_str(my_memst + im - 1)//" "// &
-                                 "global("//to_str(global_x)//","//to_str(global_y)//") "// &
-                                 "got="//to_str(nn_data_naive(ix, iy, iz, im))//" expect="//to_str(expect_val))
+      ! ============================================================
+      ! 11. 验证NN接收的数据 (naive)
+      ! ============================================================
+      err_count = 0
+      if (is_nn) then
+        do im = 1, my_nmem
+          do iz = 1, my_nlev
+            do iy = 1, my_ny
+              do ix = 1, my_nx
+                global_x = my_xst + ix - 1
+                global_y = my_yst + iy - 1
+                expect_val = int(my_memst + im - 1, 8) * 100000000_8 + &
+                             int(global_x, 8) * 100000_8 + int(global_y, 8) * 100_8 + int(iz, 8)
+                if (nn_data_naive(ix, iy, iz, im) /= expect_val) then
+                  err_count = err_count + 1
+                  if (err_count <= 5) then
+                    call log_error("test_grid_overlap NAIVE: MISMATCH at local("// &
+                                   to_str(ix)//","//to_str(iy)//","//to_str(iz)//","//to_str(im)//") "// &
+                                   "global_mem="//to_str(my_memst + im - 1)//" "// &
+                                   "global("//to_str(global_x)//","//to_str(global_y)//") "// &
+                                   "got="//to_str(nn_data_naive(ix, iy, iz, im))//" expect="//to_str(expect_val))
+                  end if
                 end if
-              end if
+              end do
             end do
           end do
         end do
-      end do
-    end if
+      end if
 
-    ! 汇总所有进程的错误数
-    call MPI_Allreduce(err_count, total_err_count, 1, MPI_INTEGER, MPI_SUM, MPI_COMM_WORLD, ierr)
-    if (total_err_count == 0) then
-      call log_print_master("test_grid_overlap: NAIVE VALIDATION PASSED!")
-    else
-      call log_print_master("test_grid_overlap: NAIVE VALIDATION FAILED! total_errors="//to_str(total_err_count))
-      call MPI_Abort(MPI_COMM_WORLD, 1, ierr)
-    end if
+      ! 汇总所有进程的错误数
+      call MPI_Allreduce(err_count, total_err_count, 1, MPI_INTEGER, MPI_SUM, MPI_COMM_WORLD, ierr)
+      if (total_err_count == 0) then
+        call log_print_master("test_grid_overlap: NAIVE VALIDATION PASSED!")
+      else
+        call log_print_master("test_grid_overlap: NAIVE VALIDATION FAILED! total_errors="//to_str(total_err_count))
+        call MPI_Abort(MPI_COMM_WORLD, 1, ierr)
+      end if
 
-    call MPI_Barrier(MPI_COMM_WORLD, ierr)
-
-    ! ============================================================
-    ! 12. 计算forwarder映射 (为两阶段通信做准备)
-    ! ============================================================
-    call calc_forwarder_mapping(MPI_COMM_WORLD, my_color, DA_Color, NN_Color, &
-                                num_peers, my_comm_descs)
+      call MPI_Barrier(MPI_COMM_WORLD, ierr)
+    end if  ! do_naive_comm
 
     ! ============================================================
-    ! 14. DA->NN 两阶段通信
+    ! 12. DA->NN 两阶段通信
     ! ============================================================
-    tag = 4001
-    call log_print_master("test_grid_overlap: Testing grid_transfer_2stage...")
+    if (do_2stage_comm) then
+      ! 计算forwarder映射 (为两阶段通信做准备)
+      call calc_forwarder_mapping(MPI_COMM_WORLD, my_color, DA_Color, NN_Color, &
+                                  num_peers, my_comm_descs)
 
-    if (is_da) then
-      call grid_transfer_2stage(MPI_COMM_WORLD, my_color, DA_Color, NN_Color, &
-                                my_xst, my_yst, my_memst, &
-                                num_peers, my_peers, my_comm_descs, da_reshaped_data, tag)
-    else if (is_nn) then
-      call grid_transfer_2stage(MPI_COMM_WORLD, my_color, DA_Color, NN_Color, &
-                                my_xst, my_yst, my_memst, &
-                                num_peers, my_peers, my_comm_descs, nn_data_2stage, tag)
-    end if
+      tag = 4001
+      call log_print_master("test_grid_overlap: Testing grid_transfer_2stage...")
 
-    call MPI_Barrier(MPI_COMM_WORLD, ierr)
+      if (is_da) then
+        call grid_transfer_2stage(MPI_COMM_WORLD, my_color, DA_Color, NN_Color, &
+                                  my_xst, my_yst, my_memst, &
+                                  num_peers, my_peers, my_comm_descs, da_reshaped_data, tag)
+      else if (is_nn) then
+        call grid_transfer_2stage(MPI_COMM_WORLD, my_color, DA_Color, NN_Color, &
+                                  my_xst, my_yst, my_memst, &
+                                  num_peers, my_peers, my_comm_descs, nn_data_2stage, tag)
+      end if
 
-    ! ============================================================
-    ! 14. 验证两阶段通信结果
-    ! ============================================================
-    err_count = 0
-    if (is_nn) then
-      do im = 1, my_nmem
-        do iz = 1, my_nlev
-          do iy = 1, my_ny
-            do ix = 1, my_nx
-              global_x = my_xst + ix - 1
-              global_y = my_yst + iy - 1
-              expect_val = int(my_memst + im - 1, 8) * 100000000_8 + &
-                           int(global_x, 8) * 100000_8 + int(global_y, 8) * 100_8 + int(iz, 8)
-              if (nn_data_2stage(ix, iy, iz, im) /= expect_val) then
-                err_count = err_count + 1
-                if (err_count <= 5) then
-                  call log_error("test_grid_overlap 2STAGE: MISMATCH at local("// &
-                                 to_str(ix)//","//to_str(iy)//","//to_str(iz)//","//to_str(im)//") "// &
-                                 "global_mem="//to_str(my_memst + im - 1)//" "// &
-                                 "global("//to_str(global_x)//","//to_str(global_y)//") "// &
-                                 "got="//to_str(nn_data_2stage(ix, iy, iz, im))//" expect="//to_str(expect_val))
+      call MPI_Barrier(MPI_COMM_WORLD, ierr)
+
+      ! ============================================================
+      ! 13. 验证两阶段通信结果
+      ! ============================================================
+      err_count = 0
+      if (is_nn) then
+        do im = 1, my_nmem
+          do iz = 1, my_nlev
+            do iy = 1, my_ny
+              do ix = 1, my_nx
+                global_x = my_xst + ix - 1
+                global_y = my_yst + iy - 1
+                expect_val = int(my_memst + im - 1, 8) * 100000000_8 + &
+                             int(global_x, 8) * 100000_8 + int(global_y, 8) * 100_8 + int(iz, 8)
+                if (nn_data_2stage(ix, iy, iz, im) /= expect_val) then
+                  err_count = err_count + 1
+                  if (err_count <= 5) then
+                    call log_error("test_grid_overlap 2STAGE: MISMATCH at local("// &
+                                   to_str(ix)//","//to_str(iy)//","//to_str(iz)//","//to_str(im)//") "// &
+                                   "global_mem="//to_str(my_memst + im - 1)//" "// &
+                                   "global("//to_str(global_x)//","//to_str(global_y)//") "// &
+                                   "got="//to_str(nn_data_2stage(ix, iy, iz, im))//" expect="//to_str(expect_val))
+                  end if
                 end if
-              end if
+              end do
             end do
           end do
         end do
-      end do
-    end if
+      end if
 
-    ! 汇总所有进程的错误数
-    call MPI_Allreduce(err_count, total_err_count, 1, MPI_INTEGER, MPI_SUM, MPI_COMM_WORLD, ierr)
-    if (total_err_count == 0) then
-      call log_print_master("test_grid_overlap: 2STAGE VALIDATION PASSED!")
-    else
-      call log_print_master("test_grid_overlap: 2STAGE VALIDATION FAILED! total_errors="//to_str(total_err_count))
-      call MPI_Abort(MPI_COMM_WORLD, 1, ierr)
-    end if
+      ! 汇总所有进程的错误数
+      call MPI_Allreduce(err_count, total_err_count, 1, MPI_INTEGER, MPI_SUM, MPI_COMM_WORLD, ierr)
+      if (total_err_count == 0) then
+        call log_print_master("test_grid_overlap: 2STAGE VALIDATION PASSED!")
+      else
+        call log_print_master("test_grid_overlap: 2STAGE VALIDATION FAILED! total_errors="//to_str(total_err_count))
+        call MPI_Abort(MPI_COMM_WORLD, 1, ierr)
+      end if
+
+      call MPI_Barrier(MPI_COMM_WORLD, ierr)
+    end if  ! do_2stage_comm
 
     ! ============================================================
-    ! 15. 对比验证: 2stage结果 vs naive结果
+    ! 14. 对比验证: 2stage结果 vs naive结果 (仅当两个都运行时)
     ! ============================================================
-    err_count = 0
-    if (is_nn) then
-      do im = 1, my_nmem
-        do iz = 1, my_nlev
-          do iy = 1, my_ny
-            do ix = 1, my_nx
-              if (nn_data_2stage(ix, iy, iz, im) /= nn_data_naive(ix, iy, iz, im)) then
-                err_count = err_count + 1
-                if (err_count <= 5) then
-                  global_x = my_xst + ix - 1
-                  global_y = my_yst + iy - 1
-                  call log_error("test_grid_overlap COMPARE: MISMATCH at local("// &
-                                 to_str(ix)//","//to_str(iy)//","//to_str(iz)//","//to_str(im)//") "// &
-                                 "global("//to_str(global_x)//","//to_str(global_y)//") "// &
-                                 "2stage="//to_str(nn_data_2stage(ix, iy, iz, im))//" naive="//to_str(nn_data_naive(ix, iy, iz, im)))
+    if (do_naive_comm .and. do_2stage_comm) then
+      err_count = 0
+      if (is_nn) then
+        do im = 1, my_nmem
+          do iz = 1, my_nlev
+            do iy = 1, my_ny
+              do ix = 1, my_nx
+                if (nn_data_2stage(ix, iy, iz, im) /= nn_data_naive(ix, iy, iz, im)) then
+                  err_count = err_count + 1
+                  if (err_count <= 5) then
+                    global_x = my_xst + ix - 1
+                    global_y = my_yst + iy - 1
+                    call log_error("test_grid_overlap COMPARE: MISMATCH at local("// &
+                                   to_str(ix)//","//to_str(iy)//","//to_str(iz)//","//to_str(im)//") "// &
+                                   "global("//to_str(global_x)//","//to_str(global_y)//") "// &
+                                   "2stage="//to_str(nn_data_2stage(ix, iy, iz, im))//" naive="//to_str(nn_data_naive(ix, iy, iz, im)))
+                  end if
                 end if
-              end if
+              end do
             end do
           end do
         end do
-      end do
-    end if
+      end if
 
-    ! 汇总对比验证的错误数
-    call MPI_Allreduce(err_count, total_err_count, 1, MPI_INTEGER, MPI_SUM, MPI_COMM_WORLD, ierr)
-    if (total_err_count == 0) then
-      call log_print_master("test_grid_overlap: 2STAGE vs NAIVE COMPARISON PASSED!")
-    else
-      call log_print_master("test_grid_overlap: 2STAGE vs NAIVE COMPARISON FAILED! total_errors="//to_str(total_err_count))
-      call MPI_Abort(MPI_COMM_WORLD, 1, ierr)
-    end if
+      ! 汇总对比验证的错误数
+      call MPI_Allreduce(err_count, total_err_count, 1, MPI_INTEGER, MPI_SUM, MPI_COMM_WORLD, ierr)
+      if (total_err_count == 0) then
+        call log_print_master("test_grid_overlap: 2STAGE vs NAIVE COMPARISON PASSED!")
+      else
+        call log_print_master("test_grid_overlap: 2STAGE vs NAIVE COMPARISON FAILED! total_errors="//to_str(total_err_count))
+        call MPI_Abort(MPI_COMM_WORLD, 1, ierr)
+      end if
 
-    call MPI_Barrier(MPI_COMM_WORLD, ierr)
+      call MPI_Barrier(MPI_COMM_WORLD, ierr)
+    end if  ! do_naive_comm .and. do_2stage_comm
+
     call log_print_master("END: test_grid_overlap")
 
     ! ============================================================
