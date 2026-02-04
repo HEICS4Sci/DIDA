@@ -10,6 +10,7 @@
 set(CMAKE_Fortran_FLAGS "${CMAKE_Fortran_FLAGS} -g -traceback -fp-model precise")
 
 set(utils_files
+    grid_transfer.F90
     pro_info.F90
     da_namelist_mod.F90
     splitchar.F90
@@ -22,7 +23,8 @@ set(letkf_core_file
   ../LETKF/src/check_nan_mod.F90
   ../LETKF/src/letkf_core.F90
   ../LETKF/src/letkf_core_batch.F90
-  ../LETKF/src/letkf_core_mpal.F90)
+#  ../LETKF/src/letkf_core_mpal.F90
+)
 
 set(letkf_files
   ../LETKF/src/check_nan_mod.F90
@@ -40,7 +42,7 @@ set (dnn_files
   # ../perlin/perlin_config.F90
   ../perlin/perlin_ensemble.F90
   ../NN/c_model-x86/main.c
-  ../NN/c_model-x86/model/layers.c
+#  ../NN/c_model-x86/model/layers.c
 #  ../NN/c_model-x86/model/utils.c
   ../NN/src/module_nn_coupler.F90
 )
