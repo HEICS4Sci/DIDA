@@ -6,6 +6,8 @@
 ! 主要组件:
 !   - gt_peer_t: 存储 peer 进程的网格重叠信息
 !   - gt_peer_comm_desc_t: 存储 peer 进程的 MPI 通信描述信息
+!   - gt_grid_t: 网格信息与重叠关系 (新)
+!   - gt_transfer_t: 传输执行器 (新)
 !   - gt_calc_grid_overlap: 计算与其他进程的网格重叠
 !   - gt_transfer_naive_r8: 直接点对点通信 (real(8) 数据)
 !   - gt_transfer_2stage_r8: 两阶段聚合通信 (real(8) 数据)
@@ -16,11 +18,17 @@ module grid_transfer
   implicit none
   private
 
+  ! 传输模式常量
+  integer, parameter, public :: GT_MODE_NAIVE = 1
+  integer, parameter, public :: GT_MODE_2STAGE = 2
+
   ! 公开的派生类型
   public :: gt_peer_t
   public :: gt_peer_comm_desc_t
+  public :: gt_grid_t
+  public :: gt_transfer_t
 
-  ! 公开的子程序
+  ! 公开的子程序 (旧接口，保持向后兼容)
   public :: gt_calc_grid_overlap
   public :: gt_transfer_naive_r8
   public :: gt_transfer_2stage_r8
@@ -51,6 +59,47 @@ module grid_transfer
     integer :: dst_rank             ! 目标进程的 world rank (接收方)
     integer :: forwarder_rank       ! 转发进程的 world rank (-1 表示直接通信)
   end type gt_peer_comm_desc_t
+
+  !============================================================================
+  ! 新类型：gt_grid_t - 网格信息与重叠关系
+  !============================================================================
+  type :: gt_grid_t
+    ! 本进程网格信息
+    integer :: my_color              ! 本进程的 color
+    integer :: my_rank               ! 本进程在 MPI_COMM_WORLD 中的 rank
+    integer :: xst, xed              ! 本进程经度范围 (全局坐标)
+    integer :: yst, yed              ! 本进程纬度范围 (全局坐标)
+    integer :: mem_st, mem_ed        ! 本进程成员范围
+    integer :: nlev                  ! 层数
+    integer :: nx, ny, nmem          ! 本地维度大小
+    
+    ! Peer 重叠信息
+    integer :: peer_color            ! 对端进程的 color
+    integer :: num_peers             ! peer 数量
+    type(gt_peer_t), allocatable :: peers(:)  ! 各 peer 的重叠信息
+    
+    logical :: initialized = .false.
+  contains
+    procedure :: init => gt_grid_init
+    procedure :: cleanup => gt_grid_cleanup
+  end type gt_grid_t
+
+  !============================================================================
+  ! 新类型：gt_transfer_t - 传输执行器
+  !============================================================================
+  type :: gt_transfer_t
+    integer :: mode                  ! GT_MODE_NAIVE 或 GT_MODE_2STAGE
+    integer :: sender_color          ! 发送方 color
+    integer :: recv_color            ! 接收方 color
+    type(gt_grid_t), pointer :: grid => null()  ! 指向 grid
+    type(gt_peer_comm_desc_t), allocatable :: comm_descs(:)
+    logical :: initialized = .false.
+    logical :: fwd_initialized = .false.  ! 2stage 专用
+  contains
+    procedure :: init => gt_transfer_init
+    procedure :: execute => gt_transfer_execute
+    procedure :: cleanup => gt_transfer_cleanup
+  end type gt_transfer_t
 
 contains
 
@@ -1006,5 +1055,364 @@ subroutine gt_calc_forwarder_mapping(mpi_comm, my_color, sender_color, recv_colo
   deallocate(recv_ranks)
 
 end subroutine gt_calc_forwarder_mapping
+
+!==============================================================================
+! gt_grid_t 方法实现
+!==============================================================================
+
+!~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+!    gt_grid_t%init - 初始化网格信息并计算与异色进程的重叠
+!BOP -------------------------------------------------------------------
+subroutine gt_grid_init(this, mpi_comm, my_color, peer_color, &
+                        xst, xed, yst, yed, mem_st, mem_ed, nlev)
+  implicit none
+  class(gt_grid_t), intent(inout) :: this
+  integer, intent(in) :: mpi_comm         ! MPI 通信域 (通常是 MPI_COMM_WORLD)
+  integer, intent(in) :: my_color         ! 本进程的 color
+  integer, intent(in) :: peer_color       ! 对端进程的 color
+  integer, intent(in) :: xst, xed         ! 本进程经度范围 (全局坐标)
+  integer, intent(in) :: yst, yed         ! 本进程纬度范围 (全局坐标)
+  integer, intent(in) :: mem_st, mem_ed   ! 本进程成员范围
+  integer, intent(in) :: nlev             ! 层数
+
+  integer, parameter :: GATHER_SIZE = 7
+  integer :: my_data(GATHER_SIZE)
+  integer, allocatable :: all_data(:)
+  integer :: world_rank, world_size, ierr
+  integer :: i, cnt
+  integer :: p_rank, p_color
+  integer :: p_xst, p_xed, p_yst, p_yed
+  integer :: p_mem_st, p_mem_ed
+
+  ! 如果已初始化，先清理
+  if (this%initialized) call this%cleanup()
+
+  ! 保存本进程网格信息
+  call MPI_Comm_rank(mpi_comm, world_rank, ierr)
+  call MPI_Comm_size(mpi_comm, world_size, ierr)
+
+  this%my_color = my_color
+  this%my_rank = world_rank
+  this%xst = xst
+  this%xed = xed
+  this%yst = yst
+  this%yed = yed
+  this%mem_st = mem_st
+  this%mem_ed = mem_ed
+  this%nlev = nlev
+  this%nx = xed - xst + 1
+  this%ny = yed - yst + 1
+  this%nmem = mem_ed - mem_st + 1
+  this%peer_color = peer_color
+
+  ! 收集所有进程的区域信息
+  my_data(1) = my_color
+  my_data(2) = xst
+  my_data(3) = xed
+  my_data(4) = yst
+  my_data(5) = yed
+  my_data(6) = mem_st
+  my_data(7) = mem_ed
+  allocate(all_data(world_size * GATHER_SIZE))
+  call MPI_Allgather(my_data, GATHER_SIZE, MPI_INTEGER, &
+                     all_data, GATHER_SIZE, MPI_INTEGER, &
+                     mpi_comm, ierr)
+
+  ! 第一遍：统计 peer 数量
+  cnt = 0
+  do i = 0, world_size - 1
+    p_color = all_data(i * GATHER_SIZE + 1)
+    if (p_color == peer_color) then
+      p_xst = all_data(i * GATHER_SIZE + 2)
+      p_xed = all_data(i * GATHER_SIZE + 3)
+      p_yst = all_data(i * GATHER_SIZE + 4)
+      p_yed = all_data(i * GATHER_SIZE + 5)
+      p_mem_st = all_data(i * GATHER_SIZE + 6)
+      p_mem_ed = all_data(i * GATHER_SIZE + 7)
+      ! 检查三维是否都有交集
+      if (xst <= p_xed .and. xed >= p_xst .and. &
+          yst <= p_yed .and. yed >= p_yst .and. &
+          mem_st <= p_mem_ed .and. mem_ed >= p_mem_st) then
+        cnt = cnt + 1
+      end if
+    end if
+  end do
+  this%num_peers = cnt
+
+  ! 第二遍：填充 peer 信息
+  allocate(this%peers(this%num_peers))
+  cnt = 0
+  do i = 0, world_size - 1
+    p_rank = i
+    p_color = all_data(i * GATHER_SIZE + 1)
+    if (p_color == peer_color) then
+      p_xst = all_data(i * GATHER_SIZE + 2)
+      p_xed = all_data(i * GATHER_SIZE + 3)
+      p_yst = all_data(i * GATHER_SIZE + 4)
+      p_yed = all_data(i * GATHER_SIZE + 5)
+      p_mem_st = all_data(i * GATHER_SIZE + 6)
+      p_mem_ed = all_data(i * GATHER_SIZE + 7)
+      if (xst <= p_xed .and. xed >= p_xst .and. &
+          yst <= p_yed .and. yed >= p_yst .and. &
+          mem_st <= p_mem_ed .and. mem_ed >= p_mem_st) then
+        cnt = cnt + 1
+        this%peers(cnt)%peer_rank = p_rank
+        this%peers(cnt)%peer_color = p_color
+        this%peers(cnt)%overlap_xst = max(xst, p_xst)
+        this%peers(cnt)%overlap_xed = min(xed, p_xed)
+        this%peers(cnt)%overlap_yst = max(yst, p_yst)
+        this%peers(cnt)%overlap_yed = min(yed, p_yed)
+        this%peers(cnt)%overlap_memst = max(mem_st, p_mem_st)
+        this%peers(cnt)%overlap_memed = min(mem_ed, p_mem_ed)
+      end if
+    end if
+  end do
+
+  deallocate(all_data)
+  this%initialized = .true.
+
+end subroutine gt_grid_init
+
+!~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+!    gt_grid_t%cleanup - 清理资源
+!BOP -------------------------------------------------------------------
+subroutine gt_grid_cleanup(this)
+  implicit none
+  class(gt_grid_t), intent(inout) :: this
+
+  if (allocated(this%peers)) deallocate(this%peers)
+  this%num_peers = 0
+  this%initialized = .false.
+
+end subroutine gt_grid_cleanup
+
+!==============================================================================
+! gt_transfer_t 方法实现
+!==============================================================================
+
+!~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+!    gt_transfer_t%init - 初始化传输执行器
+!    根据 grid 的 overlap 信息和传输方向计算 comm_descs
+!BOP -------------------------------------------------------------------
+subroutine gt_transfer_init(this, grid, mode, sender_color, recv_color)
+  implicit none
+  class(gt_transfer_t), intent(inout) :: this
+  type(gt_grid_t), target, intent(in) :: grid
+  integer, intent(in) :: mode             ! GT_MODE_NAIVE 或 GT_MODE_2STAGE
+  integer, intent(in) :: sender_color     ! 发送方 color
+  integer, intent(in) :: recv_color       ! 接收方 color
+
+  integer :: i, overlap_nx, overlap_ny, overlap_nmem
+
+  ! 如果已初始化，先清理
+  if (this%initialized) call this%cleanup()
+
+  ! 保存配置
+  this%mode = mode
+  this%sender_color = sender_color
+  this%recv_color = recv_color
+  this%grid => grid
+
+  ! 分配并填充 comm_descs
+  allocate(this%comm_descs(grid%num_peers))
+
+  do i = 1, grid%num_peers
+    ! 计算 overlap 区域大小
+    overlap_nx = grid%peers(i)%overlap_xed - grid%peers(i)%overlap_xst + 1
+    overlap_ny = grid%peers(i)%overlap_yed - grid%peers(i)%overlap_yst + 1
+    overlap_nmem = grid%peers(i)%overlap_memed - grid%peers(i)%overlap_memst + 1
+
+    ! payload_count = overlap 区域元素总数 (lon * lat * lev * mem)
+    this%comm_descs(i)%payload_count = overlap_nx * overlap_ny * grid%nlev * overlap_nmem
+
+    ! src_rank 和 dst_rank 取决于本进程的角色
+    if (grid%my_color == sender_color) then
+      this%comm_descs(i)%src_rank = grid%my_rank
+      this%comm_descs(i)%dst_rank = grid%peers(i)%peer_rank
+    else
+      this%comm_descs(i)%src_rank = grid%peers(i)%peer_rank
+      this%comm_descs(i)%dst_rank = grid%my_rank
+    end if
+    this%comm_descs(i)%forwarder_rank = -1  ! naive 模式不使用 forwarder
+  end do
+
+  this%initialized = .true.
+  this%fwd_initialized = .false.
+
+end subroutine gt_transfer_init
+
+!~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+!    gt_transfer_t%execute - 执行数据传输
+!    根据 mode 选择 naive 或 2stage 模式
+!BOP -------------------------------------------------------------------
+subroutine gt_transfer_execute(this, mpi_comm, data_array, tag)
+  implicit none
+  class(gt_transfer_t), intent(inout) :: this
+  integer, intent(in) :: mpi_comm         ! MPI 通信域
+  real(8), intent(inout) :: data_array(:,:,:,:)  ! 数据数组 (lon, lat, lev, mem)
+  integer, intent(in) :: tag              ! MPI 消息 tag
+
+  integer, allocatable :: send_reqs(:), recv_reqs(:)
+  real(8), allocatable :: send_bufs(:), recv_bufs(:)
+  integer, allocatable :: send_offsets(:), recv_offsets(:)
+  integer :: i, ierr, send_count, recv_count
+  integer :: total_send_size, total_recv_size
+  integer :: payload_count
+
+  if (.not. this%initialized) return
+  if (this%grid%num_peers <= 0) return
+
+  ! 目前只实现 naive 模式
+  if (this%mode == GT_MODE_NAIVE) then
+    call gt_transfer_execute_naive(this, mpi_comm, data_array, tag)
+  else if (this%mode == GT_MODE_2STAGE) then
+    ! 2stage 模式待实现，暂时调用旧接口
+    ! TODO: 实现 2stage 模式
+    call gt_transfer_execute_naive(this, mpi_comm, data_array, tag)
+  end if
+
+end subroutine gt_transfer_execute
+
+!~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+!    内部子程序：naive 模式执行
+!BOP -------------------------------------------------------------------
+subroutine gt_transfer_execute_naive(this, mpi_comm, data_array, tag)
+  implicit none
+  class(gt_transfer_t), intent(inout) :: this
+  integer, intent(in) :: mpi_comm
+  real(8), intent(inout) :: data_array(:,:,:,:)
+  integer, intent(in) :: tag
+
+  integer, allocatable :: send_reqs(:), recv_reqs(:)
+  real(8), allocatable :: send_bufs(:), recv_bufs(:)
+  integer, allocatable :: send_offsets(:), recv_offsets(:)
+  integer :: i, ierr, send_count, recv_count
+  integer :: total_send_size, total_recv_size
+  integer :: payload_count
+
+  ! 统计发送和接收数量
+  send_count = 0
+  recv_count = 0
+  total_send_size = 0
+  total_recv_size = 0
+
+  do i = 1, this%grid%num_peers
+    if (this%grid%my_color == this%sender_color .and. &
+        this%grid%peers(i)%peer_color == this%recv_color) then
+      send_count = send_count + 1
+      total_send_size = total_send_size + this%comm_descs(i)%payload_count
+    else if (this%grid%my_color == this%recv_color .and. &
+             this%grid%peers(i)%peer_color == this%sender_color) then
+      recv_count = recv_count + 1
+      total_recv_size = total_recv_size + this%comm_descs(i)%payload_count
+    end if
+  end do
+
+  ! 分配发送缓冲区并打包
+  if (send_count > 0) then
+    allocate(send_bufs(total_send_size))
+    allocate(send_offsets(this%grid%num_peers))
+    allocate(send_reqs(send_count))
+
+    total_send_size = 0
+    do i = 1, this%grid%num_peers
+      send_offsets(i) = total_send_size
+      if (this%grid%my_color == this%sender_color .and. &
+          this%grid%peers(i)%peer_color == this%recv_color) then
+        payload_count = this%comm_descs(i)%payload_count
+        call pack_overlap_segment_r8(data_array, &
+                                     this%grid%xst, this%grid%yst, this%grid%mem_st, &
+                                     this%grid%peers(i)%overlap_xst, this%grid%peers(i)%overlap_xed, &
+                                     this%grid%peers(i)%overlap_yst, this%grid%peers(i)%overlap_yed, &
+                                     this%grid%peers(i)%overlap_memst, this%grid%peers(i)%overlap_memed, &
+                                     send_bufs(send_offsets(i)+1 : send_offsets(i)+payload_count))
+        total_send_size = total_send_size + payload_count
+      end if
+    end do
+  end if
+
+  ! 分配接收缓冲区
+  if (recv_count > 0) then
+    allocate(recv_bufs(total_recv_size))
+    allocate(recv_offsets(this%grid%num_peers))
+    allocate(recv_reqs(recv_count))
+
+    total_recv_size = 0
+    do i = 1, this%grid%num_peers
+      recv_offsets(i) = total_recv_size
+      if (this%grid%my_color == this%recv_color .and. &
+          this%grid%peers(i)%peer_color == this%sender_color) then
+        total_recv_size = total_recv_size + this%comm_descs(i)%payload_count
+      end if
+    end do
+  end if
+
+  ! 发送数据
+  send_count = 0
+  do i = 1, this%grid%num_peers
+    if (this%grid%my_color == this%sender_color .and. &
+        this%grid%peers(i)%peer_color == this%recv_color) then
+      send_count = send_count + 1
+      payload_count = this%comm_descs(i)%payload_count
+      call MPI_Isend(send_bufs(send_offsets(i) + 1), payload_count, MPI_REAL8, &
+                     this%comm_descs(i)%dst_rank, tag, mpi_comm, send_reqs(send_count), ierr)
+    end if
+  end do
+
+  ! 接收数据
+  recv_count = 0
+  do i = 1, this%grid%num_peers
+    if (this%grid%my_color == this%recv_color .and. &
+        this%grid%peers(i)%peer_color == this%sender_color) then
+      recv_count = recv_count + 1
+      payload_count = this%comm_descs(i)%payload_count
+      call MPI_Irecv(recv_bufs(recv_offsets(i) + 1), payload_count, MPI_REAL8, &
+                     this%comm_descs(i)%src_rank, tag, mpi_comm, recv_reqs(recv_count), ierr)
+    end if
+  end do
+
+  ! 等待接收完成并解包
+  if (recv_count > 0) then
+    call MPI_Waitall(recv_count, recv_reqs, MPI_STATUSES_IGNORE, ierr)
+    do i = 1, this%grid%num_peers
+      if (this%grid%my_color == this%recv_color .and. &
+          this%grid%peers(i)%peer_color == this%sender_color) then
+        payload_count = this%comm_descs(i)%payload_count
+        call unpack_overlap_segment_r8( &
+          recv_bufs(recv_offsets(i)+1 : recv_offsets(i)+payload_count), &
+          data_array, this%grid%xst, this%grid%yst, this%grid%mem_st, &
+          this%grid%peers(i)%overlap_xst, this%grid%peers(i)%overlap_xed, &
+          this%grid%peers(i)%overlap_yst, this%grid%peers(i)%overlap_yed, &
+          this%grid%peers(i)%overlap_memst, this%grid%peers(i)%overlap_memed)
+      end if
+    end do
+    deallocate(recv_bufs)
+    deallocate(recv_offsets)
+    deallocate(recv_reqs)
+  end if
+
+  ! 等待发送完成并清理
+  if (send_count > 0) then
+    call MPI_Waitall(send_count, send_reqs, MPI_STATUSES_IGNORE, ierr)
+    deallocate(send_bufs)
+    deallocate(send_offsets)
+    deallocate(send_reqs)
+  end if
+
+end subroutine gt_transfer_execute_naive
+
+!~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+!    gt_transfer_t%cleanup - 清理资源
+!BOP -------------------------------------------------------------------
+subroutine gt_transfer_cleanup(this)
+  implicit none
+  class(gt_transfer_t), intent(inout) :: this
+
+  if (allocated(this%comm_descs)) deallocate(this%comm_descs)
+  this%grid => null()
+  this%initialized = .false.
+  this%fwd_initialized = .false.
+
+end subroutine gt_transfer_cleanup
 
 end module grid_transfer
