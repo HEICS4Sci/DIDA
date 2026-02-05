@@ -9,12 +9,17 @@ module grid_transfer
   implicit none
   private
 
+  ! 传输模式常量
+  integer, parameter, public :: GT_MODE_NAIVE = 1
+  integer, parameter, public :: GT_MODE_2STAGE = 2
+
   ! 公开的派生类型
   public :: gt_peer_t
   public :: gt_peer_comm_desc_t
   public :: gt_grid_t
-  public :: gt_transfer_naive_t
-  public :: gt_transfer_2stage_t
+  public :: gt_transfer_t           ! 统一接口 (推荐使用)
+  public :: gt_transfer_naive_t     ! 直接使用也可以
+  public :: gt_transfer_2stage_t    ! 直接使用也可以
 
   ! 公开的子程序 (旧接口，保持向后兼容)
   public :: gt_calc_forwarder_mapping
@@ -127,6 +132,20 @@ module grid_transfer
     procedure :: execute => gt_transfer_2stage_execute
     procedure :: cleanup => gt_transfer_2stage_cleanup
   end type gt_transfer_2stage_t
+
+  !============================================================================
+  ! 统一接口：gt_transfer_t - 根据 mode 自动选择 naive 或 2stage
+  !============================================================================
+  type :: gt_transfer_t
+    integer :: mode = 0              ! GT_MODE_NAIVE 或 GT_MODE_2STAGE
+    type(gt_transfer_naive_t) :: naive
+    type(gt_transfer_2stage_t) :: twostage
+    logical :: initialized = .false.
+  contains
+    procedure :: init => gt_transfer_init
+    procedure :: execute => gt_transfer_execute
+    procedure :: cleanup => gt_transfer_cleanup
+  end type gt_transfer_t
 
 contains
 
@@ -1176,5 +1195,87 @@ subroutine gt_transfer_2stage_cleanup(this)
   this%initialized = .false.
 
 end subroutine gt_transfer_2stage_cleanup
+
+!==============================================================================
+! gt_transfer_t 方法实现 (统一接口)
+!==============================================================================
+
+!~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+!    gt_transfer_t%init - 初始化传输器
+!    根据 mode 参数初始化 naive 或 2stage 子类型
+!BOP -------------------------------------------------------------------
+subroutine gt_transfer_init(this, grid, mode, sender_color, recv_color, mpi_comm)
+  implicit none
+  class(gt_transfer_t), intent(inout) :: this
+  type(gt_grid_t), target, intent(in) :: grid
+  integer, intent(in) :: mode             ! GT_MODE_NAIVE 或 GT_MODE_2STAGE
+  integer, intent(in) :: sender_color     ! 发送方 color
+  integer, intent(in) :: recv_color       ! 接收方 color
+  integer, intent(in), optional :: mpi_comm  ! MPI 通信域 (2stage 必须提供)
+
+  ! 如果已初始化，先清理
+  if (this%initialized) call this%cleanup()
+
+  this%mode = mode
+
+  if (mode == GT_MODE_NAIVE) then
+    call this%naive%init(grid, sender_color, recv_color)
+    this%initialized = .true.
+  else if (mode == GT_MODE_2STAGE) then
+    if (.not. present(mpi_comm)) then
+      ! 错误：2stage 模式必须提供 mpi_comm
+      this%initialized = .false.
+      return
+    end if
+    call this%twostage%init(grid, sender_color, recv_color, mpi_comm)
+    this%initialized = .true.
+  else
+    ! 未知模式
+    this%initialized = .false.
+  end if
+
+end subroutine gt_transfer_init
+
+!~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+!    gt_transfer_t%execute - 执行数据传输
+!    根据 mode 调用对应子类型的 execute
+!BOP -------------------------------------------------------------------
+subroutine gt_transfer_execute(this, mpi_comm, data_array, tag)
+  implicit none
+  class(gt_transfer_t), intent(inout) :: this
+  integer, intent(in) :: mpi_comm
+  real(8), intent(inout) :: data_array(:,:,:,:)
+  integer, intent(in) :: tag
+
+  if (.not. this%initialized) return
+
+  if (this%mode == GT_MODE_NAIVE) then
+    call this%naive%execute(mpi_comm, data_array, tag)
+  else if (this%mode == GT_MODE_2STAGE) then
+    call this%twostage%execute(mpi_comm, data_array, tag)
+  end if
+
+end subroutine gt_transfer_execute
+
+!~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+!    gt_transfer_t%cleanup - 清理资源
+!    根据 mode 调用对应子类型的 cleanup
+!BOP -------------------------------------------------------------------
+subroutine gt_transfer_cleanup(this)
+  implicit none
+  class(gt_transfer_t), intent(inout) :: this
+
+  if (.not. this%initialized) return
+
+  if (this%mode == GT_MODE_NAIVE) then
+    call this%naive%cleanup()
+  else if (this%mode == GT_MODE_2STAGE) then
+    call this%twostage%cleanup()
+  end if
+
+  this%mode = 0
+  this%initialized = .false.
+
+end subroutine gt_transfer_cleanup
 
 end module grid_transfer
