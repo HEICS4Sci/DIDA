@@ -651,15 +651,15 @@ contains
     !   print *, "perlin_member_counts=", perlin_member_counts
     !   print *, "perlin_std_profile=", perlin_std_profile
     ! end if
-    call log_print_master("BEGIN: generate_members_main")
-    call GPTLstart("generate_members_main")
-    call generate_members_main(mem_num, num_members_files, init_root_path, &
-                               octaves, persistence, amplitude, stretch, &
-                               perlin_member_counts, perlin_std_profile, &
-                               num_lon, num_lat, dnn_max, num_grids, &
-                               MPI_DA_GROUP, perlin_data)
-    call GPTLstop("generate_members_main")
-    call log_print_master("END: generate_members_main")
+    ! call log_print_master("BEGIN: generate_members_main")
+    ! call GPTLstart("generate_members_main")
+    ! call generate_members_main(mem_num, num_members_files, init_root_path, &
+    !                            octaves, persistence, amplitude, stretch, &
+    !                            perlin_member_counts, perlin_std_profile, &
+    !                            num_lon, num_lat, dnn_max, num_grids, &
+    !                            MPI_DA_GROUP, perlin_data)
+    ! call GPTLstop("generate_members_main")
+    ! call log_print_master("END: generate_members_main")
 
     ! TODO: fixed nc_mem=1
     if (nc_mem > 0) then
@@ -770,19 +770,21 @@ contains
       ! 填充测试数据 (用于验证 grid_transfer)
       ! 使用全局坐标生成唯一值: value = lon + lat*1000 + lev*1000000 + mem*1000000000
       ! ============================================================
-      ! do gt_im = 1, svr_ensemble
-      !   do gt_iz = 1, dnn_max
-      !     do gt_iy = 1, ny
-      !       do gt_ix = 1, nx
-      !         data_to_svr(gt_im, gt_iz, gt_iy, gt_ix) = &
-      !           dble(xst + gt_ix - 1) + &                    ! lon (全局)
-      !           dble(yst + gt_iy - 1) * 1.0d3 + &            ! lat (全局) * 1000
-      !           dble(gt_iz) * 1.0d6 + &                      ! lev * 1000000
-      !           dble(gt_im) * 1.0d9                          ! mem * 1000000000
-      !       end do
-      !     end do
-      !   end do
-      ! end do
+      !$omp parallel do private(gt_iz, gt_iy, gt_ix)
+      do gt_im = 1, svr_ensemble
+        do gt_iz = 1, dnn_max
+          do gt_iy = 1, ny
+            do gt_ix = 1, nx
+              data_to_svr(gt_im, gt_iz, gt_iy, gt_ix) = &
+                dble(xst + gt_ix - 1) + &                    ! lon (全局)
+                dble(yst + gt_iy - 1) * 1.0d3 + &            ! lat (全局) * 1000
+                dble(gt_iz) * 1.0d6 + &                      ! lev * 1000000
+                dble(gt_im) * 1.0d9                          ! mem * 1000000000
+            end do
+          end do
+        end do
+      end do
+      !$omp end parallel do
 
       nn_data_4dview = reshape(data_to_svr(1:svr_ensemble, 1:dnn_max, 1:ny, 1:nx), &
                                shape=[dnn_max, nx, ny, mem_num], &

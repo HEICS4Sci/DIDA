@@ -73,7 +73,7 @@ COMMON_ARGS="--mca rmaps_rank_file_physical true \
     --mca coll_tuned_use_dynamic_rules true \
     --mca coll_tuned_alltoallv_algorithm 1\
     --mca plm_rsh_agent /usr/bin/ssh \
-    -x DIDA_TEST_MXN=2 \
+    -x DIDA_TEST_MXN=0 \
     -x PATH \
     -x LD_LIBRARY_PATH \
     -x UCX_TLS=rc \

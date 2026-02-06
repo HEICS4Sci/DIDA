@@ -409,19 +409,21 @@ contains
       ! ! 填充测试数据 (用于验证 grid_transfer 反向通信)
       ! ! 使用全局坐标生成唯一值: value = lon + lat*1000 + lev*1000000 + mem*1000000000
       ! ! ============================================================
-      ! do im = 1, local_nmem
-      !   do iz = 1, dnn_max
-      !     do iy = 1, local_nlat
-      !       do ix = 1, local_nlon
-      !         data_out(ix, iy, iz, im) = &
-      !           dble(lon_st + ix - 1) + &                    ! lon (全局)
-      !           dble(lat_st + iy - 1) * 1.0d3 + &            ! lat (全局) * 1000
-      !           dble(iz) * 1.0d6 + &                         ! lev * 1000000
-      !           dble(mem_st + im - 1) * 1.0d9                ! mem (全局) * 1000000000
-      !       end do
-      !     end do
-      !   end do
-      ! end do
+      !$omp parallel do private(iz, iy, ix)
+      do im = 1, local_nmem
+        do iz = 1, dnn_max
+          do iy = 1, local_nlat
+            do ix = 1, local_nlon
+              data_out(ix, iy, iz, im) = &
+                dble(lon_st + ix - 1) + &                    ! lon (全局)
+                dble(lat_st + iy - 1) * 1.0d3 + &            ! lat (全局) * 1000
+                dble(iz) * 1.0d6 + &                         ! lev * 1000000
+                dble(mem_st + im - 1) * 1.0d9                ! mem (全局) * 1000000000
+            end do
+          end do
+        end do
+      end do
+      !$omp end parallel do
 
       call GPTLstart("nn_mct_send_pack")
       recvdata_4dview = reshape(data_out(1:local_nlon, 1:local_nlat, 1:dnn_max, 1:local_nmem), &
