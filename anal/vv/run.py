@@ -37,8 +37,8 @@ if __name__ == "__main__":
     cases = ["validate"]
     for case in cases:
         obsstat_end_time = "2018,01,01,06,00"
-        use_nc = 0  # binary files
         use_nc = 1  # nc files
+        use_nc = 0  # binary files
 
         # ===== 文件路径 =====
         pwdcase = os.path.join(base_root, case)
@@ -63,6 +63,7 @@ if __name__ == "__main__":
         )
         # ===== 输出目录 =====
         out_dir = os.path.join("output", case)
+        os.system(f"rm -rf {out_dir}")
         os.makedirs(out_dir, exist_ok=True)
 
         # ===== 保存配置文件 =====

@@ -154,9 +154,9 @@ def run(model, mean, std, recv_router, recv_vec, send_router, send_vec, iternum)
                 flush=True,
             )
             start_time = time.perf_counter()
-            # with torch.no_grad():
-            #     opt = model(ipt)
-            opt = torch.randn(1, 138, 721, 1440, dtype=torch.float32, device="cpu")
+            with torch.no_grad():
+                opt = model(ipt)
+            # opt = torch.randn(1, 138, 721, 1440, dtype=torch.float32, device="cpu")
             end_time = time.perf_counter()
             tprint(
                 f"[Fengwu] END: inference, local_rank={new_comm_rank}, iter={iternum}, elapsed {end_time - start_time:.6f} s",
