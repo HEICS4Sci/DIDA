@@ -5,7 +5,7 @@
     init_root_path = '/home/share/weihao/member_test'
     obs_root_path = '/home/share/eapp_data/202601071527/datacopy_20260103/era5_13level_201801/'
     checkpoint_path = '/home/xuewei/ddn/jxt/dida_chk/'
-    wr_checkpoint = 0
+    checkpoint_enabled = 0
     checkpoint_freq = 2
     double_checkpoint = 0
     num_lon = 1440
@@ -40,7 +40,7 @@
     da_group_num = 1
     da_stride = 1800
     da_root = 0
-    da_nc_enabled = .true.
+    da_nc_enabled = .false.
     da_nc_force_fp32 = .true.
     da_output_on = 1
     vert_coord_template = 'wrf_l32'

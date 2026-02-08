@@ -13,6 +13,7 @@
 subroutine letkf_compute_nooverlap(xb, axb, xa, axa, ntimes, &
    yb, dis, rdiaginv, rloc, tmp_gc, tmp_flag)
    use string
+   use check_nan_mod
    use, intrinsic :: ieee_arithmetic
 
    ! background
@@ -23,13 +24,13 @@ subroutine letkf_compute_nooverlap(xb, axb, xa, axa, ntimes, &
    axb_type, intent(out) :: axa(n, 1 - halo:nx + halo, 1 - halo:ny + halo)
 
    integer, intent(in) :: ntimes
-   
+
    ! yb相关数组：从letkf_run传入，在cube间复用
-   yb_type, intent(inout) :: yb(ens, MAX_OBS)
-   ayb_type, intent(inout) :: dis(MAX_OBS)
-   yb_type, intent(inout) :: rdiaginv(MAX_OBS)
-   yb_type, intent(inout) :: rloc(MAX_OBS)
-   
+   yb_type, intent(inout), target :: yb(ens, MAX_OBS)
+   ayb_type, intent(inout), target :: dis(MAX_OBS)
+   yb_type, intent(inout), target :: rdiaginv(MAX_OBS)
+   yb_type, intent(inout), target :: rloc(MAX_OBS)
+
    ! Phase 1 临时数组：从letkf_run传入
    real(8), intent(inout) :: tmp_gc(MAX_OBS)
    integer, intent(inout) :: tmp_flag(MAX_OBS)
@@ -52,6 +53,12 @@ subroutine letkf_compute_nooverlap(xb, axb, xa, axa, ntimes, &
    ! result of letkf_core
    yb_type :: trans(ens, ens)
    yb_type  :: overline_w(ens)
+
+   ! Pointer views to avoid temporary arrays
+   yb_type, pointer :: yb_view(:,:)
+   ayb_type, pointer :: dis_view(:)
+   yb_type, pointer :: rdiaginv_view(:)
+   yb_type, pointer :: rloc_view(:)
 
    ! number of observations of current cube
    integer :: nobsl
@@ -152,8 +159,14 @@ subroutine letkf_compute_nooverlap(xb, axb, xa, axa, ntimes, &
          call GPTLstart("letkf_core")
          if (precision .ge. 52) then
             !!! only once, yb will change after this call
-            call letkf_core(ens, nobsl, yb(1:ens, 1:nobsl), rdiaginv(1:nobsl), &
-               dis(1:nobsl), rloc(1:nobsl), trans, overline_w, inflation_factor, pflag, evd_mat, da_collect_matrix)
+            ! Use pointer views to avoid temporary array creation
+            yb_view => yb(1:ens, 1:nobsl)
+            rdiaginv_view => rdiaginv(1:nobsl)
+            dis_view => dis(1:nobsl)
+            rloc_view => rloc(1:nobsl)
+            call letkf_core(ens, nobsl, yb_view, rdiaginv_view, &
+               dis_view, rloc_view, trans, overline_w, inflation_factor, pflag, evd_mat, da_collect_matrix)
+            nullify(yb_view, rdiaginv_view, dis_view, rloc_view)
          else
             print *, "calling letkf_core_mpal is unsupported"
             ! do batch_i = 1, batch_cnt
@@ -165,6 +178,7 @@ subroutine letkf_compute_nooverlap(xb, axb, xa, axa, ntimes, &
          end if
          call GPTLstop("letkf_core")
 
+         call GPTLstart("da_collect_matrix")
          if (da_collect_matrix) then
             ! north + west/prime: collect upper left mats
             if (at_north .and. (at_west .or. at_prime) .and. j <= collect_lat_num .and. i <= collect_lon_num) then
@@ -182,23 +196,12 @@ subroutine letkf_compute_nooverlap(xb, axb, xa, axa, ntimes, &
                collect_need_output = .true.
             end if
          end if
+         call GPTLstop("da_collect_matrix")
 
-#if (DEBUG == 1)
-         do debugi = 1, ens
-            do debugj = 1, ens
-               if (isnan(trans(debugj, debugi))) then
-                  !calc_again = .true.
-                  !goto 20
-                  call log_error("trans nan at("//to_str(i)//","//to_str(j)//")")
-               end if
-            end do
-            if (isnan(overline_w(debugi))) then
-               !calc_again = .true.
-               call log_error("overline_w nan at("//to_str(i)//","//to_str(j)//")")
-            end if
-            !print *, "trans", trans
-         end do
-#endif
+! #if (DEBUG == 1)
+!          call check_nan(trans, ens, ens, "trans")
+!          call check_nan(overline_w, ens, "overline_w")
+! #endif
 
          call GPTLstart("xb_2_xa")
          call xb_2_xa(ej - sj + 1, ei - si + 1, &
@@ -211,6 +214,7 @@ subroutine letkf_compute_nooverlap(xb, axb, xa, axa, ntimes, &
       end do
    end do
 
+   call GPTLstart("da_collect_matrix_output")
    if (da_collect_matrix) then
       if (collect_need_output) then
          open (10, &
@@ -263,7 +267,7 @@ subroutine letkf_compute_nooverlap(xb, axb, xa, axa, ntimes, &
       "avg="//to_str(local_avg_obs, 2))
 
 #undef current
-
+   call GPTLstop("da_collect_matrix_output")
 end subroutine
 
 ! use trans and overline_w to get analysis from background
@@ -351,15 +355,15 @@ subroutine letkf_compute_nooverlap_vertical(xb, axb, xa, axa, ntimes, &
    axb_type, intent(out) :: axa(n, 1 - halo:nx + halo, 1 - halo:ny + halo)
 
    integer, intent(in) :: ntimes
-   
+
    ! yb相关数组：从letkf_run传入，在cube间复用
-   yb_type, intent(inout) :: yb(ens, MAX_OBS)
-   ayb_type, intent(inout) :: dis(MAX_OBS)
-   yb_type, intent(inout) :: rdiaginv(MAX_OBS)
-   yb_type, intent(inout) :: rloc(MAX_OBS)
-   yb_type, intent(inout) :: rloc_no_vertical(MAX_OBS)
-   ayb_type, intent(inout) :: obs_lnp(MAX_OBS)
-   
+   yb_type, intent(inout), target :: yb(ens, MAX_OBS)
+   ayb_type, intent(inout), target :: dis(MAX_OBS)
+   yb_type, intent(inout), target :: rdiaginv(MAX_OBS)
+   yb_type, intent(inout), target :: rloc(MAX_OBS)
+   yb_type, intent(inout), target :: rloc_no_vertical(MAX_OBS)
+   ayb_type, intent(inout), target :: obs_lnp(MAX_OBS)
+
    ! Phase 1 临时数组：从letkf_run传入
    real(8), intent(inout) :: tmp_gc(MAX_OBS)
    integer, intent(inout) :: tmp_flag(MAX_OBS)
@@ -384,6 +388,12 @@ subroutine letkf_compute_nooverlap_vertical(xb, axb, xa, axa, ntimes, &
    yb_type  :: overline_w(ens)
 
    !yb_type, allocatable, dimension(:, :) :: yb_tmp
+
+   ! Pointer views to avoid temporary arrays
+   yb_type, pointer :: yb_view(:,:)
+   ayb_type, pointer :: dis_view(:)
+   yb_type, pointer :: rdiaginv_view(:)
+   yb_type, pointer :: rloc_view(:)
 
    ! number of observations of current cube
    integer :: nobsl
@@ -505,9 +515,14 @@ subroutine letkf_compute_nooverlap_vertical(xb, axb, xa, axa, ntimes, &
 
             call GPTLstart("letkf_core")
             if (precision .ge. 52) then
-               ! 使用数组切片传递实际使用的部分
-               call letkf_core(ens, nobsl, yb(1:ens, 1:nobsl), rdiaginv(1:nobsl), &
-                  dis(1:nobsl), rloc(1:nobsl), trans, overline_w, inflation_factor, pflag, evd_mat, da_collect_matrix)
+               ! Use pointer views to avoid temporary array creation
+               yb_view => yb(1:ens, 1:nobsl)
+               rdiaginv_view => rdiaginv(1:nobsl)
+               dis_view => dis(1:nobsl)
+               rloc_view => rloc(1:nobsl)
+               call letkf_core(ens, nobsl, yb_view, rdiaginv_view, &
+                  dis_view, rloc_view, trans, overline_w, inflation_factor, pflag, evd_mat, da_collect_matrix)
+               nullify(yb_view, rdiaginv_view, dis_view, rloc_view)
             else
                print *, "calling letkf_core_mpal is unsupported"
                !call letkf_core_mpal(ens, nobsl, yb(1: ens, 1: nobsl), rdiaginv(1: nobsl), &

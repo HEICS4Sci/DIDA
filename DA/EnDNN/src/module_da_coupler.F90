@@ -301,7 +301,10 @@ contains
     deallocate (length_n)
 
     ! Router init (DA -> NN)
-    call Router_init_py(NN_Id, DA_NN_MAP, MPI_DA_GROUP, R_DA2NN)
+    ! TODO: temp solution
+    if (.not. ai_share_process) then
+      call Router_init_py(NN_Id, DA_NN_MAP, MPI_DA_GROUP, R_DA2NN)
+    end if
 
     ! Rearranger (LETKF -> binary output)
     allocate (bin_start(yed - yst + 1))
@@ -717,6 +720,9 @@ contains
       call run_da_parallel(da_nmax, ny, nx, ts - 1, da_data, result_data, spread_b, spread_a)
       call GPTLstop("run_da_parallel")
 
+      call GPTLpr(myglobalrank)
+      call GPTLpr_summary_file(MPI_DA_GROUP, "letkf_cycle"//to_str(ts)//".summary")
+      
       ! call MPI_Barrier(MPI_DA_GROUP, ierr)
       ! call MPI_Abort(MPI_DA_GROUP, 1, ierr)
 

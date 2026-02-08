@@ -28,13 +28,14 @@ def update_ini(ini_path, section, updates):
 
 if __name__ == "__main__":
     # ===== 基础路径（DIDA test路径）=====
-    base_root = "/home/share/zhouyongxiao/DIDA/test/"
     base_root = "/home/thdida_group/zhouyx/data/DIDA/test/"
+    base_root = "/home/share/zhouyongxiao/DIDA/test/"
     cases = ["collect_vert_16"]
     cases = ["zzz-repeat"]
     cases = ["kp-single"]
     cases = ["io"]
     cases = ["validate"]
+    cases = ["kp"]
     for case in cases:
         obsstat_end_time = "2018,01,01,06,00"
         use_nc = 1  # nc files
