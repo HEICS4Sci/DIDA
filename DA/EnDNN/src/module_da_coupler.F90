@@ -789,10 +789,10 @@ contains
     deallocate(gt_io_send)
     call log_notice("grid_transfer IO: Step 1 (DA→NN) done")
 
-    ! Step 2: 接收 NN 分发的数据 (复用已有的 gt_nn2da_naive)
+    ! Step 2: 接收 NN 分发的数据 (复用已有的 gt_nn2da_2stage)
     allocate(gt_io_recv(nx, ny, dnn_max, svr_ensemble))
     gt_io_recv = 0.0d0
-    call gt_nn2da_naive%execute(MPI_COMM_WORLD, gt_io_recv, 9002)
+    call gt_nn2da_2stage%execute(MPI_COMM_WORLD, gt_io_recv, 9002)
     call log_notice("grid_transfer IO: Step 2 (NN→DA) done")
 
     ! 验证: 与 MCT Rearranger 结果 data_from_svr 对比

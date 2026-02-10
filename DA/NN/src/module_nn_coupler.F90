@@ -230,8 +230,8 @@ contains
     call gt_io_da2nn%execute(MPI_COMM_WORLD, gt_io_recv_data, 9001)
     call log_notice("grid_transfer IO: Step 1 (DA→NN) received")
 
-    ! Step 2: 通过现有 NN→DA 传输器分发给所有 128 个 DA
-    call gt_nn2da_naive%execute(MPI_COMM_WORLD, gt_io_recv_data, 9002)
+    ! Step 2: 通过现有 NN→DA 2stage 传输器分发给所有 DA
+    call gt_nn2da_2stage%execute(MPI_COMM_WORLD, gt_io_recv_data, 9002)
     call log_notice("grid_transfer IO: Step 2 (NN→DA) sent")
 
     deallocate(gt_io_recv_data)
