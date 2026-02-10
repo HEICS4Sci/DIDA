@@ -1,4 +1,4 @@
 export DIDA_PLATFORM=x86
 module purge
-module load intel/oneapi/2024.2.0 intel/netcdf/4.9.2/intel2024.2_impi2024.2 intel/pnetcdf/1.12.2/intel2024.2_impi2024.2 intel/cmake/3.26.3
+module load intel/oneapi/2024.2.0 intel/netcdf/4.9.2/intel2024.2_impi2024.2 intel/pnetcdf/1.12.2/intel2024.2_impi2024.2 intel/cmake/3.26.3 intel/numactl/2.0.14/gcc8.5.0-5u4wdja
 #module load intel/intelcompiler/2020.4 intel/netcdf/4.8.1/intel2020.4_impi2020.4 intel/pnetcdf/1.12.2/intel2020.4_impi2020.4 intel/cmake/3.27.9/gcc13.2.0-6224qr7

@@ -59,6 +59,9 @@ module da_namelist_mod
   logical       :: if_regular
   integer       :: obs_hrz_interval_lon
   integer       :: obs_hrz_interval_lat
+  ! 纬度相关观测密度: 北纬0~lat_a 密度不变; lat_a~lat_b 密度 cos(lat)/cos(lat_a); lat_b~90 密度常数 cos(lat_b)/cos(lat_a). 单位度, 默认90即均匀
+  real(8)       :: lat_a = 90.0
+  real(8)       :: lat_b = 90.0
   integer       :: obs_vtc_interval
   character(3)  :: obs_var_name(5) = ['', '', '', '', '']
   integer       :: mpas_num_lev_start = 13
@@ -98,7 +101,7 @@ module da_namelist_mod
     da_conv_stride, da_pc_f, da_pc_p1, da_pc_p2, da_proc_f, da_proc_p, computing_precision
 
   namelist /namelist_obs/ &
-    ps_pos, if_regular, obs_hrz_interval_lon, obs_hrz_interval_lat, obs_vtc_interval, &
+    ps_pos, if_regular, obs_hrz_interval_lon, obs_hrz_interval_lat, lat_a, lat_b, obs_vtc_interval, &
     obs_var_name, obs_err, mpas_num_lev_start, mpas_num_lev, onepoint_x, onepoint_y, onepoint_z, obs_sceneid, &
     if_sparse, if_aircar, if_aircft, if_satwnd, if_adpupa, if_gpsro, if_sfcshp, if_adpsfc, &
     polar_discard, adpupa_num_lev, gpsro_num_lev, obs_stat_interval_lon, obs_stat_interval_lat, obs_stat_interval_vertical, randn_filepath

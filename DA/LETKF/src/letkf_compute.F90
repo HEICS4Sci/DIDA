@@ -96,6 +96,13 @@ subroutine letkf_compute_nooverlap(xb, axb, xa, axa, ntimes, &
    integer :: obs_count, cube_count
    integer :: local_max_obs, local_min_obs
    real(8) :: local_avg_obs
+   ! 跨进程汇总（全局 max/min/avg 的均值和方差）
+   integer :: nprocs, ierr_mpi, r
+   real(8) :: buf_send(3)
+   real(8), allocatable :: buf_recv(:, :)
+   real(8) :: g_mean_max, g_mean_min, g_mean_avg
+   real(8) :: g_var_max, g_var_min, g_var_avg
+   real(8) :: g_max_max, g_min_max, g_max_min, g_min_min, g_max_avg, g_min_avg
 
    if (da_collect_matrix) then
       collect_lat_num = min(max_collect_latlon, nx)
@@ -266,6 +273,43 @@ subroutine letkf_compute_nooverlap(xb, axb, xa, axa, ntimes, &
       "max="//to_str(local_max_obs)//", min="//to_str(local_min_obs)//", "// &
       "avg="//to_str(local_avg_obs, 2))
 
+   ! 跨进程汇总：由 0 号进程计算并输出全局 max/min/avg 的均值与方差
+   call MPI_Comm_size(comm_letkf, nprocs, ierr_mpi)
+   buf_send(1) = dble(local_max_obs)
+   buf_send(2) = dble(local_min_obs)
+   buf_send(3) = local_avg_obs
+   if (letkf_rk == 0) then
+      allocate (buf_recv(3, nprocs))
+      call MPI_Gather(buf_send, 3, MPI_REAL8, buf_recv, 3, MPI_REAL8, 0, comm_letkf, ierr_mpi)
+      g_mean_max = sum(buf_recv(1, :))/dble(nprocs)
+      g_mean_min = sum(buf_recv(2, :))/dble(nprocs)
+      g_mean_avg = sum(buf_recv(3, :))/dble(nprocs)
+      g_max_max = maxval(buf_recv(1, :))
+      g_min_max = minval(buf_recv(1, :))
+      g_max_min = maxval(buf_recv(2, :))
+      g_min_min = minval(buf_recv(2, :))
+      g_max_avg = maxval(buf_recv(3, :))
+      g_min_avg = minval(buf_recv(3, :))
+      g_var_max = 0d0
+      g_var_min = 0d0
+      g_var_avg = 0d0
+      do r = 1, nprocs
+         g_var_max = g_var_max + (buf_recv(1, r) - g_mean_max)**2
+         g_var_min = g_var_min + (buf_recv(2, r) - g_mean_min)**2
+         g_var_avg = g_var_avg + (buf_recv(3, r) - g_mean_avg)**2
+      end do
+      g_var_max = g_var_max/dble(nprocs)
+      g_var_min = g_var_min/dble(nprocs)
+      g_var_avg = g_var_avg/dble(nprocs)
+      call log_notice("Obs Stats Global (nooverlap): "// &
+         "max_obs max="//to_str(g_max_max, 2)//" min="//to_str(g_min_max, 2)//" mean="//to_str(g_mean_max, 2)//" var="//to_str(g_var_max, 2)//", "// &
+         "min_obs max="//to_str(g_max_min, 2)//" min="//to_str(g_min_min, 2)//" mean="//to_str(g_mean_min, 2)//" var="//to_str(g_var_min, 2)//", "// &
+         "avg_obs max="//to_str(g_max_avg, 2)//" min="//to_str(g_min_avg, 2)//" mean="//to_str(g_mean_avg, 2)//" var="//to_str(g_var_avg, 2))
+      deallocate (buf_recv)
+   else
+      call MPI_Gather(buf_send, 3, MPI_REAL8, buf_send, 3, MPI_REAL8, 0, comm_letkf, ierr_mpi)
+   end if
+
 #undef current
    call GPTLstop("da_collect_matrix_output")
 end subroutine
@@ -431,6 +475,13 @@ subroutine letkf_compute_nooverlap_vertical(xb, axb, xa, axa, ntimes, &
    integer :: obs_count, cube_count
    integer :: local_max_obs, local_min_obs
    real(8) :: local_avg_obs
+   ! 跨进程汇总（全局 max/min/avg 的均值和方差）
+   integer :: nprocs, ierr_mpi, r
+   real(8) :: buf_send(3)
+   real(8), allocatable :: buf_recv(:, :)
+   real(8) :: g_mean_max, g_mean_min, g_mean_avg
+   real(8) :: g_var_max, g_var_min, g_var_avg
+   real(8) :: g_max_max, g_min_max, g_max_min, g_min_min, g_max_avg, g_min_avg
 
    if (da_collect_matrix) then
       collect_lat_num = min(max_collect_latlon, nx)
@@ -653,6 +704,43 @@ subroutine letkf_compute_nooverlap_vertical(xb, axb, xa, axa, ntimes, &
       "obs_num="//to_str(current%obs_num)//", cubes="//to_str(cube_count)//", "// &
       "max="//to_str(local_max_obs)//", min="//to_str(local_min_obs)//", "// &
       "avg="//to_str(local_avg_obs, 2))
+
+   ! 跨进程汇总：由 0 号进程计算并输出全局 max/min/avg 的均值与方差
+   call MPI_Comm_size(comm_letkf, nprocs, ierr_mpi)
+   buf_send(1) = dble(local_max_obs)
+   buf_send(2) = dble(local_min_obs)
+   buf_send(3) = local_avg_obs
+   if (letkf_rk == 0) then
+      allocate (buf_recv(3, nprocs))
+      call MPI_Gather(buf_send, 3, MPI_REAL8, buf_recv, 3, MPI_REAL8, 0, comm_letkf, ierr_mpi)
+      g_mean_max = sum(buf_recv(1, :))/dble(nprocs)
+      g_mean_min = sum(buf_recv(2, :))/dble(nprocs)
+      g_mean_avg = sum(buf_recv(3, :))/dble(nprocs)
+      g_max_max = maxval(buf_recv(1, :))
+      g_min_max = minval(buf_recv(1, :))
+      g_max_min = maxval(buf_recv(2, :))
+      g_min_min = minval(buf_recv(2, :))
+      g_max_avg = maxval(buf_recv(3, :))
+      g_min_avg = minval(buf_recv(3, :))
+      g_var_max = 0d0
+      g_var_min = 0d0
+      g_var_avg = 0d0
+      do r = 1, nprocs
+         g_var_max = g_var_max + (buf_recv(1, r) - g_mean_max)**2
+         g_var_min = g_var_min + (buf_recv(2, r) - g_mean_min)**2
+         g_var_avg = g_var_avg + (buf_recv(3, r) - g_mean_avg)**2
+      end do
+      g_var_max = g_var_max/dble(nprocs)
+      g_var_min = g_var_min/dble(nprocs)
+      g_var_avg = g_var_avg/dble(nprocs)
+      call log_notice("Obs Stats Global (nooverlap_vertical): "// &
+         "max_obs max="//to_str(g_max_max, 2)//" min="//to_str(g_min_max, 2)//" mean="//to_str(g_mean_max, 2)//" var="//to_str(g_var_max, 2)//", "// &
+         "min_obs max="//to_str(g_max_min, 2)//" min="//to_str(g_min_min, 2)//" mean="//to_str(g_mean_min, 2)//" var="//to_str(g_var_min, 2)//", "// &
+         "avg_obs max="//to_str(g_max_avg, 2)//" min="//to_str(g_min_avg, 2)//" mean="//to_str(g_mean_avg, 2)//" var="//to_str(g_var_avg, 2))
+      deallocate (buf_recv)
+   else
+      call MPI_Gather(buf_send, 3, MPI_REAL8, buf_send, 3, MPI_REAL8, 0, comm_letkf, ierr_mpi)
+   end if
 
 #undef current
 

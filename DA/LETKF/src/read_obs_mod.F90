@@ -10,6 +10,7 @@ module read_obs_mod
   use randn_mod
   use flogger
   use splitchar
+  use string
   use mpi
 
   implicit none
@@ -36,6 +37,8 @@ module read_obs_mod
   integer :: obs_type_num_max = 7
   character(len = 10), dimension(:), allocatable :: obs_type_list
   integer :: obs_vertex_id(4)
+  ! 纬度相关密度时存放选中的纬圈索引，供 read_obs_regular 使用
+  integer, allocatable :: obs_lat_indices(:)
 
   private ens, obs_type_num_max, obs_vertex_id
   integer :: ov_max, num_ov
@@ -269,7 +272,13 @@ contains
     character(*), intent(in)       :: obstypename
     type(obs_list), intent(inout)  :: obsinfo
     integer                        :: obs_lon_num, obs_lat_num
-    integer                        :: n
+    integer                        :: n, k
+    real(8), parameter             :: pi = 4.0d0*atan(1.0d0)
+    real(8)                        :: avg_lat, lat_deg, lat_abs, factor
+    integer                        :: j, last_taken, cnt, step_lat_i
+    integer, allocatable           :: tmp_lat_list(:)
+    character(4096)                :: msg
+    character(8)                   :: logic_type
 
     obsinfo%obs_type = obstypename
 #if (SINGLE_POINT == 0)
@@ -303,15 +312,68 @@ contains
     !endif
     obs_lon_num = (obs_vertex_id(2) - obs_vertex_id(1))/obs_hrz_interval_lon+1
 
-    obs_vertex_id(3) = obs_hrz_interval_lat-mod(lats-mod(num_lat/2, obs_hrz_interval_lat),obs_hrz_interval_lat)+lats
-    obs_vertex_id(4) = -mod(late-mod(num_lat/2, obs_hrz_interval_lat),obs_hrz_interval_lat)+late
-    if (mod(lats-mod(num_lat/2, obs_hrz_interval_lat),obs_hrz_interval_lat)<1) then
-        obs_vertex_id(3) = obs_vertex_id(3) - obs_hrz_interval_lat
-    endif
-    !if (mod(late-mod(num_lat/2, obs_hrz_interval_lat),obs_hrz_interval_lat)<1) then
-    !    obs_vertex_id(4) = obs_vertex_id(4) - obs_hrz_interval_lat
-    !endif
-    obs_lat_num = (obs_vertex_id(4) - obs_vertex_id(3))/obs_hrz_interval_lat+1
+    if (lat_a >= 90.0d0 .or. lat_b >= 90.0d0) then
+       ! 均匀纬度间隔（原逻辑），同样用 obs_lat_indices 存储
+       logic_type = "ORIGINAL"
+       obs_vertex_id(3) = obs_hrz_interval_lat-mod(lats-mod(num_lat/2, obs_hrz_interval_lat),obs_hrz_interval_lat)+lats
+       obs_vertex_id(4) = -mod(late-mod(num_lat/2, obs_hrz_interval_lat),obs_hrz_interval_lat)+late
+       if (mod(lats-mod(num_lat/2, obs_hrz_interval_lat),obs_hrz_interval_lat)<1) obs_vertex_id(3) = obs_vertex_id(3) - obs_hrz_interval_lat
+       obs_lat_num = (obs_vertex_id(4) - obs_vertex_id(3))/obs_hrz_interval_lat+1
+       if (allocated(obs_lat_indices)) deallocate(obs_lat_indices)
+       allocate(obs_lat_indices(obs_lat_num))
+       do k = 1, obs_lat_num
+          obs_lat_indices(k) = obs_vertex_id(3) + (k-1)*obs_hrz_interval_lat
+       end do
+    else
+       ! 纬度相关密度: 0~lat_a 不变, lat_a~lat_b 为 cos(lat)/cos(lat_a), lat_b~90 为 cos(lat_b)/cos(lat_a)
+       logic_type = "VARIABLE"
+       avg_lat = 180.0d0 / dble(num_lat - 1)
+       allocate(tmp_lat_list(late - lats + 1))
+       last_taken = lats - 1
+       cnt = 0
+       do j = lats, late
+          lat_deg = 90.0d0 - dble(j-1)*avg_lat
+          lat_abs = abs(lat_deg)
+          if (lat_abs <= lat_a) then
+             factor = 1.0d0
+          else if (lat_abs <= lat_b) then
+             factor = cos(lat_abs*pi/180.0d0) / cos(lat_a*pi/180.0d0)
+          else
+             factor = cos(lat_b*pi/180.0d0) / cos(lat_a*pi/180.0d0)
+          end if
+          step_lat_i = max(1, nint(dble(obs_hrz_interval_lat) * factor))
+          if (cnt == 0 .or. (j - last_taken) >= step_lat_i) then
+             cnt = cnt + 1
+             tmp_lat_list(cnt) = j
+             last_taken = j
+          end if
+       end do
+       obs_lat_num = cnt
+       obs_vertex_id(3) = tmp_lat_list(1)
+       obs_vertex_id(4) = tmp_lat_list(obs_lat_num)
+       if (allocated(obs_lat_indices)) deallocate(obs_lat_indices)
+       allocate(obs_lat_indices(obs_lat_num))
+       obs_lat_indices(1:obs_lat_num) = tmp_lat_list(1:obs_lat_num)
+       deallocate(tmp_lat_list)
+    end if
+
+    ! 人为验证：统一打印 obs_lat_indices（原逻辑与新逻辑均由此输出）
+    if (obs_lat_num > 0) then
+       call log_notice("[read_obs_mod] Obs lat indices (" // trim(logic_type) // "): lats=" // to_str(lats) // " late=" // to_str(late) // &
+          " obs_lat_num=" // to_str(obs_lat_num) // " vertex_id(3)=" // to_str(obs_vertex_id(3)) // " vertex_id(4)=" // to_str(obs_vertex_id(4)))
+       msg = ""
+       do k = 1, min(100, obs_lat_num)
+          if (k > 1) msg = trim(msg) // ","
+          msg = trim(msg) // to_str(obs_lat_indices(k))
+       end do
+       call log_notice("[read_obs_mod]   first 100 indices: " // trim(msg))
+       msg = ""
+       do k = 1, obs_lat_num
+          if (k > 1) msg = trim(msg) // ","
+          msg = trim(msg) // to_str(obs_lat_indices(k))
+       end do
+       call log_notice("[read_obs_mod]   all " // to_str(obs_lat_num) // " indices: " // trim(msg))
+    end if
 
     obsinfo%obs_num = obs_lon_num*obs_lat_num
 #elif (SINGLE_POINT == 1)
@@ -597,7 +659,11 @@ contains
     lonide_end   = obs_vertex_id(2)+1
 
 #if (SINGLE_POINT == 0)
-    obs_lat_num  = (latidn_end-latidn_start)/obs_hrz_interval_lat+1
+    if (allocated(obs_lat_indices)) then
+       obs_lat_num = size(obs_lat_indices)
+    else
+       obs_lat_num  = (latidn_end-latidn_start)/obs_hrz_interval_lat+1
+    end if
     obs_lon_num  = (lonide_end-lonide_start)/obs_hrz_interval_lon+1
     obs_z_start  = mpas_num_lev_start
     obs_z_step   = obs_vtc_interval
@@ -616,10 +682,8 @@ contains
     avg_lon = 360.0 / num_lon
 
     !call RedisHmgetf1d(rc, hash_key_lat, "lat", latids_start, latids_end, obs_hrz_interval_lat, 1, obs_lats_tmp)
-    indx = 0
-    do i = latids_start, latids_end, obs_hrz_interval_lat
-      indx = indx + 1
-      obs_lats_tmp(indx) = 90.0 - (i-1) * avg_lat
+    do indx = 1, obs_lat_num
+       obs_lats_tmp(indx) = 90.0 - (obs_lat_indices(indx)-1) * avg_lat
     end do
 
     !call RedisHmgetf1d(rc, hash_key_lon, "lon", lonidw_start, lonidw_end, obs_hrz_interval_lon, 1, obs_lonw_tmp)
@@ -783,7 +847,7 @@ contains
         do j = 1, obs_lat_num
           do i = 1, obs_lon_num
             xid = obs_vertex_id(1) + (i-1) * obs_hrz_interval_lon
-            yid = obs_vertex_id(3) + (j-1) * obs_hrz_interval_lat
+            yid = obs_lat_indices(j)
             zid = ov_start(indx) +  mpas_num_lev_start + (k-1) * obs_vtc_interval - 1
             yo_tmp_3d(n,k,j,i) = src_data(xid,yid,zid)
             if (isnan(yo_tmp_3d(n,k,j,i))) then
