@@ -87,6 +87,9 @@ module da_coupler
   type(gt_transfer_t), save :: gt_da2nn_2stage     ! DA->NN 2stage 传输器
   type(gt_transfer_t), save :: gt_nn2da_naive      ! NN->DA naive 传输器
   type(gt_transfer_t), save :: gt_nn2da_2stage     ! NN->DA 2stage 传输器
+  ! IO 分发用 (perlin_data: DA[0:15] → NN[0:15] → DA[0:127])
+  type(gt_grid_t), target, save :: gt_grid_io      ! IO 分发网格 (DA[0:15] 全场 ↔ NN[0:15] 全场)
+  type(gt_transfer_t), save :: gt_io_da2nn         ! IO 分发传输器 (naive, DA→NN)
 
 contains
 
@@ -319,6 +322,13 @@ contains
     call gt_nn2da_naive%init(gt_grid, GT_MODE_NAIVE, NN_Color, DA_Color)
     call gt_nn2da_2stage%init(gt_grid, GT_MODE_2STAGE, NN_Color, DA_Color, MPI_COMM_WORLD)
     call log_notice("grid_transfer: DA grid initialized, num_peers="//to_str(gt_grid%num_peers))
+    ! 6. IO 分发 grid (DA[0:15] 全场 → NN[0:15] 全场, 按 member 1-to-1)
+    !    DA[16:127] 的 nc_memst > nc_memed, overlap 检查自动失败, 0 peers
+    call gt_grid_io%init(MPI_COMM_WORLD, DA_Color, NN_Color, &
+                         1, num_lon, 1, num_lat, nc_memst, nc_memed, n_max)
+    ! 7. IO DA→NN naive (无 MPI)
+    call gt_io_da2nn%init(gt_grid_io, GT_MODE_NAIVE, DA_Color, NN_Color)
+    call log_notice("grid_transfer: DA IO grid initialized, num_peers="//to_str(gt_grid_io%num_peers))
 
     ! Rearranger (LETKF -> binary output)
     allocate (bin_start(yed - yst + 1))
@@ -521,6 +531,11 @@ contains
     real(8) :: gt_roundtrip_gt_diff, gt_roundtrip_gt_max_diff
     real(8) :: gt_orig_min, gt_orig_max
     integer :: gt_orig_nonzero
+    ! IO 分发验证变量
+    real(8), allocatable :: gt_io_send(:,:,:,:)    ! Step 1 发送缓冲区 (全场)
+    real(8), allocatable :: gt_io_recv(:,:,:,:)    ! Step 2 接收缓冲区 (空间块)
+    integer :: gt_io_err_count, gt_io_total_err
+    real(8) :: gt_io_diff, gt_io_max_diff
 
     call GPTLstart("initial_members")
     call log_notice("BEGIN: initial_members")
@@ -743,6 +758,110 @@ contains
                             shape=[mem_num, dnn_max, ny, nx], &
                             order=[2, 4, 3, 1])
     ! call extract_da_vars_and_fill_halo(mem_num,da_halo, da_nmax, da_nvar,dnn_max, ny, nx,lat_st,lat_ed,lon_st, lon_ed, da_var_lev, da_var_lev_start,d_var_name, data_from_svr, recvdata, recv_nooverlap,da_data)
+
+    ! ============================================================
+    ! grid_transfer IO 分发验证
+    ! Step 1: DA[0:15] → NN[0:15] (perlin_data 全场 → NN 全场, 1-to-1)
+    ! Step 2: NN[0:15] → DA[0:127] (复用 gt_nn2da_naive, 空间分块)
+    ! 验证: 与 MCT Rearranger 结果 data_from_svr 逐元素对比
+    ! ============================================================
+    call GPTLstart("grid_transfer_io_dist")
+    call log_notice("BEGIN: grid_transfer IO distribution")
+
+    ! Step 1: 打包 perlin_data 并发送给 NN
+    if (nc_mem > 0) then
+      ! DA[0:15]: 有数据, 打包为 (lon, lat, lev, mem=nc_mem) 格式
+      allocate(gt_io_send(num_lon, num_lat, dnn_max, nc_mem))
+      debug_int = 0
+      do iz = 1, dnn_max
+        do iy = 1, num_lat
+          do ix = 1, num_lon
+            gt_io_send(ix, iy, iz, 1) = dble(perlin_data(debug_int + 1))
+            debug_int = debug_int + 1
+          end do
+        end do
+      end do
+    else
+      ! DA[16:127]: 没有数据, 分配 dummy 缓冲区 (0 peers, 不会被访问)
+      allocate(gt_io_send(1, 1, 1, 1))
+    end if
+    call gt_io_da2nn%execute(MPI_COMM_WORLD, gt_io_send, 9001)
+    deallocate(gt_io_send)
+    call log_notice("grid_transfer IO: Step 1 (DA→NN) done")
+
+    ! Step 2: 接收 NN 分发的数据 (复用已有的 gt_nn2da_naive)
+    allocate(gt_io_recv(nx, ny, dnn_max, svr_ensemble))
+    gt_io_recv = 0.0d0
+    call gt_nn2da_naive%execute(MPI_COMM_WORLD, gt_io_recv, 9002)
+    call log_notice("grid_transfer IO: Step 2 (NN→DA) done")
+
+    ! 验证: 与 MCT Rearranger 结果 data_from_svr 对比
+    ! data_from_svr 格式: (mem, lev, lat, lon)
+    ! gt_io_recv 格式: (lon, lat, lev, mem)
+    gt_io_err_count = 0
+    gt_io_max_diff = 0.0d0
+    gt_mct_min = huge(1.0d0)
+    gt_mct_max = -huge(1.0d0)
+    gt_naive_min = huge(1.0d0)
+    gt_naive_max = -huge(1.0d0)
+    gt_mct_nonzero = 0
+    gt_naive_nonzero = 0
+    do gt_im = 1, svr_ensemble
+      do gt_iz = 1, dnn_max
+        do gt_iy = 1, ny
+          do gt_ix = 1, nx
+            ! 数据有效性检查
+            gt_mct_min = min(gt_mct_min, dble(data_from_svr(gt_im, gt_iz, gt_iy, gt_ix)))
+            gt_mct_max = max(gt_mct_max, dble(data_from_svr(gt_im, gt_iz, gt_iy, gt_ix)))
+            gt_naive_min = min(gt_naive_min, gt_io_recv(gt_ix, gt_iy, gt_iz, gt_im))
+            gt_naive_max = max(gt_naive_max, gt_io_recv(gt_ix, gt_iy, gt_iz, gt_im))
+            if (abs(dble(data_from_svr(gt_im, gt_iz, gt_iy, gt_ix))) > 1.0d-30) gt_mct_nonzero = gt_mct_nonzero + 1
+            if (abs(gt_io_recv(gt_ix, gt_iy, gt_iz, gt_im)) > 1.0d-30) gt_naive_nonzero = gt_naive_nonzero + 1
+            ! 差异检查
+            gt_io_diff = abs(dble(data_from_svr(gt_im, gt_iz, gt_iy, gt_ix)) - &
+                             gt_io_recv(gt_ix, gt_iy, gt_iz, gt_im))
+            gt_io_max_diff = max(gt_io_max_diff, gt_io_diff)
+            if (gt_io_diff > 1.0d-17) then
+              gt_io_err_count = gt_io_err_count + 1
+              if (gt_io_err_count <= 5) then
+                write(gt_reverse_log_msg, '(A,I0,A,I0,A,I0,A,I0,A,E15.8,A,E15.8)') &
+                  'IO DIST MISMATCH at (', gt_ix, ',', gt_iy, ',', gt_iz, ',', gt_im, &
+                  ') mct=', data_from_svr(gt_im, gt_iz, gt_iy, gt_ix), &
+                  ' gt=', gt_io_recv(gt_ix, gt_iy, gt_iz, gt_im)
+                call log_error(trim(gt_reverse_log_msg))
+              end if
+            end if
+          end do
+        end do
+      end do
+    end do
+
+    call MPI_Allreduce(gt_io_err_count, gt_io_total_err, 1, MPI_INTEGER, MPI_SUM, MPI_DA_GROUP, ierr)
+    if (myrank == 0) then
+      ! 打印数据有效性信息
+      write(gt_reverse_log_msg, '(A,E12.5,A,E12.5,A,I0)') &
+        'IO DIST DATA CHECK: MCT min=', gt_mct_min, ' max=', gt_mct_max, ' nonzero=', gt_mct_nonzero
+      call log_notice(trim(gt_reverse_log_msg))
+      write(gt_reverse_log_msg, '(A,E12.5,A,E12.5,A,I0)') &
+        'IO DIST DATA CHECK: GT min=', gt_naive_min, ' max=', gt_naive_max, ' nonzero=', gt_naive_nonzero
+      call log_notice(trim(gt_reverse_log_msg))
+      if (gt_mct_nonzero == 0 .and. gt_naive_nonzero == 0) then
+        call log_warning('WARNING: Both MCT and GT IO dist data are all zeros! Validation may be meaningless.')
+      end if
+      if (gt_io_total_err == 0) then
+        write(gt_reverse_log_msg, '(A,E15.8)') &
+          'IO DIST VALIDATION PASSED! max_diff=', gt_io_max_diff
+        call log_notice(trim(gt_reverse_log_msg))
+      else
+        write(gt_reverse_log_msg, '(A,I0)') &
+          'IO DIST VALIDATION FAILED! total_errors=', gt_io_total_err
+        call log_error(trim(gt_reverse_log_msg))
+      end if
+    end if
+    deallocate(gt_io_recv)
+
+    call GPTLstop("grid_transfer_io_dist")
+    call log_notice("END: grid_transfer IO distribution")
 
     call log_notice("END: initial_members")
     call GPTLstop("initial_members")
@@ -1322,6 +1441,8 @@ contains
     call GlobalSegMap_clean(DA_N_GSMap)
     call MCTWorld_clean()
     ! 清理 grid_transfer
+    call gt_io_da2nn%cleanup()
+    call gt_grid_io%cleanup()
     call gt_da2nn_naive%cleanup()
     call gt_da2nn_2stage%cleanup()
     call gt_nn2da_naive%cleanup()

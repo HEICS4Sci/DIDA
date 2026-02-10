@@ -145,6 +145,12 @@ contains
     call gt_nn2da_naive%init(gt_grid, GT_MODE_NAIVE, NN_Color, DA_Color)
     call gt_nn2da_2stage%init(gt_grid, GT_MODE_2STAGE, NN_Color, DA_Color, MPI_COMM_WORLD)
     call log_notice("grid_transfer: NN grid initialized, num_peers="//to_str(gt_grid%num_peers))
+    ! 6. IO 分发 grid (DA[0:15] 全场 → NN[0:15] 全场, 按 member 1-to-1)
+    call gt_grid_io%init(MPI_COMM_WORLD, NN_Color, DA_Color, &
+                         lon_st, lon_ed, lat_st, lat_ed, mem_st, mem_ed, dnn_max)
+    ! 7. IO DA→NN naive (无 MPI)
+    call gt_io_da2nn%init(gt_grid_io, GT_MODE_NAIVE, DA_Color, NN_Color)
+    call log_notice("grid_transfer: NN IO grid initialized, num_peers="//to_str(gt_grid_io%num_peers))
 
     call log_notice("BEGIN: nn_c_init with path "//trim(ai_parameter_path))
     call nn_c_init(trim(ai_parameter_path), mem_st, local_nmem, 1, dnn_max, num_lat, num_lon)
@@ -173,6 +179,7 @@ contains
     real(4), allocatable, dimension(:, :, :) :: data_out_slice_fp32
 
     ! grid_transfer 相关变量 - 数据缓冲区和验证变量（类型和传输器已提升到模块作用域）
+    real(8), allocatable :: gt_io_recv_data(:,:,:,:) ! IO 分发 Step 1 接收缓冲区
     real(8), allocatable :: gt_recv_data(:,:,:,:)    ! (lon, lat, lev, mem) 格式 - naive 正向接收
     real(8), allocatable :: gt_recv_data_2stage(:,:,:,:)  ! (lon, lat, lev, mem) 格式 - 2stage 正向接收
     real(8), allocatable :: gt_send_data_reverse(:,:,:,:)  ! (lon, lat, lev, mem) 格式 - 反向发送
@@ -208,6 +215,28 @@ contains
       allocate (data_in_slice_fp32(local_nlon, local_nlat, dnn_max))
       allocate (data_out_slice_fp32(local_nlon, local_nlat, dnn_max))
     end if
+
+    ! ============================================================
+    ! grid_transfer IO 分发: Step 1 接收 + Step 2 转发
+    ! Step 1: 接收来自 DA[0:15] 的完整场 (gt_io_da2nn)
+    ! Step 2: 通过现有 NN→DA 传输器分发给所有 DA (gt_nn2da_naive)
+    ! ============================================================
+    call GPTLstart("grid_transfer_io_dist")
+    call log_notice("BEGIN: grid_transfer IO distribution (NN relay)")
+
+    ! Step 1: 接收来自 DA[0:15] 的完整场
+    allocate(gt_io_recv_data(local_nlon, local_nlat, dnn_max, local_nmem))
+    gt_io_recv_data = 0.0d0
+    call gt_io_da2nn%execute(MPI_COMM_WORLD, gt_io_recv_data, 9001)
+    call log_notice("grid_transfer IO: Step 1 (DA→NN) received")
+
+    ! Step 2: 通过现有 NN→DA 传输器分发给所有 128 个 DA
+    call gt_nn2da_naive%execute(MPI_COMM_WORLD, gt_io_recv_data, 9002)
+    call log_notice("grid_transfer IO: Step 2 (NN→DA) sent")
+
+    deallocate(gt_io_recv_data)
+    call GPTLstop("grid_transfer_io_dist")
+    call log_notice("END: grid_transfer IO distribution (NN relay)")
 
     do ts = 1, da_time
       call log_notice("BEGIN: NN<-LETKF, Cycle "//to_str(ts))
@@ -479,6 +508,8 @@ contains
     call GlobalSegMap_clean(NN_Map)
     call MCTWorld_clean()
     ! 清理 grid_transfer
+    call gt_io_da2nn%cleanup()
+    call gt_grid_io%cleanup()
     call gt_da2nn_naive%cleanup()
     call gt_da2nn_2stage%cleanup()
     call gt_nn2da_naive%cleanup()
