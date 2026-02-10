@@ -54,6 +54,10 @@ module nn_coupler
   integer :: dnn_max
 
   integer :: nn_ierr
+
+  ! grid_transfer 相关模块级变量（gt_grid, gt_da2nn_*, gt_nn2da_* 来自 use da_coupler）
+  ! DA_Color/NN_Color 来自 coupler_config
+
   type(GlobalSegMap)   :: NN_Map
   type(AttrVect) :: NN_AV
   type(Router) :: R_NN2DA
@@ -133,6 +137,15 @@ contains
     call AttrVect_init(NN_AV, rList="val", lsize=nn_lsize)
     call Router_init_py(DA_Id, NN_Map, MPI_NN_GROUP, R_NN2DA)
 
+    ! ---- grid_transfer 初始化 (MPI_COMM_WORLD 集体操作，DA 和 NN 必须按相同顺序调用) ----
+    call gt_grid%init(MPI_COMM_WORLD, NN_Color, DA_Color, &
+                      lon_st, lon_ed, lat_st, lat_ed, mem_st, mem_ed, dnn_max)
+    call gt_da2nn_naive%init(gt_grid, GT_MODE_NAIVE, DA_Color, NN_Color)
+    call gt_da2nn_2stage%init(gt_grid, GT_MODE_2STAGE, DA_Color, NN_Color, MPI_COMM_WORLD)
+    call gt_nn2da_naive%init(gt_grid, GT_MODE_NAIVE, NN_Color, DA_Color)
+    call gt_nn2da_2stage%init(gt_grid, GT_MODE_2STAGE, NN_Color, DA_Color, MPI_COMM_WORLD)
+    call log_notice("grid_transfer: NN grid initialized, num_peers="//to_str(gt_grid%num_peers))
+
     call log_notice("BEGIN: nn_c_init with path "//trim(ai_parameter_path))
     call nn_c_init(trim(ai_parameter_path), mem_st, local_nmem, 1, dnn_max, num_lat, num_lon)
     call log_notice("END: nn_c_init")
@@ -159,13 +172,7 @@ contains
     real(4), allocatable, dimension(:, :, :) :: data_in_slice_fp32
     real(4), allocatable, dimension(:, :, :) :: data_out_slice_fp32
 
-    ! grid_transfer 相关变量 - 使用统一的 gt_transfer_t 类型
-    integer, parameter :: DA_Color = 1, NN_Color = 2
-    type(gt_grid_t), target, save :: gt_grid         ! 网格信息（DA 和 NN 之间的 overlap）
-    type(gt_transfer_t), save :: gt_da2nn_naive      ! DA->NN naive 传输器
-    type(gt_transfer_t), save :: gt_da2nn_2stage     ! DA->NN 2stage 传输器
-    type(gt_transfer_t), save :: gt_nn2da_naive      ! NN->DA naive 传输器
-    type(gt_transfer_t), save :: gt_nn2da_2stage     ! NN->DA 2stage 传输器
+    ! grid_transfer 相关变量 - 数据缓冲区和验证变量（类型和传输器已提升到模块作用域）
     real(8), allocatable :: gt_recv_data(:,:,:,:)    ! (lon, lat, lev, mem) 格式 - naive 正向接收
     real(8), allocatable :: gt_recv_data_2stage(:,:,:,:)  ! (lon, lat, lev, mem) 格式 - 2stage 正向接收
     real(8), allocatable :: gt_send_data_reverse(:,:,:,:)  ! (lon, lat, lev, mem) 格式 - 反向发送
@@ -224,15 +231,6 @@ contains
       ! grid_transfer_naive 接收 (用于对比验证 MCT)
       ! ============================================================
       call GPTLstart("nn_grid_transfer_recv")
-      ! 首次调用时初始化 grid 和 transfer
-      if (.not. gt_grid%initialized) then
-        ! NN 端: lon_st:lon_ed, lat_st:lat_ed 是经纬度范围，mem_st:mem_ed 是成员范围
-        call gt_grid%init(MPI_COMM_WORLD, NN_Color, DA_Color, &
-                          lon_st, lon_ed, lat_st, lat_ed, mem_st, mem_ed, dnn_max)
-        call gt_da2nn_naive%init(gt_grid, GT_MODE_NAIVE, DA_Color, NN_Color)
-        call log_notice("grid_transfer: NN grid initialized, num_peers="//to_str(gt_grid%num_peers))
-      end if
-
       ! 分配接收缓冲区 (lon, lat, lev, mem)
       if (.not. allocated(gt_recv_data)) then
         allocate(gt_recv_data(local_nlon, local_nlat, dnn_max, local_nmem))
@@ -318,12 +316,6 @@ contains
       ! grid_transfer_2stage 接收 (用于对比验证 naive)
       ! ============================================================
       call GPTLstart("nn_grid_transfer_2stage_recv")
-      ! 首次调用时初始化 2stage transfer
-      if (.not. gt_da2nn_2stage%initialized) then
-        call gt_da2nn_2stage%init(gt_grid, GT_MODE_2STAGE, DA_Color, NN_Color, MPI_COMM_WORLD)
-        call log_notice("grid_transfer: NN 2stage forwarder mapping calculated")
-      end if
-
       ! 分配接收缓冲区 (lon, lat, lev, mem)
       if (.not. allocated(gt_recv_data_2stage)) then
         allocate(gt_recv_data_2stage(local_nlon, local_nlat, dnn_max, local_nmem))
@@ -441,12 +433,6 @@ contains
       ! grid_transfer_naive 反向发送 (NN->DA)
       ! ============================================================
       call GPTLstart("nn_grid_transfer_reverse_send")
-      ! 首次调用时初始化反向 transfer (复用已有的 grid)
-      if (.not. gt_nn2da_naive%initialized) then
-        call gt_nn2da_naive%init(gt_grid, GT_MODE_NAIVE, NN_Color, DA_Color)
-        call log_notice("grid_transfer: NN nn2da naive transfer initialized")
-      end if
-
       ! data_out 是 yb_type (可能是 real(4))，需要转换为 real(8)
       if (.not. allocated(gt_send_data_reverse)) then
         allocate(gt_send_data_reverse(local_nlon, local_nlat, dnn_max, local_nmem))
@@ -462,12 +448,6 @@ contains
       ! grid_transfer_2stage 反向发送 (NN->DA)
       ! ============================================================
       call GPTLstart("nn_grid_transfer_reverse_2stage_send")
-      ! 首次调用时初始化 2stage transfer
-      if (.not. gt_nn2da_2stage%initialized) then
-        call gt_nn2da_2stage%init(gt_grid, GT_MODE_2STAGE, NN_Color, DA_Color, MPI_COMM_WORLD)
-        call log_notice("grid_transfer: NN nn2da 2stage forwarder mapping calculated")
-      end if
-
       gt_tag = 8001 + ts
       call gt_nn2da_2stage%execute(MPI_COMM_WORLD, gt_send_data_reverse, gt_tag)
       call GPTLstop("nn_grid_transfer_reverse_2stage_send")
@@ -485,12 +465,6 @@ contains
     if (allocated(gt_recv_data)) deallocate(gt_recv_data)
     if (allocated(gt_recv_data_2stage)) deallocate(gt_recv_data_2stage)
     if (allocated(gt_send_data_reverse)) deallocate(gt_send_data_reverse)
-    ! 清理 transfer 和 grid
-    call gt_da2nn_naive%cleanup()
-    call gt_da2nn_2stage%cleanup()
-    call gt_nn2da_naive%cleanup()
-    call gt_nn2da_2stage%cleanup()
-    call gt_grid%cleanup()
   end subroutine nn_run
 
 !   subroutine nn_predict(input_buf, output_buf, indx, rk)
@@ -504,6 +478,12 @@ contains
     call AttrVect_clean(NN_AV)
     call GlobalSegMap_clean(NN_Map)
     call MCTWorld_clean()
+    ! 清理 grid_transfer
+    call gt_da2nn_naive%cleanup()
+    call gt_da2nn_2stage%cleanup()
+    call gt_nn2da_naive%cleanup()
+    call gt_nn2da_2stage%cleanup()
+    call gt_grid%cleanup()
     ! NN_destroy_C_kernel
     call nn_c_destroy()
   end subroutine nn_final
