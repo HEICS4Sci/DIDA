@@ -275,7 +275,9 @@ contains
     integer                        :: n, k
     real(8), parameter             :: pi = 4.0d0*atan(1.0d0)
     real(8)                        :: avg_lat, lat_deg, lat_abs, factor
-    integer                        :: j, last_taken, cnt, step_lat_i
+    integer                        :: j, last_taken, cnt, step_lat_i, nglobal, iloc, myrank, ierr_mpi
+    integer                        :: j_mid, j_sym, i, m, itmp
+    integer                        :: line_start, line_end
     integer, allocatable           :: tmp_lat_list(:)
     character(4096)                :: msg
     character(8)                   :: logic_type
@@ -311,6 +313,7 @@ contains
     !    obs_vertex_id(2) = obs_vertex_id(2) - obs_hrz_interval_lon
     !endif
     obs_lon_num = (obs_vertex_id(2) - obs_vertex_id(1))/obs_hrz_interval_lon+1
+    call MPI_Comm_rank(MPI_COMM_WORLD, myrank, ierr_mpi)
 
     if (lat_a >= 90.0d0 .or. lat_b >= 90.0d0) then
        ! 均匀纬度间隔（原逻辑），同样用 obs_lat_indices 存储
@@ -325,13 +328,14 @@ contains
           obs_lat_indices(k) = obs_vertex_id(3) + (k-1)*obs_hrz_interval_lat
        end do
     else
-       ! 纬度相关密度: 0~lat_a 不变, lat_a~lat_b 为 cos(lat)/cos(lat_a), lat_b~90 为 cos(lat_b)/cos(lat_a)
+       ! 纬度相关密度（极地稀疏）：北纬+赤道 (j=1..j_mid) 用步长逻辑生成，南纬用 num_lat 对称 j_sym = num_lat+1-j；赤道 j_mid 必须参与循环以免漏掉。
        logic_type = "VARIABLE"
        avg_lat = 180.0d0 / dble(num_lat - 1)
-       allocate(tmp_lat_list(late - lats + 1))
-       last_taken = lats - 1
-       cnt = 0
-       do j = lats, late
+       j_mid = (num_lat + 1) / 2
+       allocate(tmp_lat_list(num_lat))
+       nglobal = 0
+       last_taken = 1
+       do j = 1, j_mid
           lat_deg = 90.0d0 - dble(j-1)*avg_lat
           lat_abs = abs(lat_deg)
           if (lat_abs <= lat_a) then
@@ -341,19 +345,62 @@ contains
           else
              factor = cos(lat_b*pi/180.0d0) / cos(lat_a*pi/180.0d0)
           end if
-          step_lat_i = max(1, nint(dble(obs_hrz_interval_lat) * factor))
-          if (cnt == 0 .or. (j - last_taken) >= step_lat_i) then
-             cnt = cnt + 1
-             tmp_lat_list(cnt) = j
+          step_lat_i = max(1, nint(dble(obs_hrz_interval_lat) / factor))
+          if ((j - last_taken) >= step_lat_i) then
+             nglobal = nglobal + 1
+             tmp_lat_list(nglobal) = j
              last_taken = j
           end if
        end do
-       obs_lat_num = cnt
-       obs_vertex_id(3) = tmp_lat_list(1)
-       obs_vertex_id(4) = tmp_lat_list(obs_lat_num)
+       do k = 1, nglobal
+          j_sym = num_lat + 1 - tmp_lat_list(k)
+          if (j_sym > j_mid) then
+             nglobal = nglobal + 1
+             tmp_lat_list(nglobal) = j_sym
+          end if
+       end do
+       do i = 1, nglobal - 1
+          m = i
+          do k = i + 1, nglobal
+             if (tmp_lat_list(k) < tmp_lat_list(m)) m = k
+          end do
+          if (m /= i) then
+             itmp = tmp_lat_list(i)
+             tmp_lat_list(i) = tmp_lat_list(m)
+             tmp_lat_list(m) = itmp
+          end if
+       end do
+       ! 本进程只保留 global indices 中属于 [lats, late] 的
+       obs_lat_num = 0
+       do k = 1, nglobal
+          if (tmp_lat_list(k) >= lats .and. tmp_lat_list(k) <= late) obs_lat_num = obs_lat_num + 1
+       end do
        if (allocated(obs_lat_indices)) deallocate(obs_lat_indices)
        allocate(obs_lat_indices(obs_lat_num))
-       obs_lat_indices(1:obs_lat_num) = tmp_lat_list(1:obs_lat_num)
+       iloc = 0
+       do k = 1, nglobal
+          if (tmp_lat_list(k) >= lats .and. tmp_lat_list(k) <= late) then
+             iloc = iloc + 1
+             obs_lat_indices(iloc) = tmp_lat_list(k)
+          end if
+       end do
+       if (obs_lat_num > 0) then
+          obs_vertex_id(3) = obs_lat_indices(1)
+          obs_vertex_id(4) = obs_lat_indices(obs_lat_num)
+       end if
+       ! 0 号进程打印 VARIABLE 下全局所有纬度格点 indices（分多行，每行最多 80 个）
+       if (myrank == 0 .and. nglobal > 0) then
+          call log_notice("[read_obs_mod] VARIABLE global all " // to_str(nglobal) // " lat indices:")
+          do line_start = 1, nglobal, 80
+             line_end = min(line_start + 79, nglobal)
+             msg = ""
+             do k = line_start, line_end
+                if (k > line_start) msg = trim(msg) // ","
+                msg = trim(msg) // to_str(tmp_lat_list(k))
+             end do
+             call log_notice("[read_obs_mod]   " // trim(msg))
+          end do
+       end if
        deallocate(tmp_lat_list)
     end if
 
@@ -638,6 +685,8 @@ contains
     integer                       :: myrk, mysz, ierr, obs_size
     integer                       :: xid, yid, zid
     real(4), allocatable, dimension(:) :: temp_err
+    integer(8)                    :: stream_id
+    integer                       :: global_lat_idx, global_lon_idx
 
     ! read lon and lat
     write(num_lon_str, "(i5)") num_lon
@@ -902,14 +951,22 @@ contains
 
     write(time_str,"(i3.3)")ntimes+1 !read gassian perturb
     if (randn_filepath == 'random') then
+      ! 用确定性随机数：stream_id 由全局 (n,k,纬圈,经圈) 构成，保证不同进程数下同一观测得到相同扰动
       do n = 1, obsinfo%obs_nvar
         do k = 1, obsinfo%obs_nz
-          randn_1d = randn(obsinfo%obs_num)
           indx = 0
           do i = 1, obs_lon_num
             do j = 1, obs_lat_num
               indx = indx + 1
-              obsinfo%dis_yo(n, k, indx) = yo_tmp_3d(n,k,j,i) + randn_1d(indx)/sqrt(obsinfo%obs_rinv(n,k,indx))
+              if (allocated(obs_lat_indices)) then
+                global_lat_idx = obs_lat_indices(j)
+              else
+                global_lat_idx = obs_vertex_id(3) + (j - 1) * obs_hrz_interval_lat
+              end if
+              global_lon_idx = obs_vertex_id(1) + (i - 1) * obs_hrz_interval_lon
+              stream_id = int(n - 1, 8) * obsinfo%obs_nz * num_lat * num_lon + int(k - 1, 8) * num_lat * num_lon &
+                + int(global_lat_idx - 1, 8) * num_lon + int(global_lon_idx, 8)
+              obsinfo%dis_yo(n, k, indx) = yo_tmp_3d(n,k,j,i) + real(randn_deterministic(seed_value, stream_id), 4) / sqrt(obsinfo%obs_rinv(n,k,indx))
             end do
           end do
         enddo

@@ -59,7 +59,6 @@ module da_namelist_mod
   logical       :: if_regular
   integer       :: obs_hrz_interval_lon
   integer       :: obs_hrz_interval_lat
-  ! 纬度相关观测密度: 北纬0~lat_a 密度不变; lat_a~lat_b 密度 cos(lat)/cos(lat_a); lat_b~90 密度常数 cos(lat_b)/cos(lat_a). 单位度, 默认90即均匀
   real(8)       :: lat_a = 90.0
   real(8)       :: lat_b = 90.0
   integer       :: obs_vtc_interval

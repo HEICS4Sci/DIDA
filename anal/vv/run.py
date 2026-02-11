@@ -35,7 +35,8 @@ if __name__ == "__main__":
     cases = ["kp-single"]
     cases = ["io"]
     cases = ["kp"]
-    cases = ["validate"]
+    cases = ["validate","validate-64","validate-256"]
+    cases = ["validate-128","validate-64"]
     for case in cases:
         obsstat_end_time = "2018,01,01,06,00"
         use_nc = 0  # binary files

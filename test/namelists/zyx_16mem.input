@@ -34,11 +34,11 @@
     ai_parameter_path         = "/home/thdida_group/thdida/data/zyx/dida/DA/NN/parameters_bin"
     atm_group = 0
     atm_group_num = 0
-    atm_stride = 128
+    atm_stride = 64
     atm_root = 0
-    da_group = 128
+    da_group = 64
     da_group_num = 1
-    da_stride = 128
+    da_stride = 64
     da_root = 0
     da_nc_enabled = .true.
     da_nc_force_fp32 = .true.
@@ -101,8 +101,8 @@
     if_regular = .true.
     obs_hrz_interval_lon = 4
     obs_hrz_interval_lat = 4
-    lat_a = 90.0
-    lat_b = 90.0
+    lat_a = 50.0
+    lat_b = 85.0
     obs_vtc_interval = 1
     obs_var_name = 'phi', 'q', 'u', 'v', 'pt'
     obs_err = 0.23

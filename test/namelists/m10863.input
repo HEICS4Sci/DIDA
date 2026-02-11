@@ -101,8 +101,6 @@
     if_regular = .true.
     obs_hrz_interval_lon = 4
     obs_hrz_interval_lat = 4
-    lat_a = 90.0
-    lat_b = 90.0
     obs_vtc_interval = 1
     obs_var_name = 'phi', 'q', 'u', 'v', 'pt'
     obs_err = 0.23
