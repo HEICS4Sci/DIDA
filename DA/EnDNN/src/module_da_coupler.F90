@@ -618,7 +618,7 @@ contains
     ! IO
     ! era5-dataset-init-member: 69*721*1440
     ! nc_data(:, :, :, :) = 1
-#if 1
+#ifdef USE_ONLINE_PERLIN
     ! 1. perlin version
     ! if (myrank == 0) then
     !   print *, "perlin_member_counts=", perlin_member_counts

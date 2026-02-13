@@ -43,6 +43,35 @@ if (( $# == 2)); then
     | awk -F= '{print $2}' \
     | tr -d '[:space:]')
 
+  # 读取 num_lon、num_lat（用于 AI 分辨率匹配）
+  num_lon=$(grep -i '^[[:space:]]*num_lon' "$nl_file" \
+    | sed 's/!.*//' \
+    | awk -F= '{print $2}' \
+    | tr -d '[:space:]')
+  num_lat=$(grep -i '^[[:space:]]*num_lat' "$nl_file" \
+    | sed 's/!.*//' \
+    | awk -F= '{print $2}' \
+    | tr -d '[:space:]')
+
+  # 根据 da_start_time 与 end_time 计算同化周期数（每 6 小时一周期）
+  # 只取第一次匹配，避免 namelist 中多处 end_time 等导致解析错误
+  da_start_time=$(grep -m 1 -i '^[[:space:]]*da_start_time' "$nl_file" \
+    | sed 's/!.*//' \
+    | awk -F= '{print $2}' \
+    | tr -d '[:space:]')
+  end_time=$(grep -m 1 -i '^[[:space:]]*end_time' "$nl_file" \
+    | sed 's/!.*//' \
+    | awk -F= '{print $2}' \
+    | tr -d '[:space:]')
+  # 格式为 2018,1,1,0,0 -> 转为 date 可读
+  read sy sm sd sh smin <<< $(echo "$da_start_time" | tr ',' ' ')
+  read ey em ed eh emin <<< $(echo "$end_time" | tr ',' ' ')
+  start_epoch=$(date -d "${sy}-${sm}-${sd} ${sh}:${smin}" +%s 2>/dev/null || echo 0)
+  end_epoch=$(date -d "${ey}-${em}-${ed} ${eh}:${emin}" +%s 2>/dev/null || echo 0)
+  diff_h=$(( (end_epoch - start_epoch) / 3600 ))
+  num_cycles=$(( diff_h / 6 ))
+  if [[ $num_cycles -lt 1 ]]; then num_cycles=1; fi
+
   # 打印确认
   num_proc_ai=$atm_ensemble_total
   num_proc_da=$da_stride
@@ -60,6 +89,8 @@ if (( $# == 2)); then
   echo "[INFO] num_proc_ai = $num_proc_ai"
   echo "[INFO] num_proc_da = $num_proc_da"
   echo "[INFO] num_proc = $num_proc"
+  echo "[INFO] num_lon = $num_lon, num_lat = $num_lat"
+  echo "[INFO] num_cycles = $num_cycles (6h per cycle)"
   echo "[INFO] ai_use_python     = $ai_use_python"
   echo "[INFO] ai_share_process  = $ai_share_process"
 
@@ -69,11 +100,15 @@ if (( $# == 2)); then
   cp $submit_script $work_dir/
   cd $work_dir
 
+  export atm_ensemble_total=$atm_ensemble_total
   export ai_use_python=$ai_use_python
   export num_proc_ai=$num_proc_ai
   export num_proc_da=$num_proc_da
   export num_proc=$num_proc
   export py_script=$py_script
+  export num_lon=$num_lon
+  export num_lat=$num_lat
+  export num_cycles=$num_cycles
 
   if [[ "$DIDA_PLATFORM" == "x86" ]]; then
     export OMP_NUM_THREADS=4
@@ -85,7 +120,8 @@ if (( $# == 2)); then
     num_nodes=`expr $num_proc / $ntasks_per_node + $mo_num`
     echo "[INFO] $OMP_NUM_THREADS/proc, $ntasks_per_node procs/node, $num_nodes nodes"
 
-    sbatch --exclusive -J $work_dir -N $num_nodes -n $num_proc  -p intel --ntasks-per-node=$ntasks_per_node -o log.out -e log.err x86.sh
+    # sbatch --exclusive -J $work_dir -N $num_nodes -n $num_proc  -p intel --ntasks-per-node=$ntasks_per_node -o log.out -e log.err x86.sh
+    sbatch --exclusive -J $work_dir -N $num_nodes -n $num_proc  -p intel_expr --ntasks-per-node=$ntasks_per_node -o log.out -e log.err x86.sh
     watch -n 1 'squeue; tail -n 10 log.out'
   elif [[ "$DIDA_PLATFORM" == "kp" ]]; then
     export OMP_NUM_THREADS=38  # 根据需要设置
