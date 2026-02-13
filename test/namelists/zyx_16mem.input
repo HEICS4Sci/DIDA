@@ -34,11 +34,11 @@
     ai_parameter_path         = "/home/thdida_group/thdida/data/zyx/dida/DA/NN/parameters_bin"
     atm_group = 0
     atm_group_num = 0
-    atm_stride = 64
+    atm_stride = 128
     atm_root = 0
-    da_group = 64
+    da_group = 128
     da_group_num = 1
-    da_stride = 64
+    da_stride = 128
     da_root = 0
     da_nc_enabled = .true.
     da_nc_force_fp32 = .true.
@@ -77,7 +77,7 @@
 
 &namelist_da
     da_loc_distance = 200.0
-    da_vert_distance = -1
+    da_vert_distance = 0.3
     da_inflation_factor = 1.4
     da_polar_letkf_lat = 90.0
     da_gc_enable = .true.
@@ -138,7 +138,8 @@
     ! 待扰动的集合成员文件数(暂时只支持153)
     num_members_files = 153
     ! perlin扰动成员数量(长度等于num_members_files)
-    perlin_member_counts = 16, 152*0 ! 4, 12, 151*2 (318 member)   
+    ! perlin_member_counts = 16, 152*0 ! 4, 12, 151*2 (318 member)   
+    perlin_member_counts = 16*1, 137*0   
     ! perlin参数
     perlin_std_profile =
         5.6104536, 4.7982206, 21.320108, 1336.2115, 3755.281, 4357.5884,              

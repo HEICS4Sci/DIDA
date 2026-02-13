@@ -252,21 +252,84 @@ subroutine letkf_compute_nooverlap(xb, axb, xa, axa, ntimes, &
       local_min_obs = 0
    end if
 
-   ! ! 收集各进程的 max/min/avg，0 号进程计算并打印全局的 max(各进程max)、min(各进程min)、avg(各进程avg)
-   ! call MPI_Comm_size(comm_letkf, nproc, ierr_mpi)
-   ! allocate(recv_max(nproc), recv_min(nproc), recv_avg(nproc))
-   ! call MPI_Gather(local_max_obs, 1, MPI_INTEGER, recv_max, 1, MPI_INTEGER, 0, comm_letkf)
-   ! call MPI_Gather(local_min_obs, 1, MPI_INTEGER, recv_min, 1, MPI_INTEGER, 0, comm_letkf)
-   ! call MPI_Gather(local_avg_obs, 1, MPI_DOUBLE_PRECISION, recv_avg, 1, MPI_DOUBLE_PRECISION, 0, comm_letkf)
-   ! if (letkf_rk == 0) then
-   !    global_max_obs = maxval(recv_max)
-   !    global_min_obs = minval(recv_min)
-   !    global_avg_obs = sum(recv_avg) / dble(nproc)
-   !    call log_notice("Obs Stats (nooverlap) global: "// &
-   !       "max_of_max="//to_str(global_max_obs)//", min_of_min="//to_str(global_min_obs)//", "// &
-   !       "avg_of_avg="//to_str(global_avg_obs, 2))
-   ! end if
-   ! deallocate(recv_max, recv_min, recv_avg)
+   ! --- 由进程0汇总所有进程的观测统计信息 ---
+   call MPI_Comm_size(comm_letkf, nproc, ierr_mpi)
+
+   if (letkf_rk == 0) then
+      allocate(recv_max(nproc))
+      allocate(recv_min(nproc))
+      allocate(recv_avg(nproc))
+   end if
+
+   call MPI_Gather(local_max_obs, 1, MPI_INTEGER, recv_max, 1, MPI_INTEGER, 0, comm_letkf, ierr_mpi)
+   call MPI_Gather(local_min_obs, 1, MPI_INTEGER, recv_min, 1, MPI_INTEGER, 0, comm_letkf, ierr_mpi)
+   call MPI_Gather(local_avg_obs, 1, MPI_DOUBLE_PRECISION, recv_avg, 1, MPI_DOUBLE_PRECISION, 0, comm_letkf, ierr_mpi)
+
+   if (letkf_rk == 0) then
+      block
+         integer :: ip
+         ! local_max_obs 的统计
+         integer :: gmax_of_max, gmin_of_max
+         real(8) :: gmean_of_max, gvar_of_max, gsum_max, gsumsq_max
+         ! local_min_obs 的统计
+         integer :: gmax_of_min, gmin_of_min
+         real(8) :: gmean_of_min, gvar_of_min, gsum_min, gsumsq_min
+         ! local_avg_obs 的统计
+         real(8) :: gmax_of_avg, gmin_of_avg
+         real(8) :: gmean_of_avg, gvar_of_avg, gsum_avg, gsumsq_avg
+
+         ! --- local_max_obs 统计 ---
+         gmax_of_max = recv_max(1)
+         gmin_of_max = recv_max(1)
+         gsum_max = 0d0
+         gsumsq_max = 0d0
+         do ip = 1, nproc
+            if (recv_max(ip) > gmax_of_max) gmax_of_max = recv_max(ip)
+            if (recv_max(ip) < gmin_of_max) gmin_of_max = recv_max(ip)
+            gsum_max = gsum_max + dble(recv_max(ip))
+            gsumsq_max = gsumsq_max + dble(recv_max(ip))**2
+         end do
+         gmean_of_max = gsum_max / dble(nproc)
+         gvar_of_max = gsumsq_max / dble(nproc) - gmean_of_max**2
+
+         ! --- local_min_obs 统计 ---
+         gmax_of_min = recv_min(1)
+         gmin_of_min = recv_min(1)
+         gsum_min = 0d0
+         gsumsq_min = 0d0
+         do ip = 1, nproc
+            if (recv_min(ip) > gmax_of_min) gmax_of_min = recv_min(ip)
+            if (recv_min(ip) < gmin_of_min) gmin_of_min = recv_min(ip)
+            gsum_min = gsum_min + dble(recv_min(ip))
+            gsumsq_min = gsumsq_min + dble(recv_min(ip))**2
+         end do
+         gmean_of_min = gsum_min / dble(nproc)
+         gvar_of_min = gsumsq_min / dble(nproc) - gmean_of_min**2
+
+         ! --- local_avg_obs 统计 ---
+         gmax_of_avg = recv_avg(1)
+         gmin_of_avg = recv_avg(1)
+         gsum_avg = 0d0
+         gsumsq_avg = 0d0
+         do ip = 1, nproc
+            if (recv_avg(ip) > gmax_of_avg) gmax_of_avg = recv_avg(ip)
+            if (recv_avg(ip) < gmin_of_avg) gmin_of_avg = recv_avg(ip)
+            gsum_avg = gsum_avg + recv_avg(ip)
+            gsumsq_avg = gsumsq_avg + recv_avg(ip)**2
+         end do
+         gmean_of_avg = gsum_avg / dble(nproc)
+         gvar_of_avg = gsumsq_avg / dble(nproc) - gmean_of_avg**2
+
+         call log_notice("[NoVertical] obs_stat" // &
+            " max_obs(max=" // to_str(gmax_of_max) // " min=" // to_str(gmin_of_max) // " var=" // to_str(gvar_of_max, 8) // ")" // &
+            " min_obs(max=" // to_str(gmax_of_min) // " min=" // to_str(gmin_of_min) // " var=" //  to_str(gvar_of_min, 8) // ")" // &
+            " avg_obs(max=" // to_str(gmax_of_avg, 8) // " min=" // to_str(gmin_of_avg, 8) // " var=" // to_str(gvar_of_avg, 8) // ")")
+      end block
+
+      deallocate(recv_max)
+      deallocate(recv_min)
+      deallocate(recv_avg)
+   end if
 
    call GPTLstop("da_collect_matrix_output")
 end subroutine
@@ -648,22 +711,84 @@ subroutine letkf_compute_nooverlap_vertical(xb, axb, xa, axa, ntimes, &
       local_min_obs = 0
    end if
 
-   ! 收集各进程的 max/min/avg，0 号进程计算并打印全局的 max(各进程max)、min(各进程min)、avg(各进程avg)
+   ! --- 由进程0汇总所有进程的观测统计信息 ---
    call MPI_Comm_size(comm_letkf, nproc, ierr_mpi)
-   allocate(recv_max(nproc), recv_min(nproc), recv_avg(nproc))
-   call MPI_Gather(local_max_obs, 1, MPI_INTEGER, recv_max, 1, MPI_INTEGER, 0, comm_letkf)
-   call MPI_Gather(local_min_obs, 1, MPI_INTEGER, recv_min, 1, MPI_INTEGER, 0, comm_letkf)
-   call MPI_Gather(local_avg_obs, 1, MPI_DOUBLE_PRECISION, recv_avg, 1, MPI_DOUBLE_PRECISION, 0, comm_letkf)
-   if (letkf_rk == 0) then
-      global_max_obs = maxval(recv_max)
-      global_min_obs = minval(recv_min)
-      global_avg_obs = sum(recv_avg) / dble(nproc)
-      call log_notice("Obs Stats (nooverlap_vertical) global: "// &
-         "max_of_max="//to_str(global_max_obs)//", min_of_min="//to_str(global_min_obs)//", "// &
-         "avg_of_avg="//to_str(global_avg_obs, 2))
-   end if
-   deallocate(recv_max, recv_min, recv_avg)
 
+   if (letkf_rk == 0) then
+      allocate(recv_max(nproc))
+      allocate(recv_min(nproc))
+      allocate(recv_avg(nproc))
+   end if
+
+   call MPI_Gather(local_max_obs, 1, MPI_INTEGER, recv_max, 1, MPI_INTEGER, 0, comm_letkf, ierr_mpi)
+   call MPI_Gather(local_min_obs, 1, MPI_INTEGER, recv_min, 1, MPI_INTEGER, 0, comm_letkf, ierr_mpi)
+   call MPI_Gather(local_avg_obs, 1, MPI_DOUBLE_PRECISION, recv_avg, 1, MPI_DOUBLE_PRECISION, 0, comm_letkf, ierr_mpi)
+
+   if (letkf_rk == 0) then
+      block
+         integer :: ip
+         ! local_max_obs 的统计
+         integer :: gmax_of_max, gmin_of_max
+         real(8) :: gmean_of_max, gvar_of_max, gsum_max, gsumsq_max
+         ! local_min_obs 的统计
+         integer :: gmax_of_min, gmin_of_min
+         real(8) :: gmean_of_min, gvar_of_min, gsum_min, gsumsq_min
+         ! local_avg_obs 的统计
+         real(8) :: gmax_of_avg, gmin_of_avg
+         real(8) :: gmean_of_avg, gvar_of_avg, gsum_avg, gsumsq_avg
+
+         ! --- local_max_obs 统计 ---
+         gmax_of_max = recv_max(1)
+         gmin_of_max = recv_max(1)
+         gsum_max = 0d0
+         gsumsq_max = 0d0
+         do ip = 1, nproc
+            if (recv_max(ip) > gmax_of_max) gmax_of_max = recv_max(ip)
+            if (recv_max(ip) < gmin_of_max) gmin_of_max = recv_max(ip)
+            gsum_max = gsum_max + dble(recv_max(ip))
+            gsumsq_max = gsumsq_max + dble(recv_max(ip))**2
+         end do
+         gmean_of_max = gsum_max / dble(nproc)
+         gvar_of_max = gsumsq_max / dble(nproc) - gmean_of_max**2
+
+         ! --- local_min_obs 统计 ---
+         gmax_of_min = recv_min(1)
+         gmin_of_min = recv_min(1)
+         gsum_min = 0d0
+         gsumsq_min = 0d0
+         do ip = 1, nproc
+            if (recv_min(ip) > gmax_of_min) gmax_of_min = recv_min(ip)
+            if (recv_min(ip) < gmin_of_min) gmin_of_min = recv_min(ip)
+            gsum_min = gsum_min + dble(recv_min(ip))
+            gsumsq_min = gsumsq_min + dble(recv_min(ip))**2
+         end do
+         gmean_of_min = gsum_min / dble(nproc)
+         gvar_of_min = gsumsq_min / dble(nproc) - gmean_of_min**2
+
+         ! --- local_avg_obs 统计 ---
+         gmax_of_avg = recv_avg(1)
+         gmin_of_avg = recv_avg(1)
+         gsum_avg = 0d0
+         gsumsq_avg = 0d0
+         do ip = 1, nproc
+            if (recv_avg(ip) > gmax_of_avg) gmax_of_avg = recv_avg(ip)
+            if (recv_avg(ip) < gmin_of_avg) gmin_of_avg = recv_avg(ip)
+            gsum_avg = gsum_avg + recv_avg(ip)
+            gsumsq_avg = gsumsq_avg + recv_avg(ip)**2
+         end do
+         gmean_of_avg = gsum_avg / dble(nproc)
+         gvar_of_avg = gsumsq_avg / dble(nproc) - gmean_of_avg**2
+
+         call log_notice("[Vertical] obs_stat" // &
+            " max_obs(max=" // to_str(gmax_of_max) // " min=" // to_str(gmin_of_max) // " var=" // to_str(gvar_of_max, 8) // ")" // &
+            " min_obs(max=" // to_str(gmax_of_min) // " min=" // to_str(gmin_of_min) // " var=" //  to_str(gvar_of_min, 8) // ")" // &
+            " avg_obs(max=" // to_str(gmax_of_avg, 8) // " min=" // to_str(gmin_of_avg, 8) // " var=" // to_str(gvar_of_avg, 8) // ")")
+      end block
+
+      deallocate(recv_max)
+      deallocate(recv_min)
+      deallocate(recv_avg)
+   end if
 end subroutine
 
 ! subroutine letkf_compute(xb, axb, xa, axa)
