@@ -36,6 +36,7 @@ module nn_coupler
   use var_info_mod
   use flogger
   use mpi
+  use fengwu_fortran
   implicit none
 
   ! communicator info
@@ -57,27 +58,6 @@ module nn_coupler
   type(AttrVect) :: NN_AV
   type(Router) :: R_NN2DA
   integer :: nn_lsize
-
-  interface
-    subroutine nn_c_init(dir, index_st, index_len, my_ens, my_lev, my_lat, my_lon) bind(c, name='ModuleCnnInit')
-      use iso_c_binding
-      ! character(c_char) :: dir(*)
-      character(c_char) :: dir(1000)
-      integer(c_int), intent(in) :: index_st, index_len, my_ens, my_lev, my_lat, my_lon
-    end subroutine
-
-    subroutine nn_c_predict(my_ens, my_lev, my_lat, my_lon, my_index, input_val, output_val, rk) &
-      bind(c, name='ModuleCnnPredict')
-      use iso_c_binding
-      integer(c_int), intent(in) :: my_ens, my_lev, my_lat, my_lon, my_index
-      type(c_ptr), value :: input_val, output_val
-      integer(c_int), intent(in) :: rk
-    end subroutine
-
-    subroutine nn_c_destroy() bind(c, name='ModuleCnnDestroy')
-      use iso_c_binding
-    end subroutine
-  end interface
 
 contains
 
@@ -133,9 +113,14 @@ contains
     call AttrVect_init(NN_AV, rList="val", lsize=nn_lsize)
     call Router_init_py(DA_Id, NN_Map, MPI_NN_GROUP, R_NN2DA)
 
-    call log_notice("BEGIN: nn_c_init with path "//trim(ai_parameter_path))
-    call nn_c_init(trim(ai_parameter_path), mem_st, local_nmem, 1, dnn_max, num_lat, num_lon)
-    call log_notice("END: nn_c_init")
+    call log_notice("BEGIN: fengwu_init")
+    nn_ierr = fengwu_init_opt(trim(fengwu_config_file), trim(fengwu_checkpoint_path), &
+                              trim(fengwu_mean_file), trim(fengwu_std_file))
+    if (nn_ierr /= fengwu_ok) then
+      call log_error("fengwu_init failed with code "//to_str(nn_ierr))
+    else
+      call log_notice("fengwu_init OK")
+    end if
     deallocate (start_t)
     deallocate (length_t)
   end subroutine nn_init
@@ -156,8 +141,8 @@ contains
     ayb_type, pointer :: recvdata_4dview(:, :, :, :)
     yb_type, allocatable, dimension(:, :, :, :) :: data_in
     yb_type, allocatable, dimension(:, :, :, :) :: data_out
-    real(4), allocatable, dimension(:, :, :) :: data_in_slice_fp32
-    real(4), allocatable, dimension(:, :, :) :: data_out_slice_fp32
+    real(4), allocatable, dimension(:, :, :), target :: data_in_slice_fp32
+    real(4), allocatable, dimension(:, :, :), target :: data_out_slice_fp32
 
     da_start_time = create_datetime(year=da_start_time_array(1), &
                                     month=da_start_time_array(2), &
@@ -215,7 +200,11 @@ contains
       do im = 1, local_nmem
         if (yb_size == 8) then
           data_in_slice_fp32 = real(data_in(:, :, :, im), kind=4)
-          !   call nn_predict(data_in_slice_fp32, data_out_slice_fp32, im, nn_comm_rk)
+          nn_ierr = fengwu_run(c_loc(data_in_slice_fp32), c_loc(data_out_slice_fp32), &
+                              1_c_int, int(dnn_max, c_int), int(local_nlat, c_int), int(local_nlon, c_int))
+          if (nn_ierr /= fengwu_ok) then
+            call log_error("fengwu_run failed member "//to_str(im)//" code "//to_str(nn_ierr))
+          end if
           data_out(:, :, :, im) = real(data_out_slice_fp32, kind=8)
         else
           !   call nn_predict(data_in(:, :, :, im), data_out(:, :, :, im), im, nn_comm_rk)
@@ -250,19 +239,12 @@ contains
     end if
   end subroutine nn_run
 
-!   subroutine nn_predict(input_buf, output_buf, indx, rk)
-!     type(*), target :: input_buf(*), output_buf(*)
-!     integer, intent(in) :: indx, rk
-!     call nn_c_predict(1, dnn_max, num_lat, num_lon, indx, c_loc(input_buf), c_loc(output_buf), rk)
-!   end subroutine
-
   subroutine nn_final()
     call Router_clean(R_NN2DA)
     call AttrVect_clean(NN_AV)
     call GlobalSegMap_clean(NN_Map)
     call MCTWorld_clean()
-    ! NN_destroy_C_kernel
-    call nn_c_destroy()
+    call fengwu_finalize()
   end subroutine nn_final
 
 end module nn_coupler

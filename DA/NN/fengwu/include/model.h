@@ -1,0 +1,217 @@
+#ifndef FENGWU_MODEL_H
+#define FENGWU_MODEL_H
+
+#include "tensor.h"
+#include "operators.h"
+#include "memory.h"
+#include "parallel.h"
+
+// ==================== 模型组件 ====================
+
+// Patch Embedding
+typedef struct {
+    Tensor* weight;          // 卷积权重
+    Tensor* bias;            // 偏置
+    int32_t patch_size[2];   // [H, W]
+    int32_t stride[2];
+    int32_t embed_dim;
+} PatchEmbed;
+
+// MLP模块
+typedef struct {
+    Tensor* fc1_weight;
+    Tensor* fc1_bias;
+    Tensor* fc2_weight;
+    Tensor* fc2_bias;
+    int32_t in_features;
+    int32_t hidden_features;
+} MLP;
+
+// Window Attention Block
+typedef struct {
+    // LayerNorm
+    Tensor* norm1_gamma;
+    Tensor* norm1_beta;
+    
+    // Attention
+    Tensor* qkv_weight;
+    Tensor* qkv_bias;
+    Tensor* proj_weight;
+    Tensor* proj_bias;
+    
+    // Relative Position Bias (Swin Transformer特有)
+    Tensor* relative_position_bias_table;  // [2*Wh-1 * 2*Ww-1, num_heads]
+    Tensor* relative_position_index;       // [Wh*Ww, Wh*Ww] - buffer, 不需要梯度
+    
+    // Attention Mask (用于shifted window)
+    Tensor* attn_mask;                     // [num_windows, Wh*Ww, Wh*Ww] - buffer
+    
+    WindowAttnConfig attn_config;
+    
+    // LayerNorm
+    Tensor* norm2_gamma;
+    Tensor* norm2_beta;
+    
+    // MLP
+    MLP mlp;
+    
+    // 配置
+    int32_t dim;
+    int32_t window_size[2];
+    int32_t shift_size[2];
+} WindowAttnBlock;
+
+// Patch Merging (下采样)
+typedef struct {
+    Tensor* reduction_weight;
+    Tensor* norm_gamma;
+    Tensor* norm_beta;
+    int32_t dim;
+} PatchMerging;
+
+// Patch Expand (上采样)
+typedef struct {
+    Tensor* expand_weight;
+    Tensor* norm_gamma;
+    Tensor* norm_beta;
+    int32_t dim;
+} PatchExpand;
+
+// Transformer Encoder Layer
+typedef struct {
+    PatchEmbed patch_embed;           // Patch Embedding
+    Tensor* absolute_pos_embed;       // 绝对位置编码 (可选)
+    Tensor* norm_gamma;               // Encoder的norm层 (可选)
+    Tensor* norm_beta;
+    WindowAttnBlock* blocks;          // 多个Window Attention Block
+    PatchMerging downsample[2];       // 数组 [0]用于Layer 1, [1]用于Layer 2
+    int32_t depth;                    // Block数量
+    int32_t dim;
+} TransformerEncoderLayer;
+
+// Transformer Decoder Layer
+typedef struct {
+    WindowAttnBlock* blocks;
+    PatchExpand* upsample[3];         // 最多3个upsample (一个用于每个stage，除了最后一个)
+    Tensor* concat_linear_weight[3];  // 三个concat层的weight (最多3个stage)
+    Tensor* concat_linear_bias[3];    // 三个concat层的bias (最多3个stage)
+    Tensor* norm_up_gamma;            // norm_up层 (可选)
+    Tensor* norm_up_beta;
+    int32_t depth;
+    int32_t dim;
+    int32_t num_upsample;             // 实际的upsample数量
+} TransformerDecoderLayer;
+
+// ==================== 完整模型 ====================
+
+// Encoder网络
+typedef struct {
+    PatchEmbed* patch_embed;
+    TransformerEncoderLayer* layers;
+    Tensor* proj_weight;
+    Tensor* proj_bias;
+    int32_t num_layers;
+    int32_t embed_dim;
+    
+    // 动态配置 (从 FengWuModel 传递)
+    int32_t num_enc_stages;      // encoder的stage数量
+    int32_t* enc_depths;         // 每个stage的block数量
+    int32_t* enc_heads;          // 每个stage的head数量
+    int32_t lg_net_embed_dim;    // LG网络的embed维度 (projection输出维度)
+} EncoderNet;
+
+// Decoder网络
+typedef struct {
+    TransformerDecoderLayer* layers;
+    Tensor** final_proj_weights;  // 每个输出通道的投影 weight
+    Tensor** final_proj_biases;   // 每个输出通道的投影 bias (可选)
+    Tensor* proj_weight;
+    Tensor* proj_bias;
+    Tensor* norm_up_gamma;        // norm_up层的gamma参数 (shared across all decoders)
+    Tensor* norm_up_beta;         // norm_up层的beta参数 (shared across all decoders)
+    int32_t num_layers;
+    int32_t num_outputs;
+    int32_t embed_dim;
+} DecoderNet;
+
+// LG网络 (中间的全局Transformer)
+typedef struct {
+    Tensor* pos_embed;
+    WindowAttnBlock* layers;
+    int32_t* depths;         // 每个stage的深度, e.g., [4, 4, 4]
+    int32_t num_layers;      // 总层数 (depths之和)
+    int32_t num_stages;      // stage数量
+    int32_t embed_dim;
+} LGNet;
+
+// FengWu完整模型
+typedef struct {
+    EncoderNet encoder;
+    LGNet lg_net;
+    DecoderNet decoder;
+    
+    // 归一化参数
+    float* mean;
+    float* std;
+    
+    // 内存和并行
+    MemoryAllocator* allocator;
+    ThreadPool* thread_pool;
+    
+    // 模型配置
+    int32_t img_size[2];      // [H, W]
+    int32_t patch_size[2];    // [H, W]
+    int32_t stride[2];        // [H, W]
+    int32_t decoder_kernel_size[2];  // Decoder的ConvTranspose2d kernel_size [H, W]
+    int32_t decoder_stride[2];       // Decoder的ConvTranspose2d stride [H, W]
+    int32_t window_size[2];   // [H, W] - 动态配置
+    int32_t in_channels;
+    int32_t out_channels;
+    
+    // Encoder配置 (动态)
+    int32_t* enc_depths;      // 每个stage的block数量, e.g., [2, 2] or [2, 2, 2]
+    int32_t* enc_heads;       // 每个stage的head数量, e.g., [3, 6] or [3, 6, 6]
+    int32_t num_enc_stages;   // encoder的stage数量 (len(enc_depths))
+    int32_t use_rope;         // 0: 使用Swin相对位置偏置, 1: 使用RoPE位置编码
+    
+    // LG Net配置
+    int32_t lg_window_mode;   // 0: "fixed" (所有stage使用相同window_size), 1: "dynamic" (stage0使用全局attention)
+} FengWuModel;
+
+// ==================== 模型接口 ====================
+
+// 模型创建和销毁
+FengWuModel* model_create(const char* config_file, MemoryAllocator* allocator, ThreadPool* pool);
+void model_destroy(FengWuModel* model);
+
+// 加载归一化参数 (mean和std)
+int model_load_normalization(FengWuModel* model, const char* mean_file, const char* std_file);
+
+// 加载权重
+int model_load_weights(FengWuModel* model, const char* checkpoint_path);
+
+// 前向推理
+void model_forward(FengWuModel* model, const Tensor* input, Tensor* output);
+
+// 多步预测 - 新增函数
+// 输入: input - 形状为 [B, 2, H, W] 的张量，包含最后两个时间步
+// 输出: outputs - 指向 Tensor* 数组的指针，长度为 num_steps，存储每一步的预测结果
+// num_steps: 要预测的步数
+// 返回: 0 表示成功，非0 表示失败
+int model_multi_step_predict(FengWuModel* model, const Tensor* input, Tensor** outputs, int32_t num_steps);
+
+// ==================== 组件前向函数 ====================
+
+void patch_embed_forward(const PatchEmbed* layer, const Tensor* input, Tensor* output, OpContext* ctx);
+void mlp_forward(const MLP* layer, const Tensor* input, Tensor* output, OpContext* ctx);
+void window_attn_block_forward(const WindowAttnBlock* layer, const Tensor* input, Tensor* output, OpContext* ctx);
+void swin_block_forward(const WindowAttnBlock* block, const Tensor* input, Tensor* output, OpContext* ctx);
+void patch_merging_forward(const PatchMerging* layer, const Tensor* input, Tensor* output, OpContext* ctx);
+void patch_expand_forward(const PatchExpand* layer, const Tensor* input, Tensor* output, OpContext* ctx);
+void encoder_forward(const EncoderNet* encoder, const Tensor* input, Tensor* output, Tensor*** skip_connections, OpContext* ctx);
+void lg_net_forward(const LGNet* net, const Tensor* input, Tensor* output, OpContext* ctx);
+void decoder_forward(const DecoderNet* decoder, const Tensor* input, Tensor*** skip_connections, Tensor* output, int32_t num_enc_stages, 
+                    int32_t decoder_kernel_h, int32_t decoder_kernel_w,
+                    int32_t decoder_stride_h, int32_t decoder_stride_w, OpContext* ctx);
+
+#endif // FENGWU_MODEL_H
