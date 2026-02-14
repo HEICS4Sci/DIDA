@@ -62,6 +62,7 @@ module coupler_config
   character(256) :: redis_address
   character(30) :: atm_mpas_sceneid
   character(256) :: init_root_path
+  logical :: online_perlin_enabled = .false.
   character(256) :: obs_root_path
   integer :: num_lon
   integer :: num_lat
@@ -114,6 +115,7 @@ module coupler_config
     redis_address         , &
     atm_mpas_sceneid      , &
     init_root_path        , &
+    online_perlin_enabled , &
     obs_root_path        , &
     checkpoint_enabled         , &
     checkpoint_freq       , &

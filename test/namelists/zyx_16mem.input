@@ -3,6 +3,7 @@
     redis_address = '172.16.149.1:6401,172.16.149.1:6402'
     atm_mpas_sceneid = 'e1801'
     init_root_path = '/online1/thdida_group/share/ec153/member_test'
+    online_perlin_enabled = .true.
     obs_root_path = '/home/thdida_group/thdida/data/share_data/jiaqilong/bin/'
     checkpoint_path = '/online1/thdida_group/share/dida26_checkpoint'
     checkpoint_enabled = .false.
@@ -34,11 +35,11 @@
     ai_parameter_path         = "/home/thdida_group/thdida/data/zyx/dida/DA/NN/parameters_bin"
     atm_group = 0
     atm_group_num = 0
-    atm_stride = 128
+    atm_stride = 64
     atm_root = 0
-    da_group = 128
+    da_group = 64
     da_group_num = 1
-    da_stride = 128
+    da_stride = 64
     da_root = 0
     da_nc_enabled = .true.
     da_nc_force_fp32 = .true.
@@ -77,7 +78,7 @@
 
 &namelist_da
     da_loc_distance = 200.0
-    da_vert_distance = 0.3
+    da_vert_distance = -1
     da_inflation_factor = 1.4
     da_polar_letkf_lat = 90.0
     da_gc_enable = .true.
@@ -101,8 +102,8 @@
     if_regular = .true.
     obs_hrz_interval_lon = 4
     obs_hrz_interval_lat = 4
-    lat_a = 50.0
-    lat_b = 85.0
+    lat_a = 90.0
+    lat_b = 90.0
     obs_vtc_interval = 1
     obs_var_name = 'phi', 'q', 'u', 'v', 'pt'
     obs_err = 0.23

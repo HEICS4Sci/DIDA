@@ -618,82 +618,80 @@ contains
     ! IO
     ! era5-dataset-init-member: 69*721*1440
     ! nc_data(:, :, :, :) = 1
-#ifdef USE_ONLINE_PERLIN
-    ! 1. perlin version
-    ! if (myrank == 0) then
-    !   print *, "perlin_member_counts=", perlin_member_counts
-    !   print *, "perlin_std_profile=", perlin_std_profile
-    ! end if
-    call GPTLstart("generate_members_main")
-    call generate_members_main(mem_num, num_members_files, init_root_path, &
-                               octaves, persistence, amplitude, stretch, &
-                               perlin_member_counts, perlin_std_profile, &
-                               num_lon, num_lat, dnn_max, num_grids, &
-                               MPI_DA_GROUP, perlin_data)
-    call GPTLstop("generate_members_main")
+    if (online_perlin_enabled) then
+      ! 1. perlin version (online)
+      call log_print_root("initial_members: using online Perlin")
+      call GPTLstart("generate_members_main")
+      call generate_members_main(mem_num, num_members_files, init_root_path, &
+                                 octaves, persistence, amplitude, stretch, &
+                                 perlin_member_counts, perlin_std_profile, &
+                                 num_lon, num_lat, dnn_max, num_grids, &
+                                 MPI_DA_GROUP, perlin_data)
+      call GPTLstop("generate_members_main")
 
-    ! TODO: fixed nc_mem=1
-    if (nc_mem > 0) then
-      debug_int = 0
-      do iz = 1, dnn_max
-        do iy = 1, num_lat
-          do ix = 1, num_lon
-            nc_data(ix, iy, iz, 1) = perlin_data(debug_int + 1)
-            debug_int = debug_int + 1
-          end do
-        end do
-      end do
-
-      debug_int = 0
-      do mem_i = 1, nc_mem
-        do iy = 1, num_lat
-          do ix = 1, num_lon
-            do iz = 1, dnn_max
-              recv_ncdata(debug_int + 1) = nc_data(ix, iy, iz, mem_i)
+      ! TODO: fixed nc_mem=1
+      if (nc_mem > 0) then
+        debug_int = 0
+        do iz = 1, dnn_max
+          do iy = 1, num_lat
+            do ix = 1, num_lon
+              nc_data(ix, iy, iz, 1) = perlin_data(debug_int + 1)
               debug_int = debug_int + 1
             end do
           end do
         end do
-      end do
-      call AttrVect_importRAttr(NC_AV, "val", recv_ncdata)
-    end if
-#else
-    ! 2. offline version
-    if (nc_mem > 0) then
-      ens_id = 0 + (nc_memst - 1)*ens_step
-      do i = 1, nc_mem
-        init_data_paths(i) = init_root_path
-        write (s_id, "(i0)") ens_id
-        lens = len_trim(s_id)
 
-        init_data_paths(i) (lth - 4:lth - 4 + lens - 1) = s_id
-        init_data_paths(i) (lth - 4 + lens:lth - 4 + lens + 3) = '.bin'
-        ens_id = ens_id + ens_step
-      end do
-
-      do i = 1, nc_mem
-        da_size = 4*num_grids
-        open (10, file=init_data_paths(i), access='direct', form='unformatted', status='old', recl=da_size)
-        read (10, rec=1) temp_data
-        nc_data(:, :, :, i) = temp_data(:, :, :)
-        close (10)
-      end do
-
-      debug_int = 0
-      do mem_i = 1, nc_mem
-        do iy = 1, num_lat
-          do ix = 1, num_lon
-            do iz = 1, dnn_max
-              recv_ncdata(debug_int + 1) = nc_data(ix, iy, iz, mem_i)
-              debug_int = debug_int + 1
+        debug_int = 0
+        do mem_i = 1, nc_mem
+          do iy = 1, num_lat
+            do ix = 1, num_lon
+              do iz = 1, dnn_max
+                recv_ncdata(debug_int + 1) = nc_data(ix, iy, iz, mem_i)
+                debug_int = debug_int + 1
+              end do
             end do
           end do
         end do
-      end do
+        call AttrVect_importRAttr(NC_AV, "val", recv_ncdata)
+      end if
+    else
+      ! 2. offline version
+      call log_print_root("initial_members: using offline bin files")
+      if (nc_mem > 0) then
+        ens_id = 0 + (nc_memst - 1)*ens_step
+        do i = 1, nc_mem
+          init_data_paths(i) = init_root_path
+          write (s_id, "(i0)") ens_id
+          lens = len_trim(s_id)
 
-      call AttrVect_importRAttr(NC_AV, "val", recv_ncdata)
+          init_data_paths(i) (lth - 4:lth - 4 + lens - 1) = s_id
+          init_data_paths(i) (lth - 4 + lens:lth - 4 + lens + 3) = '.bin'
+          ens_id = ens_id + ens_step
+        end do
+
+        do i = 1, nc_mem
+          da_size = 4*num_grids
+          open (10, file=init_data_paths(i), access='direct', form='unformatted', status='old', recl=da_size)
+          read (10, rec=1) temp_data
+          nc_data(:, :, :, i) = temp_data(:, :, :)
+          close (10)
+        end do
+
+        debug_int = 0
+        do mem_i = 1, nc_mem
+          do iy = 1, num_lat
+            do ix = 1, num_lon
+              do iz = 1, dnn_max
+                recv_ncdata(debug_int + 1) = nc_data(ix, iy, iz, mem_i)
+                debug_int = debug_int + 1
+              end do
+            end do
+          end do
+        end do
+
+        call AttrVect_importRAttr(NC_AV, "val", recv_ncdata)
+      end if
     end if
-#endif
 
     ! NC -> LETKF data layout
     call Rearranger_rearrange(NC_AV, DA_AV_NN, R_NC2DA)

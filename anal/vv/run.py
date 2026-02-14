@@ -32,6 +32,7 @@ if __name__ == "__main__":
     base_root = "/home/thdida_group/zhouyx/data/DIDA/test/"
     cases = ["validate-128-16counts-vert"]
     cases = ["L1-100km"]
+    cases = ["L1", "20260214"]
     for case in cases:
         obsstat_end_time = "2018,01,01,06,00"
         use_nc = 0  # binary files

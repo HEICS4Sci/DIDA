@@ -3,6 +3,7 @@
     redis_address = '172.16.149.1:6401,172.16.149.1:6402'
     atm_mpas_sceneid = 'e1801'
     init_root_path = '/online1/thdida_group/thdida/zzz/ec_member/25/4/exp4_0.bin'
+    online_perlin_enabled = .false.
     obs_root_path = '/home/thdida_group/thdida/data/share_data/jiaqilong/bin/'
     checkpoint_path = '/home/xuewei/ddn/jxt/dida_chk/'
     checkpoint_enabled = .false.

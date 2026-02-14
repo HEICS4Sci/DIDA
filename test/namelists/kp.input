@@ -3,6 +3,7 @@
     redis_address = '172.16.149.1:6401,172.16.149.1:6402'
     atm_mpas_sceneid = 'e1801'
     init_root_path = '/home/share/weihao/member_test'
+    online_perlin_enabled = .false.
     obs_root_path = '/home/share/eapp_data/202601071527/datacopy_20260103/era5_13level_201801/'
     checkpoint_path = '/home/xuewei/ddn/jxt/dida_chk/'
     checkpoint_enabled = .false.
