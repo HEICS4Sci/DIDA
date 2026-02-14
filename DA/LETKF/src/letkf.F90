@@ -192,6 +192,18 @@ contains
 
     integer :: ierr
 
+    ! 栈上声明yb相关数组，在compute函数间复用
+    yb_type  :: yb(ens, MAX_OBS)
+    ayb_type :: dis(MAX_OBS)
+    yb_type  :: rdiaginv(MAX_OBS)
+    yb_type  :: rloc(MAX_OBS)
+    yb_type  :: rloc_no_vertical(MAX_OBS)
+    ayb_type :: obs_lnp(MAX_OBS)
+    
+    ! Phase 1 临时数组：用于get_obs_in_local的OpenMP并行计算
+    real(8) :: tmp_gc(MAX_OBS)
+    integer :: tmp_flag(MAX_OBS)
+
     call log_notice("BEGIN: letkf_run")
     call GPTLstart("letkf_run")
 
@@ -213,13 +225,15 @@ contains
       if (vert_dist <= 0d0) then
         call log_notice("BEGIN: letkf_compute_nooverlap")
         call GPTLstart("letkf_compute_nooverlap")
-        call letkf_compute_nooverlap(xb, axb, xa, axa, ntimes)
+        call letkf_compute_nooverlap(xb, axb, xa, axa, ntimes, &
+          yb, dis, rdiaginv, rloc, tmp_gc, tmp_flag)
         call log_notice("END: letkf_compute_nooverlap")
         call GPTLstop("letkf_compute_nooverlap")
       else
         call log_notice("BEGIN: letkf_compute_nooverlap_vertical")
         call GPTLstart("letkf_compute_nooverlap_vertical")
-        call letkf_compute_nooverlap_vertical(xb, axb, xa, axa, ntimes)
+        call letkf_compute_nooverlap_vertical(xb, axb, xa, axa, ntimes, &
+          yb, dis, rdiaginv, rloc, rloc_no_vertical, obs_lnp, tmp_gc, tmp_flag)
         call log_notice("END: letkf_compute_nooverlap_vertical")
         call GPTLstop("letkf_compute_nooverlap_vertical")
       end if

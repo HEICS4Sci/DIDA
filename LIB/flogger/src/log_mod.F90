@@ -13,7 +13,6 @@ module log_mod
 
   implicit none
   
-#ifdef DIDA_KP
   ! 声明 C 函数 isatty 接口
   interface
     integer function isatty(fd) bind(C, name="isatty")
@@ -21,7 +20,6 @@ module log_mod
       integer(C_INT), value :: fd
     end function isatty
   end interface
-#endif
 
   integer :: fid=6
   character*8, mytime, mydate
@@ -140,9 +138,9 @@ contains
           write(fid, '("[", A7, "]","[", A17, "]",  A, ":", I0, A)') 'Notice', mydate // "/"//mytime, trim(file), line, &
               "[M: DA"// "][RANK: " // to_str(atm_groupmember%atm_subrank) // &
               "/" // to_str(atm_groupmember%atm_subsize) //"] "// trim(message)
-        else if(atm_groupmember%atm_subgid .eq. (CNN_Color + 1)) then
+        else if(atm_groupmember%atm_subgid .eq. (NN_Color + 1)) then
           write(fid, '("[", A7, "]","[", A17, "]",  A, ":", I0, A)') 'Notice', mydate // "/"//mytime, trim(file), line, &
-              "[M: LLM"// "][RANK: " // to_str(atm_groupmember%atm_subrank) // &
+              "[M: NN"// "][RANK: " // to_str(atm_groupmember%atm_subrank) // &
               "/" // to_str(atm_groupmember%atm_subsize) //"] "// trim(message)
         else
           write(fid, '("[", A7, "]","[", A17, "]",  A, ":", I0, A)') 'Notice', mydate // "/"//mytime, trim(file), line, &
@@ -164,9 +162,9 @@ contains
           write(fid, '("[", A7, "]","[", A17, "]",  A)') 'Notice', mydate // "/"//mytime,&
               "[M: DA"// "][RANK: " // to_str(atm_groupmember%atm_subrank) // &
                           "/" // to_str(atm_groupmember%atm_subsize) //"] "// trim(message)
-        else if(atm_groupmember%atm_subgid .eq. (CNN_Color + 1)) then
+        else if(atm_groupmember%atm_subgid .eq. (NN_Color + 1)) then
           write(fid, '("[", A7, "]","[", A17, "]",  A)') 'Notice', mydate // "/"//mytime,&
-              "[M: LLM"// "][RANK: " // to_str(atm_groupmember%atm_subrank) // &
+              "[M: NN"// "][RANK: " // to_str(atm_groupmember%atm_subrank) // &
                           "/" // to_str(atm_groupmember%atm_subsize) //"] "// trim(message)
         else
           write(fid, '("[", A7, "]","[", A17, "]",  A)') 'Notice', mydate // "/"//mytime, &

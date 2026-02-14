@@ -1,13 +1,13 @@
 import os
 import torch
 import sys
+import argparse
 
 sys.path.append("../exptest/fengwu-lite")
 sys.path.append("../../")
 
 from collections import OrderedDict
 import numpy as np
-from networks.transformer import LGUnet_all
 import mpi4py.MPI as MPI
 from python_mct.PyMCTWorld import MCTWorldInit
 from python_mct.PySegmentMap import MapInit
@@ -18,19 +18,127 @@ import gc
 import time
 from datetime import datetime
 
-num_cycles = 12  # 同化周期数
-total_num = 16  # 总member数
+# ---------- 分辨率配置：按 (num_lat, num_lon) 匹配 25km / 100km ----------
+RESOLUTION_CONFIG = {
+    "25km": {
+        "lat_num": 721,
+        "lon_num": 1440,
+        "checkpoint": "configs/checkpoint_withoutreplaybuff_1inp.pth",
+        "mean_npy": "configs/fengwu_mean.npy",
+        "std_npy": "configs/fengwu_std.npy",
+        "img_size": [721, 1440],
+        "patch_size": [3, 2],
+        "stride": [2, 2],
+        "enc_depths": [2, 2, 2],
+        "enc_heads": [3, 6, 6],
+        "window_size": [6, 12],
+    },
+    "100km": {
+        "lat_num": 128,
+        "lon_num": 256,
+        "checkpoint": "configs/checkpoint_best.pth",
+        "mean_npy": "configs/fengwu_mean_128x256.npy",
+        "std_npy": "configs/fengwu_std_128x256.npy",
+        "img_size": [128, 256],
+        "patch_size": [2, 2],
+        "stride": [2, 2],
+        "enc_depths": [2, 2],
+        "enc_heads": [3, 6],
+        "window_size": 4,
+    },
+}
+
+# (num_lat, num_lon) -> 分辨率名
+GRID_TO_RESOLUTION = {
+    (721, 1440): "25km",
+    (128, 256): "100km",
+}
+
+
+def get_resolution_config_by_grid(num_lat: int, num_lon: int):
+    """根据 namelist 的 num_lat、num_lon 匹配分辨率配置。"""
+    key = (int(num_lat), int(num_lon))
+    name = GRID_TO_RESOLUTION.get(key)
+    if name is None:
+        raise ValueError(
+            f"不支持的网格 (num_lat={num_lat}, num_lon={num_lon})，"
+            f"支持: (721, 1440)=25km, (128, 256)=100km"
+        )
+    return name, RESOLUTION_CONFIG[name]
+
+
+def parse_args():
+    parser = argparse.ArgumentParser(description="Fengwu test: 25km 或 100km 分辨率")
+    parser.add_argument(
+        "--total_num",
+        type=int,
+        default=16,
+        help="总 member 数",
+    )
+    parser.add_argument(
+        "--bias_rank",
+        type=int,
+        default=0,
+        help="MPI bias rank（参与计算的进程从该 rank 开始）",
+    )
+    parser.add_argument(
+        "--num_cycles",
+        type=int,
+        default=2,
+        help="同化周期数（由 run.sh 根据 da_start_time/end_time 每 6 小时一周期计算）",
+    )
+    parser.add_argument(
+        "--num_lon",
+        type=int,
+        default=1440,
+        help="经度格点数（与 namelist num_lon 一致，用于匹配分辨率）",
+    )
+    parser.add_argument(
+        "--num_lat",
+        type=int,
+        default=721,
+        help="纬度格点数（与 namelist num_lat 一致，用于匹配分辨率）",
+    )
+    return parser.parse_known_args()
+
+
+# 由命令行解析 total_num、bias_rank、num_cycles、num_lat、num_lon；分辨率由 num_lat/num_lon 匹配
+_total_num_default = 16
+_bias_rank_default = 0
+_num_cycles_default = 2
+_num_lon_default = 1440
+_num_lat_default = 721
+try:
+    _args, _ = parse_args()
+    _total_num_default = _args.total_num
+    _bias_rank_default = _args.bias_rank
+    _num_cycles_default = _args.num_cycles
+    _num_lon_default = _args.num_lon
+    _num_lat_default = _args.num_lat
+except (IndexError, SystemExit, ValueError):
+    pass
+RESOLUTION_NAME, CFG = get_resolution_config_by_grid(_num_lat_default, _num_lon_default)
+
+# 按分辨率选择网络（避免未使用的 128x256 依赖）
+if RESOLUTION_NAME == "25km":
+    from networks.transformer import LGUnet_all
+else:
+    from networks.transformer_128x256 import LGUnet_all
+
+# ---------- 与分辨率无关的全局参数 ----------
+total_num = _total_num_default  # 总 member 数（由 --total_num 配置，默认 16）
 group_num = total_num  # 组数
+num_cycles = _num_cycles_default  # 同化周期数（由 --num_cycles 配置，run.sh 按 6h 周期计算）
 
 lev_num = 69
-lat_num = 721
-lon_num = 1440
+lat_num = CFG["lat_num"]
+lon_num = CFG["lon_num"]
 
 mct_rank = 2  # 别动
 member_per_group = int(total_num / group_num)  # 每组member数
 process_per_group = 1  # 每组进程数
 data_sz = []
-bias_rank = int(sys.argv[1])
+bias_rank = _bias_rank_default  # 由 --bias_rank 配置，默认 0
 gourp_root_rank = bias_rank
 comm = MPI.COMM_WORLD
 comm_rank = comm.Get_rank()
@@ -129,6 +237,12 @@ def run(model, mean, std, recv_router, recv_vec, send_router, send_vec, iternum)
         rsv = rsv.reshape(inf_mem, lat_num, lon_num, lev_num)
         rsv = np.transpose(rsv, (0, 3, 1, 2))
 
+        # # check recv data
+        # rsv = rsv.astype("float32")
+        # filename = f"python_nn_cycle_{iternum+1}_rank_{new_comm_rank}.bin"
+        # rsv.tofile(filename)
+        # result = rsv
+
         result = np.empty([inf_mem, lev_num, lat_num, lon_num])
 
         for mem_i in range(inf_mem):
@@ -207,29 +321,28 @@ def run(model, mean, std, recv_router, recv_vec, send_router, send_vec, iternum)
 
 def model_init():
     tprint(
-        f"[Fengwu] BEGIN: model_init, local_rank={new_comm_rank}",
+        f"[Fengwu] BEGIN: model_init, resolution={RESOLUTION_NAME}, local_rank={new_comm_rank}",
         flush=True,
     )
-    model_checkpoint = os.path.join(
-        "../exptest/fengwu-lite", "configs", "checkpoint_withoutreplaybuff_1inp.pth"
-    )
-    mean_npy_path = "../exptest/fengwu-lite/configs/fengwu_mean.npy"
-    std_npy_path = "../exptest/fengwu-lite/configs/fengwu_std.npy"
+    base_dir = "../exptest/fengwu-lite"
+    model_checkpoint = os.path.join(base_dir, CFG["checkpoint"])
+    mean_npy_path = os.path.join(base_dir, CFG["mean_npy"])
+    std_npy_path = os.path.join(base_dir, CFG["std_npy"])
     model = LGUnet_all(
-        img_size=[721, 1440],
-        patch_size=[3, 2],
-        stride=[2, 2],
+        img_size=CFG["img_size"],
+        patch_size=CFG["patch_size"],
+        stride=CFG["stride"],
         in_chans=69,
         out_chans=138,
-        enc_depths=[2, 2, 2],
-        enc_heads=[3, 6, 6],
+        enc_depths=CFG["enc_depths"],
+        enc_heads=CFG["enc_heads"],
         lg_depths=[4, 4, 4],
         lg_heads=[6, 6, 6],
         inchans_list=[4, 13, 13, 13, 13, 13],
         outchans_list=[8, 26, 26, 26, 26, 26],
         enc_dim=96,
         embed_dim=1152,
-        window_size=[6, 12],
+        window_size=CFG["window_size"],
         Weather_T=1,
         drop_path=0.0,
         use_checkpoint=True,
@@ -246,12 +359,15 @@ def model_init():
                 model_checkpoint, map_location=torch.device("cpu")
             )
         else:
-            # self.logger.info("checkpoint is not exist")
             tprint("checkpoint is not exist")
             checkpoint_dict = None
-        checkpoint_model = checkpoint_dict
-        # del checkpoint_dict['model']['max_logvar']
-        # del checkpoint_dict['model']['min_logvar']
+        # 25km 的 checkpoint 直接是 state_dict；100km 为 {'model': state_dict, ...}
+        if checkpoint_dict is not None and "model" in checkpoint_dict:
+            checkpoint_model = checkpoint_dict["model"]
+            checkpoint_model.pop("max_logvar", None)
+            checkpoint_model.pop("min_logvar", None)
+        else:
+            checkpoint_model = checkpoint_dict
         new_state_dict = OrderedDict()
         for k, v in checkpoint_model.items():
             if "module" == k[:6]:
@@ -272,7 +388,7 @@ def model_init():
 
 
 def main():
-    tprint(f"[Fengwu] torch threads: {torch.get_num_threads()}")
+    tprint(f"[Fengwu] resolution={RESOLUTION_NAME}, grid={lat_num}x{lon_num}, torch threads: {torch.get_num_threads()}")
     recv_router, recv_vec, send_router, send_vec = mct_init()
     model, mean, std = model_init()
     for x in range(num_cycles):

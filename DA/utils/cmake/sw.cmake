@@ -34,10 +34,10 @@ set (dnn_files
   ../EnDNN/src/module_da_config.F90
   ../EnDNN/src/module_da_coupler.F90
   ../EnDNN/src/module_da_parallel.F90
-  ../LLM/c_model-sw/main.c
-  ../LLM/c_model-sw/model/layers.c
-  ../LLM/c_model-sw/model/utils.c
-  ../LLM/src/module_cnn_coupler.F90
+  ../NN/c_model-sw/main.c
+  ../NN/c_model-sw/model/layers.c
+  ../NN/c_model-sw/model/utils.c
+  ../NN/src/module_nn_coupler.F90
 )
 
 add_library(utils ${utils_files})

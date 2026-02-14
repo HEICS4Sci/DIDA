@@ -27,14 +27,11 @@ def update_ini(ini_path, section, updates):
 
 
 if __name__ == "__main__":
-
     # ===== 基础路径（DIDA test路径）=====
     base_root = "/home/share/zhouyongxiao/DIDA/test/"
     base_root = "/home/thdida_group/zhouyx/data/DIDA/test/"
-    cases = ["collect_vert_16"]
-    cases = ["zzz-repeat"]
-    cases = ["kp-single"]
-    cases = ["io"]
+    cases = ["validate-128-16counts-vert"]
+    cases = ["L1-100km"]
     for case in cases:
         obsstat_end_time = "2018,01,01,06,00"
         use_nc = 0  # binary files
@@ -63,6 +60,7 @@ if __name__ == "__main__":
         )
         # ===== 输出目录 =====
         out_dir = os.path.join("output", case)
+        os.system(f"rm -rf {out_dir}")
         os.makedirs(out_dir, exist_ok=True)
 
         # ===== 保存配置文件 =====

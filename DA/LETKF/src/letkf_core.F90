@@ -15,7 +15,7 @@
 subroutine letkf_core(nanals, nobsl, hxens_in, rdiaginv, dep, rloc, trans, overline_w, inflation_factor, pflag, evd_mat, da_collect_matrix)
   use omp_lib
   use flogger
-  use check_nan
+  use check_nan_mod
 
   implicit none
   integer, intent(in) :: nanals
@@ -52,7 +52,7 @@ subroutine letkf_core(nanals, nobsl, hxens_in, rdiaginv, dep, rloc, trans, overl
   integer :: get_tile
   logical :: use_swevd
 
-    if((nanals.EQ.32).OR.(nanals.EQ.48).OR.(nanals.EQ.64).OR.(nanals.EQ.96).OR.(nanals.EQ.128).OR.(nanals.EQ.192).OR.(nanals.EQ.256).OR.(nanals.EQ.384).OR.(nanals.EQ.512)) then
+  if((nanals.EQ.32).OR.(nanals.EQ.48).OR.(nanals.EQ.64).OR.(nanals.EQ.96).OR.(nanals.EQ.128).OR.(nanals.EQ.192).OR.(nanals.EQ.256).OR.(nanals.EQ.384).OR.(nanals.EQ.512)) then
     liwork = 5*nanals + 3
     lwork = 2*nanals*nanals + 6*nanals + 1
     use_swevd = .TRUE.
@@ -94,7 +94,7 @@ subroutine letkf_core(nanals, nobsl, hxens_in, rdiaginv, dep, rloc, trans, overl
   do nob = 1, nobsl
     rrloc(nob) = rdiaginv(nob)*rloc(nob)
     rrloc(nob) = sqrt(rrloc(nob))! / 15
-    hxens(1:nanals, nob) = hxens_in(1:nanals, nob)*rrloc(nob)
+    hxens(:, nob) = hxens_in(:, nob)*rrloc(nob)
   end do
 #ifdef DIDA_SW
   !$acc END PARALLEL LOOP
@@ -119,10 +119,12 @@ subroutine letkf_core(nanals, nobsl, hxens_in, rdiaginv, dep, rloc, trans, overl
   !call check_nan(work1, nanals, nanals, "work11111")
 
   ! eig decomposition
+  call GPTLstart("da_collect_matrix")
   if (da_collect_matrix) then
     ! just collect
     evd_mat(:, :) = work1(:, :)
   end if
+  call GPTLstop("da_collect_matrix")
 
   if (yb_size == kind(1.d0)) then
     call GPTLstart("dsyevd")
@@ -223,16 +225,16 @@ subroutine letkf_core(nanals, nobsl, hxens_in, rdiaginv, dep, rloc, trans, overl
   acc_tile = get_tile(nobsl, nanals*yb_size)
   !$acc PARALLEL LOOP TILE(acc_tile) COPY(hxens(*, nob)) COPYIN(rrloc(nob),nobsl,nanals,acc_tile)
 #else
-  !!$omp PARALLEL DO
+  !$omp PARALLEL DO
 #endif
   do nob = 1, nobsl
-    hxens(1:nanals, nob) = hxens(1:nanals, nob)*rrloc(nob)
+    hxens(:, nob) = hxens(:, nob)*rrloc(nob)
   end do
 #ifdef DIDA_SW
   !$acc END PARALLEL LOOP
   !$acc SCHEDYIELD
 #else
-  !!$omp END PARALLEL DO
+  !$omp END PARALLEL DO
 #endif
   call GPTLstop("Yb'*R^-1")
 
@@ -285,10 +287,10 @@ subroutine letkf_core(nanals, nobsl, hxens_in, rdiaginv, dep, rloc, trans, overl
   !$acc PARALLEL LOOP TILE(acc_tile) COPYIN(eival(j),eivec(*,j),nanals,acc_tile) COPYOUT(work1(*,j)) LOCAL(rho)
 #endif
   do j = 1, nanals
-    if (real(nanals - 1, 8)/eival(j) < 0) then
-      call log_notice("Division by zero in letkf_core: eival")
-      print *, real(nanals - 1, 8)/eival(j)
-    end if
+    ! if (real(nanals - 1, 8)/eival(j) < 0) then
+    !   call log_notice("Division by zero in letkf_core: eival")
+    !   print *, real(nanals - 1, 8)/eival(j)
+    ! end if
     rho = sqrt(real(nanals - 1, 8)/eival(j))
     do i = 1, nanals
       work1(i, j) = eivec(i, j)*rho

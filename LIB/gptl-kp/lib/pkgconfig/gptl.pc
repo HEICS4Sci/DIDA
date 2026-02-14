@@ -2,8 +2,8 @@ prefix=/home/share/zhouyongxiao/gptl-8.1.1/install
 exec_prefix=${prefix}
 libdir=${exec_prefix}/lib
 includedir=${prefix}/include
-ccompiler=clang
-fcompiler=flang
+ccompiler=mpicc
+fcompiler=mpifort
 
 Name: gptl
 Description: GPTL profiling library

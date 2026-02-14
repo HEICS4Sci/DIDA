@@ -14,15 +14,15 @@ fi
 source ./check.sh
 
 if [[ "$DIDA_PLATFORM" == "x86" ]]; then
-  export CC=mpiicc
-  export CXX=mpiicpc
-  export FC=mpiifort
+  export CC=mpiicx
+  export CXX=mpiicpx
+  export FC=mpiifx
   # export FFLAGS="-assume byterecl -qopenmp"
-  export CFLAGS="-g"
-  export CXXFLAGS="-g"
+  export CFLAGS="-g -O3"
+  export CXXFLAGS="-g -O3"
   # export CFLAGS="-g -traceback -fsanitize=address,undefined,memory -fstack-protector-all -fno-omit-frame-pointer"
   # export CXXFLAGS="-g -traceback -fsanitize=address,undefined,memory -fstack-protector-all -fno-omit-frame-pointer"
-  export FFLAGS="-assume byterecl -qopenmp -g"
+  export FFLAGS="-assume byterecl -qopenmp -g -O3"
   # export FFLAGS="-assume byterecl -qopenmp -g -traceback -check all"
 elif [[ "$DIDA_PLATFORM" == "kp" ]]; then
   export CC=mpicc

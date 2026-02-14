@@ -444,7 +444,7 @@ program minidida
 !         py_size = GlobalSegMap_lsize(DA_PY_MAP, MPI_DA_GROUP)
 !         call AttrVect_init(DA_AV_PY, rList="val", lsize=py_size)
 
-!         call log_notice("DA2CNN map init "//to_str(py_gnum)//" "//to_str(py_start(ij)))
+!         call log_notice("DA2NN map init "//to_str(py_gnum)//" "//to_str(py_start(ij)))
 
 !         nc_size = GlobalSegMap_lsize(NC_MAP, MPI_DA_GROUP)
 !         call AttrVect_init(NC_AV, rList="val", lsize=nc_size)
@@ -464,9 +464,9 @@ program minidida
 !             call Router_init_py(DA_Id + 1, DA_PY_MAP, MPI_DA_GROUP, R_DA2PY)
 !             !in this case only one router
 !             !call Router_init_py(DA_Id+1,DA_PY_MAP,MPI_DA_GROUP,R_PY2DA)
-!             call log_notice("DA2CNN router init "//to_str(R_DA2PY%locsize(1)))
+!             call log_notice("DA2NN router init "//to_str(R_DA2PY%locsize(1)))
 !         else if (.not. ai_share_process) then
-!             call Router_init_py(CNN_Id, DA_PY_MAP, MPI_DA_GROUP, R_DA2PY)
+!             call Router_init_py(NN_Id, DA_PY_MAP, MPI_DA_GROUP, R_DA2PY)
 !         end if
 
 !         allocate (bin_start(yed - yst + 1))

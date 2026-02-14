@@ -41,13 +41,13 @@ module coupler_config
 
   !coupler constant
   integer :: DEFAULT_Id = 0
-  integer :: DA_Id = 2 ! now we use DA_Id=1
+  integer :: DA_Id = 1 ! now we use DA_Id=1
+  integer :: NN_Id = 2 ! now we use NN_Id=2
   integer :: ATM_Id = 1
-  integer :: CNN_Id = 3 ! now we use CNN_Id=2
   integer :: DEFAULT_Color = 9998
   integer :: ATM_Color = 9999
   integer :: DA_Color = 10000
-  integer :: CNN_Color = 10001
+  integer :: NN_Color = 10001
 
   integer, dimension(:), allocatable  :: atm_subid
   type(super_node) :: snode
@@ -70,7 +70,7 @@ module coupler_config
   character(30)   :: vert_coord_scheme    = 'hybrid'
   character(30)   :: vert_coord_template  = 'N/A'
 
-  integer :: wr_checkpoint = 0
+  logical :: checkpoint_enabled = .false.
   integer :: checkpoint_freq = 0
   character(256) :: checkpoint_path
   integer :: double_checkpoint = 0
@@ -115,7 +115,7 @@ module coupler_config
     atm_mpas_sceneid      , &
     init_root_path        , &
     obs_root_path        , &
-    wr_checkpoint         , &
+    checkpoint_enabled         , &
     checkpoint_freq       , &
     checkpoint_path       , &
     double_checkpoint     , &
