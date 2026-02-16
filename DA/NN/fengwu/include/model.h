@@ -157,7 +157,8 @@ typedef struct {
     // 内存和并行
     MemoryAllocator* allocator;
     ThreadPool* thread_pool;
-    
+    int32_t numa_node;        // 本进程使用的 NUMA 节点（与 MPI rank 对应，数据就近分配）
+
     // 模型配置
     int32_t img_size[2];      // [H, W]
     int32_t patch_size[2];    // [H, W]
@@ -181,7 +182,7 @@ typedef struct {
 // ==================== 模型接口 ====================
 
 // 模型创建和销毁
-FengWuModel* model_create(const char* config_file, MemoryAllocator* allocator, ThreadPool* pool);
+FengWuModel* model_create(const char* config_file, MemoryAllocator* allocator, ThreadPool* pool, int32_t numa_node);
 void model_destroy(FengWuModel* model);
 
 // 加载归一化参数 (mean和std)

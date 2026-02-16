@@ -427,14 +427,15 @@ static void load_model_config(const char* config_file, FengWuModel* model) {
 }
 
 // 模型创建 - 完整实现
-FengWuModel* model_create(const char* config_file, MemoryAllocator* allocator, ThreadPool* pool) {
+FengWuModel* model_create(const char* config_file, MemoryAllocator* allocator, ThreadPool* pool, int32_t numa_node) {
     FengWuModel* model = (FengWuModel*)malloc(sizeof(FengWuModel));
     if (!model) return NULL;
-    
+
     memset(model, 0, sizeof(FengWuModel));
-    
+
     model->allocator = allocator;
     model->thread_pool = pool;
+    model->numa_node = numa_node;
     
     // 从配置文件读取模型参数
     load_model_config(config_file, model);
@@ -2203,7 +2204,7 @@ void model_forward(FengWuModel* model, const Tensor* input, Tensor* output) {
     // 创建操作上下文 - 每次调用都使用全新的上下文
     OpContext ctx = {
         .num_threads = model->thread_pool->config.num_threads,
-        .numa_node = 0,
+        .numa_node = model->numa_node,
         .workspace = NULL,
         .workspace_size = 0
     };
@@ -4103,7 +4104,7 @@ int model_multi_step_predict(FengWuModel* model, const Tensor* input, Tensor** o
     // 创建操作上下文
     OpContext ctx = {
         .num_threads = model->thread_pool->config.num_threads,
-        .numa_node = 0,
+        .numa_node = model->numa_node,
         .workspace = NULL,
         .workspace_size = 0
     };

@@ -75,8 +75,19 @@ int fengwu_init(const char* config_file, const char* checkpoint_path,
 #endif
 
     printf("Initializing memory allocator and thread pool...\n");
+
+    /* 从环境变量读取 MPI rank，使本进程数据分配在与计算核同一 NUMA（rank % numa_nodes） */
+    int mpi_rank = 0;
+    const char* rank_env = getenv("OMPI_COMM_WORLD_RANK");
+    if (!rank_env) rank_env = getenv("PMI_RANK");
+    if (!rank_env) rank_env = getenv("MPI_LOCALRANKID");
+    if (rank_env) mpi_rank = atoi(rank_env);
+    if (mpi_rank < 0) mpi_rank = 0;
+
+    int my_numa_node = 0;
 #if defined(ARCH_X86)
     int numa_nodes = 8;
+    my_numa_node = mpi_rank % numa_nodes;
     size_t ddr_per_numa = 32ULL * 1024 * 1024 * 1024;
     MemoryConfig mem_config = {
         .ddr_pool_size = numa_nodes * ddr_per_numa,
@@ -92,14 +103,16 @@ int fengwu_init(const char* config_file, const char* checkpoint_path,
         .enable_nested = 0
     };
 #elif defined(ARCH_920F)
+    int numa_nodes = 16;
+    my_numa_node = mpi_rank % numa_nodes;
     MemoryConfig mem_config = {
         .ddr_pool_size = 64ULL * 1024 * 1024 * 1024,
         .hbm_pool_size = 0,
-        .numa_nodes = 16
+        .numa_nodes = numa_nodes
     };
     ParallelConfig par_config = {
         .num_threads = omp_get_max_threads(),
-        .num_numa_nodes = 16,
+        .num_numa_nodes = numa_nodes,
         .threads_per_numa = omp_get_max_threads(),
         .enable_nested = 0
     };
@@ -138,7 +151,7 @@ int fengwu_init(const char* config_file, const char* checkpoint_path,
 #endif
 
     printf("Creating model from config...\n");
-    g_state.model = model_create(config_file, g_state.allocator, g_state.thread_pool);
+    g_state.model = model_create(config_file, g_state.allocator, g_state.thread_pool, my_numa_node);
     if (!g_state.model) {
         fprintf(stderr, "ERROR: Failed to create model\n");
         thread_pool_destroy(g_state.thread_pool);
@@ -182,7 +195,8 @@ int fengwu_init(const char* config_file, const char* checkpoint_path,
     g_state.initialized = 1;
     printf("FengWu initialized successfully\n");
     printf("  Image size: [%d, %d]\n", g_state.model->img_size[0], g_state.model->img_size[1]);
-    printf("  Input channels: %d, Output channels: %d\n\n", g_state.model->in_channels, g_state.model->out_channels);
+    printf("  Input channels: %d, Output channels: %d\n", g_state.model->in_channels, g_state.model->out_channels);
+    printf("  NUMA node (data): %d (MPI rank %% numa_nodes)\n\n", g_state.model->numa_node);
     return 0;
 }
 
