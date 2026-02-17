@@ -147,7 +147,7 @@ contains
     end do
 
     if (.not. ai_use_python .and. .not. ai_share_process) then
-      do i = 0, svr_ensemble
+      do i = 0, svr_ensemble - 1
         color(da_stride + i) = NN_Color
         snode_color(da_stride + i) = 0
         atm_gcolor(da_stride + i) = NN_Color

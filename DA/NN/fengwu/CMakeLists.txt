@@ -5,6 +5,13 @@ project(fengwu C)
 
 set(CMAKE_C_STANDARD 11)
 
+# Verbose logging: -DFENGWU_VERBOSE=ON or add_compile_definitions(FENGWU_VERBOSE)
+option(FENGWU_VERBOSE "Enable FengWu verbose (stdout) logging" OFF)
+if(FENGWU_VERBOSE)
+  add_compile_definitions(FENGWU_VERBOSE)
+  message(STATUS "FengWu: verbose logging enabled")
+endif()
+
 # Map DIDA platform to FengWu architecture
 if(DIDA_PLATFORM STREQUAL "sw")
   set(FENGWU_ARCH "SW")

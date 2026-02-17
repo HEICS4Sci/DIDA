@@ -23,6 +23,12 @@ module fengwu_fortran
       integer(c_int), value :: in_channels, height, width
     end function fengwu_apply_input_normalization
 
+    integer(c_int) function fengwu_apply_output_denormalization(data, out_channels, height, width) bind(c, name="fengwu_apply_output_denormalization")
+      use iso_c_binding
+      type(c_ptr), value :: data
+      integer(c_int), value :: out_channels, height, width
+    end function fengwu_apply_output_denormalization
+
     integer(c_int) function fengwu_get_model_info(in_channels, out_channels, height, width) bind(c, name="fengwu_get_model_info")
       use iso_c_binding
       integer(c_int), intent(out) :: in_channels, out_channels, height, width

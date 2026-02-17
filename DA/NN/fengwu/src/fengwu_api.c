@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "fengwu_api.h"
+#include "fengwu_verbose.h"
 #include "model.h"
 #include "tensor.h"
 #include "memory.h"
@@ -67,14 +68,14 @@ int fengwu_init(const char* config_file, const char* checkpoint_path,
     }
 
 #if defined(ARCH_SW) && defined(__sw_64__)
-    printf("Initializing CRTS runtime system...\n");
+    FENGWU_LOG("Initializing CRTS runtime system...\n");
     CRTS_init();
-    printf("Initializing SWDNN library...\n");
+    FENGWU_LOG("Initializing SWDNN library...\n");
     SWDNN_INIT();
-    printf("CRTS/SWDNN initialized\n\n");
+    FENGWU_LOG("CRTS/SWDNN initialized\n\n");
 #endif
 
-    printf("Initializing memory allocator and thread pool...\n");
+    FENGWU_LOG("Initializing memory allocator and thread pool...\n");
 
     /* 从环境变量读取 MPI rank，使本进程数据分配在与计算核同一 NUMA（rank % numa_nodes） */
     int mpi_rank = 0;
@@ -150,7 +151,7 @@ int fengwu_init(const char* config_file, const char* checkpoint_path,
     op_onednn_warmup_layernorm();
 #endif
 
-    printf("Creating model from config...\n");
+    FENGWU_LOG("Creating model from config...\n");
     g_state.model = model_create(config_file, g_state.allocator, g_state.thread_pool, my_numa_node);
     if (!g_state.model) {
         fprintf(stderr, "ERROR: Failed to create model\n");
@@ -161,7 +162,7 @@ int fengwu_init(const char* config_file, const char* checkpoint_path,
         return -1;
     }
 
-    printf("Loading model weights...\n");
+    FENGWU_LOG("Loading model weights...\n");
     if (model_load_weights(g_state.model, checkpoint_path) != 0) {
         fprintf(stderr, "ERROR: Failed to load weights\n");
         model_destroy(g_state.model);
@@ -173,7 +174,7 @@ int fengwu_init(const char* config_file, const char* checkpoint_path,
         return -1;
     }
 
-    printf("Loading normalization parameters...\n");
+    FENGWU_LOG("Loading normalization parameters...\n");
     if (mean_file && std_file) {
         if (model_load_normalization(g_state.model, mean_file, std_file) != 0) {
             fprintf(stderr, "ERROR: Failed to load normalization parameters\n");
@@ -193,10 +194,10 @@ int fengwu_init(const char* config_file, const char* checkpoint_path,
     }
 
     g_state.initialized = 1;
-    printf("FengWu initialized successfully\n");
-    printf("  Image size: [%d, %d]\n", g_state.model->img_size[0], g_state.model->img_size[1]);
-    printf("  Input channels: %d, Output channels: %d\n", g_state.model->in_channels, g_state.model->out_channels);
-    printf("  NUMA node (data): %d (MPI rank %% numa_nodes)\n\n", g_state.model->numa_node);
+    FENGWU_LOG("FengWu initialized successfully\n");
+    FENGWU_LOG("  Image size: [%d, %d]\n", g_state.model->img_size[0], g_state.model->img_size[1]);
+    FENGWU_LOG("  Input channels: %d, Output channels: %d\n", g_state.model->in_channels, g_state.model->out_channels);
+    FENGWU_LOG("  NUMA node (data): %d (MPI rank %% numa_nodes)\n\n", g_state.model->numa_node);
     return 0;
 }
 
@@ -297,6 +298,31 @@ int fengwu_apply_input_normalization(float* data, int in_channels, int height, i
     return 0;
 }
 
+int fengwu_apply_output_denormalization(float* data, int out_channels, int height, int width) {
+    if (!g_state.initialized || !g_state.model) {
+        fprintf(stderr, "ERROR: FengWu not initialized\n");
+        return -1;
+    }
+    int max_ch = g_state.model->in_channels; /* mean/std length */
+    if (out_channels <= 0 || out_channels > max_ch ||
+        height != g_state.model->img_size[0] || width != g_state.model->img_size[1]) {
+        fprintf(stderr, "ERROR: Invalid shape for output denormalization (out_channels=%d max=%d)\n",
+                out_channels, max_ch);
+        return -1;
+    }
+    const float* mean = g_state.model->mean;
+    const float* std = g_state.model->std;
+    int64_t spatial = (int64_t)height * width;
+    for (int c = 0; c < out_channels; c++) {
+        float m = mean[c];
+        float s = std[c];
+        if (s == 0.0f) s = 1.0f;
+        for (int64_t i = 0; i < spatial; i++)
+            data[c * spatial + i] = data[c * spatial + i] * s + m;
+    }
+    return 0;
+}
+
 int fengwu_get_model_info(int* in_channels, int* out_channels, int* height, int* width) {
     if (!g_state.initialized || !g_state.model) {
         return -1;
@@ -312,7 +338,7 @@ void fengwu_finalize(void) {
     if (!g_state.initialized) {
         return;
     }
-    printf("Cleaning up FengWu resources...\n");
+    FENGWU_LOG("Cleaning up FengWu resources...\n");
     if (g_state.model) {
         model_destroy(g_state.model);
         g_state.model = NULL;
@@ -327,11 +353,11 @@ void fengwu_finalize(void) {
     }
 
 #if defined(ARCH_SW) && defined(__sw_64__)
-    printf("Shutting down athread environment...\n");
+    FENGWU_LOG("Shutting down athread environment...\n");
     athread_halt();
-    printf("Athread halted\n");
+    FENGWU_LOG("Athread halted\n");
 #endif
 
     g_state.initialized = 0;
-    printf("FengWu finalized\n");
+    FENGWU_LOG("FengWu finalized\n");
 }

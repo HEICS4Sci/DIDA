@@ -1,4 +1,5 @@
 #include "model.h"
+#include "fengwu_verbose.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -260,7 +261,7 @@ static void load_model_config(const char* config_file, FengWuModel* model) {
     model->lg_window_mode = 0;  // 0: fixed, 1: dynamic
     
     if (!config_file) {
-        printf("No config file provided, using default values\n");
+        FENGWU_LOG("No config file provided, using default values\n");
         return;
     }
     
@@ -445,7 +446,7 @@ FengWuModel* model_create(const char* config_file, MemoryAllocator* allocator, T
     model->std = (float*)malloc(model->in_channels * sizeof(float));
     
     if (!model->mean || !model->std) {
-        printf("Failed to allocate mean/std arrays\n");
+        FENGWU_LOG("Failed to allocate mean/std arrays\n");
         model_destroy(model);
         return NULL;
     }
@@ -492,7 +493,7 @@ FengWuModel* model_create(const char* config_file, MemoryAllocator* allocator, T
     // 分配encoder layers
     model->encoder.layers = (TransformerEncoderLayer*)calloc(model->encoder.num_layers, sizeof(TransformerEncoderLayer));
     if (!model->encoder.layers) {
-        printf("Failed to allocate encoder layers\n");
+        FENGWU_LOG("Failed to allocate encoder layers\n");
         model_destroy(model);
         return NULL;
     }
@@ -577,7 +578,7 @@ FengWuModel* model_create(const char* config_file, MemoryAllocator* allocator, T
         
         layer->blocks = (WindowAttnBlock*)calloc(layer->depth, sizeof(WindowAttnBlock));
         if (!layer->blocks) {
-            printf("Failed to allocate encoder blocks for layer %d\n", i);
+            FENGWU_LOG("Failed to allocate encoder blocks for layer %d\n", i);
             model_destroy(model);
             return NULL;
         }
@@ -698,7 +699,7 @@ FengWuModel* model_create(const char* config_file, MemoryAllocator* allocator, T
     // 分配lg_net layers
     model->lg_net.layers = (WindowAttnBlock*)calloc(model->lg_net.num_layers, sizeof(WindowAttnBlock));
     if (!model->lg_net.layers) {
-        printf("Failed to allocate lg_net layers\n");
+        FENGWU_LOG("Failed to allocate lg_net layers\n");
         model_destroy(model);
         return NULL;
     }
@@ -900,7 +901,7 @@ FengWuModel* model_create(const char* config_file, MemoryAllocator* allocator, T
     // 分配decoder layers
     model->decoder.layers = (TransformerDecoderLayer*)calloc(model->decoder.num_layers, sizeof(TransformerDecoderLayer));
     if (!model->decoder.layers) {
-        printf("Failed to allocate decoder layers\n");
+        FENGWU_LOG("Failed to allocate decoder layers\n");
         model_destroy(model);
         return NULL;
     }
@@ -916,7 +917,7 @@ FengWuModel* model_create(const char* config_file, MemoryAllocator* allocator, T
         layer->depth = 2;  // Each stage has 2 blocks
         layer->blocks = (WindowAttnBlock*)calloc(total_blocks_per_decoder, sizeof(WindowAttnBlock));
         if (!layer->blocks) {
-            printf("Failed to allocate decoder blocks for layer %d\n", i);
+            FENGWU_LOG("Failed to allocate decoder blocks for layer %d\n", i);
             model_destroy(model);
             return NULL;
         }
@@ -1160,7 +1161,7 @@ FengWuModel* model_create(const char* config_file, MemoryAllocator* allocator, T
     model->decoder.final_proj_weights = (Tensor**)calloc(model->decoder.num_outputs, sizeof(Tensor*));
     model->decoder.final_proj_biases = (Tensor**)calloc(model->decoder.num_outputs, sizeof(Tensor*));
     if (!model->decoder.final_proj_weights || !model->decoder.final_proj_biases) {
-        printf("Failed to allocate final_proj_weights/biases\n");
+        FENGWU_LOG("Failed to allocate final_proj_weights/biases\n");
         model_destroy(model);
         return NULL;
     }
@@ -1479,7 +1480,7 @@ static int assign_weight_to_model(FengWuModel* model, const char* name, Tensor* 
                                 block->relative_position_bias_table = tensor;
                             } else {
                                 // 大小不匹配，保留初始化的tensor
-                                printf("WARNING: encoder[%d].layer[%d].block[%d] bias_table size mismatch! "
+                                FENGWU_LOG("WARNING: encoder[%d].layer[%d].block[%d] bias_table size mismatch! "
                                        "Expected %ld, got %ld. Keeping initialized tensor.\n",
                                        idx1, idx2, global_block_idx, expected_size, loaded_size);
                                 tensor_destroy(tensor);
@@ -1581,7 +1582,7 @@ static int assign_weight_to_model(FengWuModel* model, const char* name, Tensor* 
         // 验证权重shape: [out_features, in_features]
         if (tensor->shape[0] == expected_out && tensor->shape[1] == expected_in) {
             model->encoder.proj_weight = tensor;
-            //printf("Loaded enc.proj.weight: [%ld, %ld]\n", tensor->shape[0], tensor->shape[1]);
+            //FENGWU_LOG("Loaded enc.proj.weight: [%ld, %ld]\n", tensor->shape[0], tensor->shape[1]);
             return 1;
         } else {
             fprintf(stderr, "WARNING: enc.proj.weight shape mismatch!\n");
@@ -1598,7 +1599,7 @@ static int assign_weight_to_model(FengWuModel* model, const char* name, Tensor* 
         
         if (tensor->shape[0] == expected_out) {
             model->encoder.proj_bias = tensor;
-            //printf("Loaded enc.proj.bias: [%ld]\n", tensor->shape[0]);
+            //FENGWU_LOG("Loaded enc.proj.bias: [%ld]\n", tensor->shape[0]);
             return 1;
         } else {
             fprintf(stderr, "WARNING: enc.proj.bias shape mismatch!\n");
@@ -1949,7 +1950,7 @@ static int assign_weight_to_model(FengWuModel* model, const char* name, Tensor* 
                                 block->relative_position_bias_table = tensor;
                             } else {
                                 // 大小不匹配，保留初始化的tensor
-                                printf("WARNING: decoder[%d].layer_up[%d].block[%d] bias_table size mismatch! "
+                                FENGWU_LOG("WARNING: decoder[%d].layer_up[%d].block[%d] bias_table size mismatch! "
                                        "Expected %ld, got %ld. Keeping initialized tensor.\n",
                                        idx1, idx2, global_block_idx, expected_size, loaded_size);
                                 tensor_destroy(tensor);
@@ -2086,7 +2087,7 @@ int model_load_weights(FengWuModel* model, const char* checkpoint_path) {
     // 1. 打开checkpoint文件
     FILE* fp = fopen(checkpoint_path, "rb");
     if (!fp) {
-        printf("Failed to open checkpoint file: %s\n", checkpoint_path);
+        FENGWU_LOG("Failed to open checkpoint file: %s\n", checkpoint_path);
         return -1;
     }
     
@@ -2101,7 +2102,7 @@ int model_load_weights(FengWuModel* model, const char* checkpoint_path) {
     if (fread(&magic_number, sizeof(uint32_t), 1, fp) != 1 ||
         fread(&version, sizeof(uint32_t), 1, fp) != 1 ||
         fread(&num_tensors, sizeof(uint32_t), 1, fp) != 1) {
-        printf("Failed to read checkpoint header\n");
+        FENGWU_LOG("Failed to read checkpoint header\n");
         fclose(fp);
         return -1;
     }
@@ -2111,7 +2112,7 @@ int model_load_weights(FengWuModel* model, const char* checkpoint_path) {
         // 读取tensor名称长度
         uint32_t name_len;
         if (fread(&name_len, sizeof(uint32_t), 1, fp) != 1) {
-            printf("Failed to read tensor name length\n");
+            FENGWU_LOG("Failed to read tensor name length\n");
             fclose(fp);
             return -1;
         }
@@ -2119,7 +2120,7 @@ int model_load_weights(FengWuModel* model, const char* checkpoint_path) {
         // 读取tensor名称
         char* tensor_name = (char*)malloc(name_len + 1);
         if (fread(tensor_name, 1, name_len, fp) != name_len) {
-            printf("Failed to read tensor name\n");
+            FENGWU_LOG("Failed to read tensor name\n");
             free(tensor_name);
             fclose(fp);
             return -1;
@@ -2129,7 +2130,7 @@ int model_load_weights(FengWuModel* model, const char* checkpoint_path) {
         // 读取tensor shape
         uint32_t ndim;
         if (fread(&ndim, sizeof(uint32_t), 1, fp) != 1) {
-            printf("Failed to read tensor ndim\n");
+            FENGWU_LOG("Failed to read tensor ndim\n");
             free(tensor_name);
             fclose(fp);
             return -1;
@@ -2137,7 +2138,7 @@ int model_load_weights(FengWuModel* model, const char* checkpoint_path) {
         
         int64_t* shape = (int64_t*)malloc(ndim * sizeof(int64_t));
         if (fread(shape, sizeof(int64_t), ndim, fp) != ndim) {
-            printf("Failed to read tensor shape\n");
+            FENGWU_LOG("Failed to read tensor shape\n");
             free(tensor_name);
             free(shape);
             fclose(fp);
@@ -2153,7 +2154,7 @@ int model_load_weights(FengWuModel* model, const char* checkpoint_path) {
         // 读取tensor数据类型
         uint32_t dtype;
         if (fread(&dtype, sizeof(uint32_t), 1, fp) != 1) {
-            printf("Failed to read tensor dtype\n");
+            FENGWU_LOG("Failed to read tensor dtype\n");
             free(tensor_name);
             free(shape);
             fclose(fp);
@@ -2163,7 +2164,7 @@ int model_load_weights(FengWuModel* model, const char* checkpoint_path) {
         // 创建tensor并读取数据
         Tensor* tensor = tensor_create(shape, ndim, (DataType)dtype, 0);
         if (!tensor) {
-            printf("Failed to create tensor: %s\n", tensor_name);
+            FENGWU_LOG("Failed to create tensor: %s\n", tensor_name);
             free(tensor_name);
             free(shape);
             fclose(fp);
@@ -2174,7 +2175,7 @@ int model_load_weights(FengWuModel* model, const char* checkpoint_path) {
         size_t elem_size = tensor_element_size((DataType)dtype);
         size_t data_size = (elem_size > 0) ? (tensor_size * elem_size) : (tensor_size * sizeof(float));
         if (fread(tensor->data, 1, data_size, fp) != data_size) {
-            printf("Failed to read tensor data: %s\n", tensor_name);
+            FENGWU_LOG("Failed to read tensor data: %s\n", tensor_name);
             tensor_destroy(tensor);
             free(tensor_name);
             free(shape);
@@ -2198,7 +2199,7 @@ int model_load_weights(FengWuModel* model, const char* checkpoint_path) {
 }
 
 void model_forward(FengWuModel* model, const Tensor* input, Tensor* output) {
-    printf("=== Model Forward Pass ===\n");
+    FENGWU_LOG("=== Model Forward Pass ===\n");
     fflush(stdout);
     
     // 创建操作上下文 - 每次调用都使用全新的上下文
@@ -2221,7 +2222,7 @@ void model_forward(FengWuModel* model, const Tensor* input, Tensor* output) {
     int64_t encoder_out_shape[] = {1, enc_H, enc_W, 1152};  // encoder输出1152通道，必须与encoder_forward写入一致
     Tensor* encoder_out = tensor_create(encoder_out_shape, 4, DTYPE_FP32, 0);
     if (!encoder_out) {
-        printf("Failed to create encoder output tensor\n");
+        FENGWU_LOG("Failed to create encoder output tensor\n");
         return;
     }
     
@@ -2229,7 +2230,7 @@ void model_forward(FengWuModel* model, const Tensor* input, Tensor* output) {
     // 每个 encoder 有 num_enc_stages 个 skip connections
     Tensor*** skip_connections = (Tensor***)malloc(6 * sizeof(Tensor**));
     if (!skip_connections) {
-        printf("Failed to allocate skip connections\n");
+        FENGWU_LOG("Failed to allocate skip connections\n");
         tensor_destroy(encoder_out);
         return;
     }
@@ -2243,7 +2244,7 @@ void model_forward(FengWuModel* model, const Tensor* input, Tensor* output) {
         }
     }
     
-    printf("Running encoder...\n");
+    FENGWU_LOG("Running encoder...\n");
     fflush(stdout);
     encoder_forward(&model->encoder, input, encoder_out, skip_connections, &ctx);
     fflush(stdout);
@@ -2252,7 +2253,7 @@ void model_forward(FengWuModel* model, const Tensor* input, Tensor* output) {
     // 输入输出shape相同: [B, H/4, W/4, 1152]
     Tensor* lg_out = tensor_create(encoder_out->shape, encoder_out->ndim, DTYPE_FP32, 0);
     if (!lg_out) {
-        printf("Failed to create LG net output tensor\n");
+        FENGWU_LOG("Failed to create LG net output tensor\n");
         tensor_destroy(encoder_out);
         // 清理skip_connections
         int32_t num_encoders = 6;
@@ -2268,10 +2269,10 @@ void model_forward(FengWuModel* model, const Tensor* input, Tensor* output) {
         return;
     }
     
-    printf("Running LG Net...\n");
+    FENGWU_LOG("Running LG Net...\n");
     fflush(stdout);
     lg_net_forward(&model->lg_net, encoder_out, lg_out, &ctx);
-    printf("LG Net output shape: [%ld, %ld, %ld, %ld]\n",
+    FENGWU_LOG("LG Net output shape: [%ld, %ld, %ld, %ld]\n",
            lg_out->shape[0], lg_out->shape[1], 
            lg_out->shape[2], lg_out->shape[3]);
     
@@ -2317,22 +2318,22 @@ void model_forward(FengWuModel* model, const Tensor* input, Tensor* output) {
         int64_t max_w = (max_pos / C) % W;
         int64_t max_c = max_pos % C;
         
-        printf("LG_NET OUTPUT: mean=%.6f, std=%.6f, min=%.6f, max=%.6f\n",
+        FENGWU_LOG("LG_NET OUTPUT: mean=%.6f, std=%.6f, min=%.6f, max=%.6f\n",
                lg_mean, lg_std, lg_min, lg_max);
-        printf("Min position: (%ld, %ld, %ld, %ld), value: %.6f\n",
+        FENGWU_LOG("Min position: (%ld, %ld, %ld, %ld), value: %.6f\n",
                min_b, min_h, min_w, min_c, lg_min);
-        printf("Max position: (%ld, %ld, %ld, %ld), value: %.6f\n",
+        FENGWU_LOG("Max position: (%ld, %ld, %ld, %ld), value: %.6f\n",
                max_b, max_h, max_w, max_c, lg_max);
     }
     fflush(stdout);
     
     // 3. Decoder前向
-    printf("Running decoder...\n");
+    FENGWU_LOG("Running decoder...\n");
     fflush(stdout);
     decoder_forward(&model->decoder, lg_out, skip_connections, output, model->num_enc_stages,
                    model->decoder_kernel_size[0], model->decoder_kernel_size[1],
                    model->decoder_stride[0], model->decoder_stride[1], &ctx);
-    printf("Decoder output shape: [%ld, %ld, %ld, %ld]\n",
+    FENGWU_LOG("Decoder output shape: [%ld, %ld, %ld, %ld]\n",
            output->shape[0], output->shape[1], 
            output->shape[2], output->shape[3]);
     fflush(stdout);
@@ -2353,7 +2354,7 @@ void model_forward(FengWuModel* model, const Tensor* input, Tensor* output) {
     }
     free(skip_connections);
     
-    printf("=== Forward Pass Complete ===\n\n");
+    FENGWU_LOG("=== Forward Pass Complete ===\n\n");
     fflush(stdout);
 }
 
@@ -2711,10 +2712,10 @@ void encoder_forward(const EncoderNet* encoder, const Tensor* input,
             encoder->proj_bias->shape[0] == proj_out_features) {
             proj_weights_valid = 1;
         } else {
-            printf("WARNING: Projection weights shape mismatch!\n");
-            printf("  Expected: weight=[%ld, %ld], bias=[%ld]\n", 
+            FENGWU_LOG("WARNING: Projection weights shape mismatch!\n");
+            FENGWU_LOG("  Expected: weight=[%ld, %ld], bias=[%ld]\n", 
                    proj_out_features, proj_in_features, proj_out_features);
-            printf("  Got: weight=[%ld, %ld], bias=[%ld]\n",
+            FENGWU_LOG("  Got: weight=[%ld, %ld], bias=[%ld]\n",
                    encoder->proj_weight->shape[0], encoder->proj_weight->shape[1],
                    encoder->proj_bias->shape[0]);
         }
@@ -2809,12 +2810,12 @@ void encoder_forward(const EncoderNet* encoder, const Tensor* input,
         int64_t max_w = (max_idx % (out_W * out_C)) / out_C;
         int64_t max_c = max_idx % out_C;
         
-        printf("Encoder output shape: [%ld, %ld, %ld, %ld]\n", out_B, out_H, out_W, out_C);
-        printf("ENCODER OUTPUT: mean=%.6f, std=%.6f, min=%.6f, max=%.6f\n",
+        FENGWU_LOG("Encoder output shape: [%ld, %ld, %ld, %ld]\n", out_B, out_H, out_W, out_C);
+        FENGWU_LOG("ENCODER OUTPUT: mean=%.6f, std=%.6f, min=%.6f, max=%.6f\n",
                enc_mean, enc_std, enc_min, enc_max);
-        printf("ENCODER OUTPUT MIN position (b,h,w,c): (%ld, %ld, %ld, %ld), value=%.6f\n",
+        FENGWU_LOG("ENCODER OUTPUT MIN position (b,h,w,c): (%ld, %ld, %ld, %ld), value=%.6f\n",
                min_b, min_h, min_w, min_c, enc_min);
-        printf("ENCODER OUTPUT MAX position (b,h,w,c): (%ld, %ld, %ld, %ld), value=%.6f\n",
+        FENGWU_LOG("ENCODER OUTPUT MAX position (b,h,w,c): (%ld, %ld, %ld, %ld), value=%.6f\n",
                max_b, max_h, max_w, max_c, enc_max);
     }
     
@@ -2827,7 +2828,7 @@ void encoder_forward(const EncoderNet* encoder, const Tensor* input,
     free(encoder_outputs);
     free(input_splits);
     
-    printf("DEBUG: encoder_forward completed\n");
+    FENGWU_LOG("DEBUG: encoder_forward completed\n");
 }
 
 void lg_net_forward(const LGNet* net, const Tensor* input, Tensor* output, OpContext* ctx) {
@@ -3048,7 +3049,7 @@ void decoder_forward(const DecoderNet* decoder, const Tensor* input,
         
         // 检查skip_connections[i][skip_idx_0]是否存在
         if (!skip_connections[i] || !skip_connections[i][skip_idx_0]) {
-            printf("ERROR: Decoder %d - skip_connections[%d] is NULL\n", i, skip_idx_0);
+            FENGWU_LOG("ERROR: Decoder %d - skip_connections[%d] is NULL\n", i, skip_idx_0);
             fflush(stdout);
             continue;
         }
@@ -3061,7 +3062,7 @@ void decoder_forward(const DecoderNet* decoder, const Tensor* input,
         
         // 验证权重维度是否匹配
         if (decoder->layers[i].concat_linear_weight[0]->shape[0] != concat_in_dim_0) {
-            printf("WARNING: Decoder %d Stage 0 - weight input dim %ld != expected concat dim %ld\n", 
+            FENGWU_LOG("WARNING: Decoder %d Stage 0 - weight input dim %ld != expected concat dim %ld\n", 
                    i, decoder->layers[i].concat_linear_weight[0]->shape[0], concat_in_dim_0);
         }
         
@@ -3071,7 +3072,7 @@ void decoder_forward(const DecoderNet* decoder, const Tensor* input,
         Tensor* reduced_0 = tensor_create(reduced_shape_0, 4, DTYPE_FP32, ctx->numa_node);
         
         if (!reduced_0) {
-            printf("ERROR: Failed to create reduced_0 for decoder %d\n", i);
+            FENGWU_LOG("ERROR: Failed to create reduced_0 for decoder %d\n", i);
             fflush(stdout);
             continue;
         }
@@ -3082,7 +3083,7 @@ void decoder_forward(const DecoderNet* decoder, const Tensor* input,
         Tensor* concat_0 = tensor_create(concat_shape_0, 4, DTYPE_FP32, ctx->numa_node);
         
         if (!concat_0) {
-            printf("ERROR: Failed to create concat_0 for decoder %d\n", i);
+            FENGWU_LOG("ERROR: Failed to create concat_0 for decoder %d\n", i);
             fflush(stdout);
             tensor_destroy(reduced_0);
             continue;
@@ -3187,7 +3188,7 @@ void decoder_forward(const DecoderNet* decoder, const Tensor* input,
             int64_t w_in = decoder->layers[i].concat_linear_weight[1]->shape[0];
             int64_t w_out = decoder->layers[i].concat_linear_weight[1]->shape[1];
             if (w_in != concat_in_dim_1) {
-                printf("WARNING: Decoder %d Stage 1 - weight input dim %ld != expected concat dim %ld, skipping stage 1\n",
+                FENGWU_LOG("WARNING: Decoder %d Stage 1 - weight input dim %ld != expected concat dim %ld, skipping stage 1\n",
                        i, w_in, concat_in_dim_1);
                 current_1 = expanded_0;
                 goto skip_stage_1;
@@ -3200,7 +3201,7 @@ void decoder_forward(const DecoderNet* decoder, const Tensor* input,
         concat_1 = tensor_create(concat_shape_1, 4, DTYPE_FP32, ctx->numa_node);
         
         if (!concat_1 || !concat_1->data) {
-            printf("ERROR: Failed to create concat_1 tensor!\n");
+            FENGWU_LOG("ERROR: Failed to create concat_1 tensor!\n");
             fflush(stdout);
             current_1 = expanded_0;
             goto skip_stage_1;
@@ -3222,7 +3223,7 @@ void decoder_forward(const DecoderNet* decoder, const Tensor* input,
         reduced_1 = tensor_create(reduced_shape_1, 4, DTYPE_FP32, ctx->numa_node);
         
         if (!reduced_1 || !reduced_1->data) {
-            printf("ERROR: Failed to create reduced_1 tensor!\n");
+            FENGWU_LOG("ERROR: Failed to create reduced_1 tensor!\n");
             fflush(stdout);
             tensor_destroy(concat_1);
             current_1 = expanded_0;
@@ -3274,7 +3275,7 @@ void decoder_forward(const DecoderNet* decoder, const Tensor* input,
         for (int j = 0; j < 2; j++) {  // 后2个blocks (blocks[2]和blocks[3])
             Tensor* layer_out = tensor_create(current_1->shape, current_1->ndim, DTYPE_FP32, ctx->numa_node);
             if (!layer_out || !layer_out->data) {
-                printf("ERROR: Failed to create layer_out in stage 1 block %d!\n", j);
+                FENGWU_LOG("ERROR: Failed to create layer_out in stage 1 block %d!\n", j);
                 fflush(stdout);
                 break;
             }
@@ -3298,7 +3299,7 @@ void decoder_forward(const DecoderNet* decoder, const Tensor* input,
             expanded_1 = tensor_create(expanded_shape_1, 4, DTYPE_FP32, ctx->numa_node);
             
             if (!expanded_1 || !expanded_1->data) {
-                printf("ERROR: Failed to create expanded_1 tensor for Stage 1 PatchExpand!\n");
+                FENGWU_LOG("ERROR: Failed to create expanded_1 tensor for Stage 1 PatchExpand!\n");
                 fflush(stdout);
                 expanded_1 = current_1;  // 失败时使用current_1
             } else {
@@ -3310,7 +3311,7 @@ void decoder_forward(const DecoderNet* decoder, const Tensor* input,
                         tensor_destroy(current_1);
                     }
                 } else {
-                    printf("WARNING: Decoder %d - upsample[1] not available\n", i);
+                    FENGWU_LOG("WARNING: Decoder %d - upsample[1] not available\n", i);
                     fflush(stdout);
                     tensor_destroy(expanded_1);
                     expanded_1 = current_1;
@@ -3372,7 +3373,7 @@ void decoder_forward(const DecoderNet* decoder, const Tensor* input,
         concat_2 = tensor_create(concat_shape_2, 4, DTYPE_FP32, ctx->numa_node);
         
         if (!concat_2 || !concat_2->data) {
-            printf("ERROR: Failed to create concat_2 tensor for stage 2!\n");
+            FENGWU_LOG("ERROR: Failed to create concat_2 tensor for stage 2!\n");
             fflush(stdout);
             current_2 = expanded_1;
             goto skip_stage_2;
@@ -3390,7 +3391,7 @@ void decoder_forward(const DecoderNet* decoder, const Tensor* input,
         
         // Linear
         if (decoder->layers[i].concat_linear_weight[2] == NULL) {
-            printf("ERROR: Decoder %d - concat_linear_weight[2] is NULL!\n", i);
+            FENGWU_LOG("ERROR: Decoder %d - concat_linear_weight[2] is NULL!\n", i);
             fflush(stdout);
             tensor_destroy(concat_2);
             current_2 = expanded_1;
@@ -3402,7 +3403,7 @@ void decoder_forward(const DecoderNet* decoder, const Tensor* input,
         reduced_2 = tensor_create(reduced_shape_2, 4, DTYPE_FP32, ctx->numa_node);
         
         if (!reduced_2 || !reduced_2->data) {
-            printf("ERROR: Failed to create reduced_2 tensor for stage 2!\n");
+            FENGWU_LOG("ERROR: Failed to create reduced_2 tensor for stage 2!\n");
             fflush(stdout);
             tensor_destroy(concat_2);
             current_2 = expanded_1;
@@ -3439,7 +3440,7 @@ void decoder_forward(const DecoderNet* decoder, const Tensor* input,
         for (int j = 0; j < 2; j++) {            
             Tensor* layer_out = tensor_create(current_2->shape, current_2->ndim, DTYPE_FP32, ctx->numa_node);
             if (!layer_out || !layer_out->data) {
-                printf("ERROR: Failed to create layer_out in stage 2 block %d!\n", j);
+                FENGWU_LOG("ERROR: Failed to create layer_out in stage 2 block %d!\n", j);
                 fflush(stdout);
                 break;
             }
@@ -3481,7 +3482,7 @@ void decoder_forward(const DecoderNet* decoder, const Tensor* input,
             
             current_2 = normed;
         } else {
-            //printf("WARNING: Decoder %d - norm_up weights not loaded, skipping\n", i);
+            //FENGWU_LOG("WARNING: Decoder %d - norm_up weights not loaded, skipping\n", i);
         }
         
         // Python版本的Transformer_Decoder输出是[B, 64, 128, 48] (128x256) 或 [B, 240, 720, 24] (1440x721)
@@ -4031,9 +4032,9 @@ int model_load_normalization(FengWuModel* model, const char* mean_file, const ch
     fclose(mean_fp);
     fclose(std_fp);
     
-    printf("Normalization parameters loaded successfully\n");
-    printf("  Mean range: [%.6f, %.6f]\n", model->mean[0], model->mean[model->in_channels-1]);
-    printf("  Std range: [%.6f, %.6f]\n", model->std[0], model->std[model->in_channels-1]);
+    FENGWU_LOG("Normalization parameters loaded successfully\n");
+    FENGWU_LOG("  Mean range: [%.6f, %.6f]\n", model->mean[0], model->mean[model->in_channels-1]);
+    FENGWU_LOG("  Std range: [%.6f, %.6f]\n", model->std[0], model->std[model->in_channels-1]);
     
     return 0;
 }
@@ -4095,10 +4096,10 @@ int model_multi_step_predict(FengWuModel* model, const Tensor* input, Tensor** o
         return -1;
     }
     
-    printf("=== Multi-Step Prediction ===\n");
-    printf("Input shape: [%ld, %ld, %ld, %ld]\n", batch_size, in_channels, height, width);
-    printf("Model in_channels: %d\n", model->in_channels);
-    printf("Predicting %d steps\n", num_steps);
+    FENGWU_LOG("=== Multi-Step Prediction ===\n");
+    FENGWU_LOG("Input shape: [%ld, %ld, %ld, %ld]\n", batch_size, in_channels, height, width);
+    FENGWU_LOG("Model in_channels: %d\n", model->in_channels);
+    FENGWU_LOG("Predicting %d steps\n", num_steps);
     fflush(stdout);
     
     // 创建操作上下文
@@ -4139,7 +4140,7 @@ int model_multi_step_predict(FengWuModel* model, const Tensor* input, Tensor** o
     
     // 逐步预测
     for (int32_t step = 0; step < num_steps; step++) {
-        printf("Step %d/%d: Running forward pass...\n", step + 1, num_steps);
+        FENGWU_LOG("Step %d/%d: Running forward pass...\n", step + 1, num_steps);
         fflush(stdout);
         
         // 调用单步前向推理
@@ -4158,7 +4159,7 @@ int model_multi_step_predict(FengWuModel* model, const Tensor* input, Tensor** o
         tensor_copy(output_tensor, step_output);
         outputs[step] = output_tensor;
         
-        printf("Step %d: Output shape [%ld, %ld, %ld, %ld]\n", 
+        FENGWU_LOG("Step %d: Output shape [%ld, %ld, %ld, %ld]\n", 
                step + 1, output_tensor->shape[0], output_tensor->shape[1], 
                output_tensor->shape[2], output_tensor->shape[3]);
         
@@ -4182,7 +4183,7 @@ int model_multi_step_predict(FengWuModel* model, const Tensor* input, Tensor** o
             memcpy(buffer_data + total_step_size, output_data, total_step_size * sizeof(float));
         }
         
-        printf("Step %d: Input buffer updated\n", step + 1);
+        FENGWU_LOG("Step %d: Input buffer updated\n", step + 1);
         fflush(stdout);
     }
     
@@ -4190,8 +4191,8 @@ int model_multi_step_predict(FengWuModel* model, const Tensor* input, Tensor** o
     tensor_destroy(input_buffer);
     tensor_destroy(step_output);
     
-    printf("=== Multi-Step Prediction Complete ===\n");
-    printf("Successfully predicted %d steps\n", num_steps);
+    FENGWU_LOG("=== Multi-Step Prediction Complete ===\n");
+    FENGWU_LOG("Successfully predicted %d steps\n", num_steps);
     fflush(stdout);
     
     return 0;

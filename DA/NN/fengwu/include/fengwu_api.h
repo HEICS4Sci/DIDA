@@ -56,6 +56,18 @@ int fengwu_run_ptrs(const float* input_data, float* output_buffer,
 int fengwu_apply_input_normalization(float* data, int in_channels, int height, int width);
 
 /**
+ * 对给定缓冲区做输出反归一化（output_phys = output_norm * std + mean）
+ * 与 Python 端 denormalization 一致，推理后调用，保证返回 DA 的是物理量。
+ *
+ * @param data           模型输出的 float 缓冲区（就地修改）
+ * @param out_channels   要反归一化的通道数（如 69，使用 mean/std 前 out_channels 个）
+ * @param height         高
+ * @param width          宽
+ * @return 0 成功，非 0 失败
+ */
+int fengwu_apply_output_denormalization(float* data, int out_channels, int height, int width);
+
+/**
  * 获取模型维度，用于分配输出或解析 shape。
  *
  * @param in_channels  输出：输入通道数（可传 NULL）

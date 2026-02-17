@@ -93,7 +93,7 @@ contains
     local_nlat = lat_ed - lat_st + 1
     local_nmem = mem_ed - mem_st + 1
     call stringsplit(dnn_var_name, ':', 20, var_name, n_var)
-    call log_print_root("n_var="//to_str(n_var))
+    call log_notice_root("n_var="//to_str(n_var))
     dnn_max = sum(dnn_var_lev(1:n_var))
 
     call log_notice("member_range=["//to_str(mem_st)//","//to_str(mem_ed)//"]")
@@ -113,13 +113,13 @@ contains
     call AttrVect_init(NN_AV, rList="val", lsize=nn_lsize)
     call Router_init_py(DA_Id, NN_Map, MPI_NN_GROUP, R_NN2DA)
 
-    call log_notice("BEGIN: fengwu_init")
+    call log_notice_root("BEGIN: fengwu_init")
     nn_ierr = fengwu_init_opt(trim(fengwu_config_file), trim(fengwu_checkpoint_path), &
                               trim(fengwu_mean_file), trim(fengwu_std_file))
     if (nn_ierr /= fengwu_ok) then
-      call log_error("fengwu_init failed with code "//to_str(nn_ierr))
+      call log_error_root("fengwu_init failed with code "//to_str(nn_ierr))
     else
-      call log_notice("fengwu_init OK")
+      call log_notice_root("fengwu_init OK")
     end if
     deallocate (start_t)
     deallocate (length_t)
@@ -139,8 +139,8 @@ contains
 
     ayb_type, dimension(:), pointer :: recvdata
     ayb_type, pointer :: recvdata_4dview(:, :, :, :)
-    yb_type, allocatable, dimension(:, :, :, :) :: data_in
-    yb_type, allocatable, dimension(:, :, :, :) :: data_out
+    yb_type, allocatable, dimension(:, :, :, :), target :: data_in
+    yb_type, allocatable, dimension(:, :, :, :), target :: data_out
     real(4), allocatable, dimension(:, :, :), target :: data_in_slice_fp32
     real(4), allocatable, dimension(:, :, :), target :: data_out_slice_fp32
 
@@ -198,16 +198,53 @@ contains
       call GPTLstart("nn_predict")
       call log_notice("BEGIN: nn_predict")
       do im = 1, local_nmem
-        if (yb_size == 8) then
+        if (yb_size == 4) then
+          ! 与 Python 一致：送入模型前对输入做 (x - mean) / std 归一化
+          nn_ierr = fengwu_apply_input_normalization(c_loc(data_in(1, 1, 1, im)), &
+              int(dnn_max, c_int), int(local_nlat, c_int), int(local_nlon, c_int))
+          if (nn_ierr /= fengwu_ok) then
+            call log_error_root("fengwu_apply_input_normalization failed member "//to_str(im)//" code "//to_str(nn_ierr))
+            call MPI_Abort(MPI_COMM_WORLD, 1, nn_ierr)
+          end if
+          nn_ierr = fengwu_run(c_loc(data_in(1, 1, 1, im)), c_loc(data_out(1, 1, 1, im)), &
+                              1_c_int, int(dnn_max, c_int), int(local_nlat, c_int), int(local_nlon, c_int))
+          if (nn_ierr /= fengwu_ok) then
+            call log_error_root("fengwu_run failed member "//to_str(im)//" code "//to_str(nn_ierr))
+            call MPI_Abort(MPI_COMM_WORLD, 1, nn_ierr)
+          end if
+          ! 与 Python 一致：推理后对输出做 output*std+mean 反归一化，保证返回 DA 的是物理量
+          nn_ierr = fengwu_apply_output_denormalization(c_loc(data_out(1, 1, 1, im)), &
+              int(dnn_max, c_int), int(local_nlat, c_int), int(local_nlon, c_int))
+          if (nn_ierr /= fengwu_ok) then
+            call log_error_root("fengwu_apply_output_denormalization failed member "//to_str(im)//" code "//to_str(nn_ierr))
+            call MPI_Abort(MPI_COMM_WORLD, 1, nn_ierr)
+          end if
+        else if (yb_size == 8) then
           data_in_slice_fp32 = real(data_in(:, :, :, im), kind=4)
+          ! 与 Python 一致：送入模型前对输入做归一化
+          nn_ierr = fengwu_apply_input_normalization(c_loc(data_in_slice_fp32), &
+              int(dnn_max, c_int), int(local_nlat, c_int), int(local_nlon, c_int))
+          if (nn_ierr /= fengwu_ok) then
+            call log_error_root("fengwu_apply_input_normalization failed member "//to_str(im)//" code "//to_str(nn_ierr))
+            call MPI_Abort(MPI_COMM_WORLD, 1, nn_ierr)
+          end if
           nn_ierr = fengwu_run(c_loc(data_in_slice_fp32), c_loc(data_out_slice_fp32), &
                               1_c_int, int(dnn_max, c_int), int(local_nlat, c_int), int(local_nlon, c_int))
           if (nn_ierr /= fengwu_ok) then
-            call log_error("fengwu_run failed member "//to_str(im)//" code "//to_str(nn_ierr))
+            call log_error_root("fengwu_run failed member "//to_str(im)//" code "//to_str(nn_ierr))
+            call MPI_Abort(MPI_COMM_WORLD, 1, nn_ierr)
+          end if
+          ! 与 Python 一致：推理后对输出做反归一化
+          nn_ierr = fengwu_apply_output_denormalization(c_loc(data_out_slice_fp32), &
+              int(dnn_max, c_int), int(local_nlat, c_int), int(local_nlon, c_int))
+          if (nn_ierr /= fengwu_ok) then
+            call log_error_root("fengwu_apply_output_denormalization failed member "//to_str(im)//" code "//to_str(nn_ierr))
+            call MPI_Abort(MPI_COMM_WORLD, 1, nn_ierr)
           end if
           data_out(:, :, :, im) = real(data_out_slice_fp32, kind=8)
         else
-          !   call nn_predict(data_in(:, :, :, im), data_out(:, :, :, im), im, nn_comm_rk)
+          call log_error_root("unsupported yb_size="//to_str(yb_size)//", expect 4 or 8")
+          call MPI_Abort(MPI_COMM_WORLD, 1, nn_ierr)
         end if
       end do
       call log_notice("END: nn_predict")
