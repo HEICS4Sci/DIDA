@@ -109,6 +109,7 @@
     if_regular = .true.
     obs_hrz_interval_lon = 4
     obs_hrz_interval_lat = 4
+    obs_pole_lon_num = 5
     lat_a = 50.0
     lat_b = 85.0
     obs_vtc_interval = 1

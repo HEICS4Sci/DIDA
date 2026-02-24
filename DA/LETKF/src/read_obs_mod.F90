@@ -39,6 +39,9 @@ module read_obs_mod
   integer :: obs_vertex_id(4)
   ! 纬度相关密度时存放选中的纬圈索引，供 read_obs_regular 使用
   integer, allocatable :: obs_lat_indices(:)
+  ! 极地经度稀疏：VARIABLE 时在 allocate_obslist_regular 中设置，供 read_obs_regular 使用
+  integer :: pole_lon_num = 0
+  integer :: pole_lon_step = 1
 
   private ens, obs_type_num_max, obs_vertex_id
   integer :: ov_max, num_ov
@@ -278,6 +281,7 @@ contains
     integer                        :: j, last_taken, cnt, step_lat_i, nglobal, iloc, myrank, ierr_mpi
     integer                        :: j_mid, j_sym, i, m, itmp
     integer                        :: line_start, line_end
+    integer                        :: obs_num_count
     integer, allocatable           :: tmp_lat_list(:)
     character(4096)                :: msg
     character(8)                   :: logic_type
@@ -318,6 +322,7 @@ contains
     if (lat_a >= 90.0d0 .or. lat_b >= 90.0d0) then
        ! 均匀纬度间隔（原逻辑），同样用 obs_lat_indices 存储
        logic_type = "ORIGINAL"
+       pole_lon_num = 0
        obs_vertex_id(3) = obs_hrz_interval_lat-mod(lats-mod(num_lat/2, obs_hrz_interval_lat),obs_hrz_interval_lat)+lats
        obs_vertex_id(4) = -mod(late-mod(num_lat/2, obs_hrz_interval_lat),obs_hrz_interval_lat)+late
        if (mod(lats-mod(num_lat/2, obs_hrz_interval_lat),obs_hrz_interval_lat)<1) obs_vertex_id(3) = obs_vertex_id(3) - obs_hrz_interval_lat
@@ -339,17 +344,17 @@ contains
           lat_deg = 90.0d0 - dble(j-1)*avg_lat
           lat_abs = abs(lat_deg)
           if (lat_abs <= lat_a) then
-             factor = 1.0d0
+            factor = 1.0d0
           else if (lat_abs <= lat_b) then
-             factor = cos(lat_abs*pi/180.0d0) / cos(lat_a*pi/180.0d0)
+            factor = cos(lat_abs*pi/180.0d0) / cos(lat_a*pi/180.0d0)
           else
-             factor = cos(lat_b*pi/180.0d0) / cos(lat_a*pi/180.0d0)
+            factor = cos(lat_b*pi/180.0d0) / cos(lat_a*pi/180.0d0)
           end if
           step_lat_i = max(1, nint(dble(obs_hrz_interval_lat) / factor))
-          if ((j - last_taken) >= step_lat_i) then
-             nglobal = nglobal + 1
-             tmp_lat_list(nglobal) = j
-             last_taken = j
+          if ((j==1) .or. (j - last_taken) >= step_lat_i) then
+            nglobal = nglobal + 1
+            tmp_lat_list(nglobal) = j
+            last_taken = j
           end if
        end do
        do k = 1, nglobal
@@ -388,6 +393,29 @@ contains
           obs_vertex_id(3) = obs_lat_indices(1)
           obs_vertex_id(4) = obs_lat_indices(obs_lat_num)
        end if
+       ! 极地经度稀疏：lambda=obs_pole_lon_num，只取该数量经度，从 1 起间隔 num_lon/lambda（非整除时 step=max(1,num_lon/pole_lon_num)）
+       pole_lon_num = min(obs_pole_lon_num, num_lon)
+       pole_lon_step = max(1, num_lon / pole_lon_num)
+       if (myrank == 0 .and. pole_lon_num > 0) then
+          msg = "[read_obs_mod] VARIABLE pole lon obs idx (lambda=" // to_str(pole_lon_num) // " step=" // to_str(pole_lon_step) // "): "
+          do i = 1, pole_lon_num
+             if (i > 1) msg = trim(msg) // ","
+             msg = trim(msg) // to_str(1 + (i - 1) * pole_lon_step)
+          end do
+          call log_notice(trim(msg))
+       end if
+       ! 极地行只统计落在本进程经度范围 [lons, lone] 内的经度，避免 Outside interpolation
+       obs_num_count = 0
+       do k = 1, obs_lat_num
+          if (obs_lat_indices(k) == 1 .or. obs_lat_indices(k) == num_lat) then
+             do i = 1, pole_lon_num
+                if (1 + (i - 1)*pole_lon_step >= lons .and. 1 + (i - 1)*pole_lon_step <= lone) &
+                   obs_num_count = obs_num_count + 1
+             end do
+          else
+             obs_num_count = obs_num_count + obs_lon_num
+          end if
+       end do
        ! 0 号进程打印 VARIABLE 下全局所有纬度格点 indices（分多行，每行最多 80 个）
        if (myrank == 0 .and. nglobal > 0) then
           call log_notice("[read_obs_mod] VARIABLE global all " // to_str(nglobal) // " lat indices:")
@@ -429,7 +457,11 @@ contains
        call log_notice("[read_obs_mod]   all " // to_str(obs_lat_num) // " indices: " // trim(msg))
     end if
 
-    obsinfo%obs_num = obs_lon_num*obs_lat_num
+    if (logic_type == "VARIABLE") then
+       obsinfo%obs_num = obs_num_count
+    else
+       obsinfo%obs_num = obs_lon_num*obs_lat_num
+    end if
 #elif (SINGLE_POINT == 1)
     obs_vertex_id(1) = onepoint_x
     obs_vertex_id(2) = onepoint_x
@@ -680,7 +712,7 @@ contains
     real(4), allocatable          :: obs_r_tmp(:,:)
     type(datetime_type)              da_start_time
     type(datetime_type)              curr_time
-    integer                       :: n, i, j, k, indx, var
+    integer                       :: n, i, j, k, indx, var, col
     character(10)                 :: obstypename
     character(30)                 :: date_char
     character(3)                  :: time_str
@@ -748,18 +780,26 @@ contains
       indx = indx + 1
       obs_lonw_tmp(indx) = 0.0 + (i-1) * avg_lon
     end do
-    
-    
-    !call RedisHmgetf1d(rc, hash_key_lon, "lon", lonide_start, lonide_end, obs_hrz_interval_lon, 1, obs_lone_tmp)
 
+    ! 按行填 lat/lon：极地行只填本进程经度范围 [lonidw_start,lonidw_end] 内的经度
     indx = 0
-    do i = 1, obs_lon_num
-      do j = 1, obs_lat_num
-        indx = indx + 1
-        obsinfo%lat(indx) = obs_lats_tmp(j)
-        obsinfo%lon(indx) = obs_lonw_tmp(i)
-      enddo
-    enddo
+    do j = 1, obs_lat_num
+      if (pole_lon_num > 0 .and. (obs_lat_indices(j) == 1 .or. obs_lat_indices(j) == num_lat)) then
+        do i = 1, pole_lon_num
+          if (1 + (i - 1)*pole_lon_step >= lonidw_start .and. 1 + (i - 1)*pole_lon_step <= lonidw_end) then
+            indx = indx + 1
+            obsinfo%lat(indx) = obs_lats_tmp(j)
+            obsinfo%lon(indx) = 0.0 + (1 + (i - 1)*pole_lon_step - 1) * avg_lon
+          end if
+        end do
+      else
+        do i = 1, obs_lon_num
+          indx = indx + 1
+          obsinfo%lat(indx) = obs_lats_tmp(j)
+          obsinfo%lon(indx) = obs_lonw_tmp(i)
+        end do
+      end if
+    end do
 
     deallocate(obs_latn_tmp, obs_lats_tmp, obs_lonw_tmp, obs_lone_tmp)
 
@@ -809,7 +849,7 @@ contains
     call RedisHmgetf1d(rc, hkey, vkey, onepoint_z, onepoint_z, 1, obsinfo%obs_nvar, obs_r_tmp)
     !onepoint debug
     obs_r_tmp(1,1) = 0.5
-    print *, "onepoint debug obserror ", obsinfo%obs_nvar, obs_r_tmp(1,1)
+    call log_notice("[read_obs_mod] onepoint debug obserror obs_nvar=" // to_str(obsinfo%obs_nvar) // " r_tmp(1,1)=" // to_str(obs_r_tmp(1,1)))
 #endif
 
     ! print *, "obserror debug ", obs_r_tmp, obsinfo%obs_nvar, obsinfo%obs_nz, obs_err
@@ -901,15 +941,32 @@ contains
       !print *, "read_obs_debug ", obsinfo%obs_varname(n), indx, ov_start(indx)
       do k = 1, obsinfo%obs_nz
         do j = 1, obs_lat_num
-          do i = 1, obs_lon_num
-            xid = obs_vertex_id(1) + (i-1) * obs_hrz_interval_lon
-            yid = obs_lat_indices(j)
-            zid = ov_start(indx) +  mpas_num_lev_start + (k-1) * obs_vtc_interval - 1
-            yo_tmp_3d(n,k,j,i) = src_data(xid,yid,zid)
-            if (isnan(yo_tmp_3d(n,k,j,i))) then
-              print *, "nan in read_obs", n, k, j, i, zid, yid, xid
-            end if
-          end do
+          if (pole_lon_num > 0 .and. (obs_lat_indices(j) == 1 .or. obs_lat_indices(j) == num_lat)) then
+            ! 极地行：只读本进程经度范围内的点，按列 1,2,... 打包到 yo_tmp_3d
+            col = 0
+            do i = 1, pole_lon_num
+              if (1 + (i-1)*pole_lon_step >= lonidw_start .and. 1 + (i-1)*pole_lon_step <= lonidw_end) then
+                col = col + 1
+                xid = 1 + (i-1) * pole_lon_step
+                yid = obs_lat_indices(j)
+                zid = ov_start(indx) + mpas_num_lev_start + (k-1) * obs_vtc_interval - 1
+                yo_tmp_3d(n,k,j,col) = src_data(xid,yid,zid)
+                if (isnan(yo_tmp_3d(n,k,j,col))) then
+                  call log_notice("[read_obs_mod] nan in read_obs n=" // to_str(n) // " k=" // to_str(k) // " j=" // to_str(j) // " col=" // to_str(col) // " zid=" // to_str(zid) // " yid=" // to_str(yid) // " xid=" // to_str(xid))
+                end if
+              end if
+            end do
+          else
+            do i = 1, obs_lon_num
+              xid = obs_vertex_id(1) + (i-1) * obs_hrz_interval_lon
+              yid = obs_lat_indices(j)
+              zid = ov_start(indx) + mpas_num_lev_start + (k-1) * obs_vtc_interval - 1
+              yo_tmp_3d(n,k,j,i) = src_data(xid,yid,zid)
+              if (isnan(yo_tmp_3d(n,k,j,i))) then
+                call log_notice("[read_obs_mod] nan in read_obs n=" // to_str(n) // " k=" // to_str(k) // " j=" // to_str(j) // " i=" // to_str(i) // " zid=" // to_str(zid) // " yid=" // to_str(yid) // " xid=" // to_str(xid))
+              end if
+            end do
+          end if
         end do
       end do
     end do
@@ -941,43 +998,73 @@ contains
     !yo_tmp_3d =(yo_nw_tmp_3d + yo_sw_tmp_3d + yo_ne_tmp_3d + yo_se_tmp_3d)/4.0
     !print *, "onepoint debug obsvalue ", obsinfo%obs_nvar, onepoint_x, onepoint_y, onepoint_z, yo_tmp_3d(1,1,1,1)
 
-    !ph
+    !ph（与 lat/lon 同序：极地行只含本进程经度范围内的点）
     indx = 0
-    do i = 1, obs_lon_num
-      do j = 1, obs_lat_num
-        indx = indx + 1
-        z_indx = obs_z_start
-        do k = 1, obsinfo%obs_nz
-          !obsinfo%ph(k, indx)  = yo_tmp_3d(1,k,j,i)
-          obsinfo%ph(k, indx) = lev_phs(z_indx)
-          !print *, "obsinfo%ph ", i, j, k, indx, obsinfo%ph(k,indx)
-          z_indx = z_indx + obs_z_step
-        enddo
-      enddo
-    enddo
+    do j = 1, obs_lat_num
+      if (pole_lon_num > 0 .and. (obs_lat_indices(j) == 1 .or. obs_lat_indices(j) == num_lat)) then
+        do i = 1, pole_lon_num
+          if (1 + (i - 1)*pole_lon_step >= lonidw_start .and. 1 + (i - 1)*pole_lon_step <= lonidw_end) then
+            indx = indx + 1
+            z_indx = obs_z_start
+            do k = 1, obsinfo%obs_nz
+              obsinfo%ph(k, indx) = lev_phs(z_indx)
+              z_indx = z_indx + obs_z_step
+            end do
+          end if
+        end do
+      else
+        do i = 1, obs_lon_num
+          indx = indx + 1
+          z_indx = obs_z_start
+          do k = 1, obsinfo%obs_nz
+            obsinfo%ph(k, indx) = lev_phs(z_indx)
+            z_indx = z_indx + obs_z_step
+          end do
+        end do
+      end if
+    end do
 
     write(time_str,"(i3.3)")ntimes+1 !read gassian perturb
     if (randn_filepath == 'random') then
-      ! 用确定性随机数：stream_id 由全局 (n,k,纬圈,经圈) 构成，保证不同进程数下同一观测得到相同扰动
+      ! 用确定性随机数：极地行只含本进程经度范围内的点，yo_tmp_3d 按 col=1,2,... 打包
       do n = 1, obsinfo%obs_nvar
         do k = 1, obsinfo%obs_nz
           indx = 0
-          do i = 1, obs_lon_num
-            do j = 1, obs_lat_num
-              indx = indx + 1
-              if (allocated(obs_lat_indices)) then
-                global_lat_idx = obs_lat_indices(j)
-              else
-                global_lat_idx = obs_vertex_id(3) + (j - 1) * obs_hrz_interval_lat
-              end if
-              global_lon_idx = obs_vertex_id(1) + (i - 1) * obs_hrz_interval_lon
-              stream_id = int(n - 1, 8) * obsinfo%obs_nz * num_lat * num_lon + int(k - 1, 8) * num_lat * num_lon &
-                + int(global_lat_idx - 1, 8) * num_lon + int(global_lon_idx, 8)
-              obsinfo%dis_yo(n, k, indx) = yo_tmp_3d(n,k,j,i) + real(randn_deterministic(seed_value, stream_id), 4) / sqrt(obsinfo%obs_rinv(n,k,indx))
-            end do
+          do j = 1, obs_lat_num
+            if (pole_lon_num > 0 .and. (obs_lat_indices(j) == 1 .or. obs_lat_indices(j) == num_lat)) then
+              col = 0
+              do i = 1, pole_lon_num
+                if (1 + (i - 1)*pole_lon_step >= lonidw_start .and. 1 + (i - 1)*pole_lon_step <= lonidw_end) then
+                  col = col + 1
+                  indx = indx + 1
+                  if (allocated(obs_lat_indices)) then
+                    global_lat_idx = obs_lat_indices(j)
+                  else
+                    global_lat_idx = obs_vertex_id(3) + (j - 1) * obs_hrz_interval_lat
+                  end if
+                  global_lon_idx = 1 + (i - 1) * pole_lon_step
+                  stream_id = int(n - 1, 8) * obsinfo%obs_nz * num_lat * num_lon + int(k - 1, 8) * num_lat * num_lon &
+                    + int(global_lat_idx - 1, 8) * num_lon + int(global_lon_idx, 8)
+                  obsinfo%dis_yo(n, k, indx) = yo_tmp_3d(n,k,j,col) + real(randn_deterministic(seed_value, stream_id), 4) / sqrt(obsinfo%obs_rinv(n,k,indx))
+                end if
+              end do
+            else
+              do i = 1, obs_lon_num
+                indx = indx + 1
+                if (allocated(obs_lat_indices)) then
+                  global_lat_idx = obs_lat_indices(j)
+                else
+                  global_lat_idx = obs_vertex_id(3) + (j - 1) * obs_hrz_interval_lat
+                end if
+                global_lon_idx = obs_vertex_id(1) + (i - 1) * obs_hrz_interval_lon
+                stream_id = int(n - 1, 8) * obsinfo%obs_nz * num_lat * num_lon + int(k - 1, 8) * num_lat * num_lon &
+                  + int(global_lat_idx - 1, 8) * num_lon + int(global_lon_idx, 8)
+                obsinfo%dis_yo(n, k, indx) = yo_tmp_3d(n,k,j,i) + real(randn_deterministic(seed_value, stream_id), 4) / sqrt(obsinfo%obs_rinv(n,k,indx))
+              end do
+            end if
           end do
-        enddo
-      enddo
+        end do
+      end do
     else
       open(1, file=trim(randn_filepath) // '/3d_'//trim(time_str) //'.txt')
       read(1, 130)(((randn_3d(var,k,i),var=1,obsinfo%obs_nvar),k=1,obsinfo%obs_nz),i=1,obsinfo%obs_num)
@@ -985,14 +1072,25 @@ contains
       do n = 1, obsinfo%obs_nvar
         do k = 1, obsinfo%obs_nz
           indx = 0
-          do i = 1, obs_lon_num
-            do j = 1, obs_lat_num
-              indx = indx + 1
-              obsinfo%dis_yo(n, k, indx) = yo_tmp_3d(n,k,j,i) + randn_3d(n,k,indx)/sqrt(obsinfo%obs_rinv(n,k,indx))
-            end do
+          do j = 1, obs_lat_num
+            if (pole_lon_num > 0 .and. (obs_lat_indices(j) == 1 .or. obs_lat_indices(j) == num_lat)) then
+              col = 0
+              do i = 1, pole_lon_num
+                if (1 + (i - 1)*pole_lon_step >= lonidw_start .and. 1 + (i - 1)*pole_lon_step <= lonidw_end) then
+                  col = col + 1
+                  indx = indx + 1
+                  obsinfo%dis_yo(n, k, indx) = yo_tmp_3d(n,k,j,col) + randn_3d(n,k,indx)/sqrt(obsinfo%obs_rinv(n,k,indx))
+                end if
+              end do
+            else
+              do i = 1, obs_lon_num
+                indx = indx + 1
+                obsinfo%dis_yo(n, k, indx) = yo_tmp_3d(n,k,j,i) + randn_3d(n,k,indx)/sqrt(obsinfo%obs_rinv(n,k,indx))
+              end do
+            end if
           end do
-        enddo
-      enddo
+        end do
+      end do
     endif
 
 130     format(20f16.8)
