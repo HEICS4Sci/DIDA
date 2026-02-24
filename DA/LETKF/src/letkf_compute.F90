@@ -13,6 +13,7 @@
 subroutine letkf_compute_nooverlap(xb, axb, xa, axa, ntimes, &
    yb, dis, rdiaginv, rloc, tmp_gc, tmp_flag)
    use string
+   use flogger
    use check_nan_mod
    use, intrinsic :: ieee_arithmetic
 
@@ -101,6 +102,10 @@ subroutine letkf_compute_nooverlap(xb, axb, xa, axa, ntimes, &
    real(8), allocatable :: recv_avg(:)
    integer :: global_max_obs, global_min_obs
    real(8) :: global_avg_obs
+   ! 观测数为0的格点坐标（用于结束打印）
+   integer :: max_cubes, num_zero, idx
+   integer, allocatable :: zero_i(:), zero_j(:)
+   character(len=65536) :: msg_n0
 
    if (da_collect_matrix) then
       collect_lat_num = min(max_collect_latlon, nx)
@@ -125,6 +130,9 @@ subroutine letkf_compute_nooverlap(xb, axb, xa, axa, ntimes, &
    cube_count = 0
    local_max_obs = 0
    local_min_obs = huge(local_min_obs)
+   max_cubes = ((ny - 1)/cube_n + 1)*((nx - 1)/cube_n + 1)
+   allocate (zero_i(max_cubes), zero_j(max_cubes))
+   num_zero = 0
 
    do i = 1, ny, cube_n
 
@@ -202,11 +210,23 @@ subroutine letkf_compute_nooverlap(xb, axb, xa, axa, ntimes, &
             call GPTLstop("xb_2_xa")
          else
             ! nobsl=0：无观测，分析=背景，直接复制
+            num_zero = num_zero + 1
+            zero_i(num_zero) = i
+            zero_j(num_zero) = j
             xa(:, :, sj:ej, si:ei) = xb(:, :, sj:ej, si:ei)
             axa(:, sj:ej, si:ei) = axb(:, sj:ej, si:ei)
          end if
       end do
    end do
+
+   ! 各进程结束后打印观测数为0的格点坐标（拼成一行）
+   msg_n0 = ""
+   do idx = 1, num_zero
+      if (idx > 1) msg_n0 = trim(msg_n0) // ","
+      msg_n0 = trim(msg_n0) // "(" // to_str(zero_i(idx)) // "," // to_str(zero_j(idx)) // ")"
+   end do
+   call log_notice("[letkf_compute] [NoVertical] rank " // to_str(letkf_rk) // " nobsl=0 cubes " // to_str(num_zero) // ": " // trim(msg_n0))
+   deallocate (zero_i, zero_j)
 
    call GPTLstart("da_collect_matrix_output")
    if (da_collect_matrix) then
@@ -410,6 +430,8 @@ end subroutine
 ! With vertical localization
 subroutine letkf_compute_nooverlap_vertical(xb, axb, xa, axa, ntimes, &
    yb, dis, rdiaginv, rloc, rloc_no_vertical, obs_lnp, tmp_gc, tmp_flag)
+   use string
+   use flogger
 
    ! background
    xb_type, intent(in) :: xb(ens, n, 1 - halo:nx + halo, 1 - halo:ny + halo)
@@ -500,6 +522,10 @@ subroutine letkf_compute_nooverlap_vertical(xb, axb, xa, axa, ntimes, &
    real(8), allocatable :: recv_avg(:)
    integer :: global_max_obs, global_min_obs
    real(8) :: global_avg_obs
+   ! 观测数为0的格点坐标（用于结束打印）
+   integer :: max_cubes_v, num_zero_v, idx_v
+   integer, allocatable :: zero_i_v(:), zero_j_v(:)
+   character(len=65536) :: msg_n0_v
 
    if (da_collect_matrix) then
       collect_lat_num = min(max_collect_latlon, nx)
@@ -520,6 +546,9 @@ subroutine letkf_compute_nooverlap_vertical(xb, axb, xa, axa, ntimes, &
    cube_count = 0
    local_max_obs = 0
    local_min_obs = huge(local_min_obs)
+   max_cubes_v = ((ny - 1)/cube_n + 1)*((nx - 1)/cube_n + 1)
+   allocate (zero_i_v(max_cubes_v), zero_j_v(max_cubes_v))
+   num_zero_v = 0
 
    do i = 1, ny, cube_n
 
@@ -645,11 +674,23 @@ subroutine letkf_compute_nooverlap_vertical(xb, axb, xa, axa, ntimes, &
             end do
          else
             ! nobsl=0：无观测，分析=背景
+            num_zero_v = num_zero_v + 1
+            zero_i_v(num_zero_v) = i
+            zero_j_v(num_zero_v) = j
             xa(:, :, sj:ej, si:ei) = xb(:, :, sj:ej, si:ei)
          end if
 
       end do
    end do
+
+   ! 各进程结束后打印观测数为0的格点坐标（拼成一行）
+   msg_n0_v = ""
+   do idx_v = 1, num_zero_v
+      if (idx_v > 1) msg_n0_v = trim(msg_n0_v) // ","
+      msg_n0_v = trim(msg_n0_v) // "(" // to_str(zero_i_v(idx_v)) // "," // to_str(zero_j_v(idx_v)) // ")"
+   end do
+   call log_notice("[letkf_compute] [Vertical] rank " // to_str(letkf_rk) // " nobsl=0 cubes " // to_str(num_zero_v) // ": " // trim(msg_n0_v))
+   deallocate (zero_i_v, zero_j_v)
 
    call GPTLstart("xa_axa")
    do i = 1, ny

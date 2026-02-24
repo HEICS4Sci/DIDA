@@ -400,6 +400,19 @@ contains
              end do
              call log_notice("[read_obs_mod]   " // trim(msg))
           end do
+          ! 观测点纬度间隔：tmp_lat_list(k) - tmp_lat_list(k-1)，k=2..nglobal，共 nglobal-1 个
+          if (nglobal >= 2) then
+             call log_notice("[read_obs_mod] VARIABLE global all " // to_str(nglobal - 1) // " lat intervals:")
+             do line_start = 2, nglobal, 80
+                line_end = min(line_start + 79, nglobal)
+                msg = ""
+                do k = line_start, line_end
+                   if (k > line_start) msg = trim(msg) // ","
+                   msg = trim(msg) // to_str(tmp_lat_list(k) - tmp_lat_list(k - 1))
+                end do
+                call log_notice("[read_obs_mod]   " // trim(msg))
+             end do
+          end if
        end if
        deallocate(tmp_lat_list)
     end if
@@ -408,12 +421,6 @@ contains
     if (obs_lat_num > 0) then
        call log_notice("[read_obs_mod] Obs lat indices (" // trim(logic_type) // "): lats=" // to_str(lats) // " late=" // to_str(late) // &
           " obs_lat_num=" // to_str(obs_lat_num) // " vertex_id(3)=" // to_str(obs_vertex_id(3)) // " vertex_id(4)=" // to_str(obs_vertex_id(4)))
-       msg = ""
-       do k = 1, min(100, obs_lat_num)
-          if (k > 1) msg = trim(msg) // ","
-          msg = trim(msg) // to_str(obs_lat_indices(k))
-       end do
-       call log_notice("[read_obs_mod]   first 100 indices: " // trim(msg))
        msg = ""
        do k = 1, obs_lat_num
           if (k > 1) msg = trim(msg) // ","
