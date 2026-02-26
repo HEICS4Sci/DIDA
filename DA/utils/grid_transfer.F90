@@ -2,12 +2,18 @@
 ! Module: grid_transfer
 ! 
 ! 提供网格数据传输功能，用于替代或对比 MCT 的 Send/Recv 通信
-!
+! 数据类型与 MPI 类型由 prec_config.inc 的 yb_type / yb_size 配置。
 !==============================================================================
+#include "../../../prec_config.inc"
 module grid_transfer
   use mpi
   implicit none
   private
+#if yb_size == 4
+  integer, parameter, public :: GT_MPI_REAL = MPI_REAL
+#else
+  integer, parameter, public :: GT_MPI_REAL = MPI_DOUBLE_PRECISION
+#endif
 
   ! 传输模式常量
   integer, parameter, public :: GT_MODE_NAIVE = 1
@@ -150,19 +156,19 @@ module grid_transfer
 contains
 
 !~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-!    辅助子程序：将 overlap 区域数据打包到连续缓冲区 (real(8) 版本)
+!    辅助子程序：将 overlap 区域数据打包到连续缓冲区 (yb_type，与 prec_config 一致)
 !    打包顺序 (Fortran order): lon 变化最快, 然后 lat, lev, mem
 !BOP -------------------------------------------------------------------
 subroutine pack_overlap_segment_r8(data_array, my_xst, my_yst, my_memst, &
                                    ov_xst, ov_xed, ov_yst, ov_yed, ov_mst, ov_med, &
                                    buf)
   implicit none
-  real(8), intent(in) :: data_array(:,:,:,:)     ! (lon, lat, lev, mem)
+  yb_type, intent(in) :: data_array(:,:,:,:)     ! (lon, lat, lev, mem)
   integer, intent(in) :: my_xst, my_yst, my_memst   ! 本进程的全局坐标起点
   integer, intent(in) :: ov_xst, ov_xed             ! overlap 区域的经度范围 (全局坐标)
   integer, intent(in) :: ov_yst, ov_yed             ! overlap 区域的纬度范围 (全局坐标)
   integer, intent(in) :: ov_mst, ov_med             ! overlap 区域的成员范围 (全局坐标)
-  real(8), intent(out) :: buf(:)                    ! 输出缓冲区
+  yb_type, intent(out) :: buf(:)                    ! 输出缓冲区
 
   integer :: nx, ix1, ix2
   integer :: im, iz, iy
@@ -187,14 +193,14 @@ subroutine pack_overlap_segment_r8(data_array, my_xst, my_yst, my_memst, &
 end subroutine pack_overlap_segment_r8
 
 !~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-!    辅助子程序：将连续缓冲区数据解包到 overlap 区域 (real(8) 版本)
+!    辅助子程序：将连续缓冲区数据解包到 overlap 区域 (yb_type，与 prec_config 一致)
 !    解包顺序与打包顺序一致 (Fortran order): lon 变化最快
 !BOP -------------------------------------------------------------------
 subroutine unpack_overlap_segment_r8(buf, data_array, my_xst, my_yst, my_memst, &
                                      ov_xst, ov_xed, ov_yst, ov_yed, ov_mst, ov_med)
   implicit none
-  real(8), intent(in) :: buf(:)                     ! 输入缓冲区
-  real(8), intent(inout) :: data_array(:,:,:,:)    ! (lon, lat, lev, mem)
+  yb_type, intent(in) :: buf(:)                     ! 输入缓冲区
+  yb_type, intent(inout) :: data_array(:,:,:,:)    ! (lon, lat, lev, mem)
   integer, intent(in) :: my_xst, my_yst, my_memst  ! 本进程的全局坐标起点
   integer, intent(in) :: ov_xst, ov_xed            ! overlap 区域的经度范围 (全局坐标)
   integer, intent(in) :: ov_yst, ov_yed            ! overlap 区域的纬度范围 (全局坐标)
@@ -546,11 +552,11 @@ subroutine gt_transfer_naive_execute(this, mpi_comm, data_array, tag)
   implicit none
   class(gt_transfer_naive_t), intent(inout) :: this
   integer, intent(in) :: mpi_comm
-  real(8), intent(inout) :: data_array(:,:,:,:)
+  yb_type, intent(inout) :: data_array(:,:,:,:)
   integer, intent(in) :: tag
 
   integer, allocatable :: send_reqs(:), recv_reqs(:)
-  real(8), allocatable :: send_bufs(:), recv_bufs(:)
+  yb_type, allocatable :: send_bufs(:), recv_bufs(:)
   integer, allocatable :: send_offsets(:), recv_offsets(:)
   integer :: i, ierr, send_count, recv_count
   integer :: total_send_size, total_recv_size
@@ -620,7 +626,7 @@ subroutine gt_transfer_naive_execute(this, mpi_comm, data_array, tag)
         this%grid%peers(i)%peer_color == this%recv_color) then
       send_count = send_count + 1
       payload_count = this%comm_descs(i)%payload_count
-      call MPI_Isend(send_bufs(send_offsets(i) + 1), payload_count, MPI_REAL8, &
+      call MPI_Isend(send_bufs(send_offsets(i) + 1), payload_count, GT_MPI_REAL, &
                      this%comm_descs(i)%dst_rank, tag, mpi_comm, send_reqs(send_count), ierr)
     end if
   end do
@@ -632,7 +638,7 @@ subroutine gt_transfer_naive_execute(this, mpi_comm, data_array, tag)
         this%grid%peers(i)%peer_color == this%sender_color) then
       recv_count = recv_count + 1
       payload_count = this%comm_descs(i)%payload_count
-      call MPI_Irecv(recv_bufs(recv_offsets(i) + 1), payload_count, MPI_REAL8, &
+      call MPI_Irecv(recv_bufs(recv_offsets(i) + 1), payload_count, GT_MPI_REAL, &
                      this%comm_descs(i)%src_rank, tag, mpi_comm, recv_reqs(recv_count), ierr)
     end if
   end do
@@ -988,7 +994,7 @@ subroutine gt_transfer_2stage_execute(this, mpi_comm, data_array, tag)
   implicit none
   class(gt_transfer_2stage_t), intent(inout) :: this
   integer, intent(in) :: mpi_comm         ! MPI 通信域
-  real(8), intent(inout) :: data_array(:,:,:,:)  ! 数据数组 (lon, lat, lev, mem)
+  yb_type, intent(inout) :: data_array(:,:,:,:)  ! 数据数组 (lon, lat, lev, mem)
   integer, intent(in) :: tag              ! MPI 消息 tag 基础值
 
   ! MPI 变量
@@ -997,10 +1003,10 @@ subroutine gt_transfer_2stage_execute(this, mpi_comm, data_array, tag)
   integer :: tag_payload_s1, tag_payload_s2
 
   ! 临时缓冲区 (每次 execute 分配/释放)
-  real(8), allocatable :: send_buf(:)            ! Sender 发送缓冲区
-  real(8), allocatable :: fwd_buf(:)             ! Forwarder 接收缓冲区
-  real(8), allocatable :: agg_buf(:)             ! Forwarder 聚合发送缓冲区
-  real(8), allocatable :: recv_agg_buf(:)        ! Receiver 聚合接收缓冲区
+  yb_type, allocatable :: send_buf(:)            ! Sender 发送缓冲区
+  yb_type, allocatable :: fwd_buf(:)             ! Forwarder 接收缓冲区
+  yb_type, allocatable :: agg_buf(:)             ! Forwarder 聚合发送缓冲区
+  yb_type, allocatable :: recv_agg_buf(:)        ! Receiver 聚合接收缓冲区
   integer, allocatable :: bucket_pos(:)          ! Forwarder 聚合时的写入位置
 
   ! MPI 请求数组 (临时)
@@ -1046,7 +1052,7 @@ subroutine gt_transfer_2stage_execute(this, mpi_comm, data_array, tag)
     ! 发送各 peer 的数据段
     do i = 1, num_peers
       payload_count = this%comm_descs(i)%payload_count
-      call MPI_Isend(send_buf(this%send_offsets(i) + 1), payload_count, MPI_REAL8, &
+      call MPI_Isend(send_buf(this%send_offsets(i) + 1), payload_count, GT_MPI_REAL, &
                      this%comm_descs(i)%forwarder_rank, tag_payload_s1, mpi_comm, &
                      stage1_payload_send_reqs(i), ierr)
     end do
@@ -1059,7 +1065,7 @@ subroutine gt_transfer_2stage_execute(this, mpi_comm, data_array, tag)
 
     do i = 1, this%my_n_fwd_recv
       call MPI_Irecv(fwd_buf(this%fwd_buf_offsets(i) + 1), this%fwd_recv_descs(1, i), &
-                     MPI_REAL8, this%fwd_recv_descs(2, i), tag_payload_s1, &
+                     GT_MPI_REAL, this%fwd_recv_descs(2, i), tag_payload_s1, &
                      mpi_comm, fwd_recv_reqs(i), ierr)
     end do
     call MPI_Waitall(this%my_n_fwd_recv, fwd_recv_reqs, MPI_STATUSES_IGNORE, ierr)
@@ -1082,7 +1088,7 @@ subroutine gt_transfer_2stage_execute(this, mpi_comm, data_array, tag)
     allocate(recv_agg_reqs(this%n_fwd_for_recv))
     do i = 1, this%n_fwd_for_recv
       call MPI_Irecv(recv_agg_buf(this%recv_fwd_offsets(i) + 1), this%recv_fwd_counts(i), &
-                     MPI_REAL8, this%recv_fwd_ranks(i), tag_payload_s2, &
+                     GT_MPI_REAL, this%recv_fwd_ranks(i), tag_payload_s2, &
                      mpi_comm, recv_agg_reqs(i), ierr)
     end do
   end if
@@ -1106,7 +1112,7 @@ subroutine gt_transfer_2stage_execute(this, mpi_comm, data_array, tag)
 
     ! 发送聚合后的数据
     do i = 1, this%n_unique_dst
-      call MPI_Isend(agg_buf(this%agg_offset(i) + 1), this%agg_count(i), MPI_REAL8, &
+      call MPI_Isend(agg_buf(this%agg_offset(i) + 1), this%agg_count(i), GT_MPI_REAL, &
                      this%agg_dst(i), tag_payload_s2, mpi_comm, &
                      fwd_send_reqs(i), ierr)
     end do
@@ -1244,7 +1250,7 @@ subroutine gt_transfer_execute(this, mpi_comm, data_array, tag)
   implicit none
   class(gt_transfer_t), intent(inout) :: this
   integer, intent(in) :: mpi_comm
-  real(8), intent(inout) :: data_array(:,:,:,:)
+  yb_type, intent(inout) :: data_array(:,:,:,:)
   integer, intent(in) :: tag
 
   if (.not. this%initialized) return

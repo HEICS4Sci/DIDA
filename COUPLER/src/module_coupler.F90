@@ -22,9 +22,16 @@ contains
     implicit none
 
     character(*), intent(in) :: file_path
+    integer :: ierr
+
     open (10, file=file_path, status='old')
     read (10, nml=namelist_total)
     close (10)
+
+    if (trim(comm_middleware) /= 'gt' .and. trim(comm_middleware) /= 'mct') then
+      call log_error_root("comm_middleware must be 'gt' or 'mct', got: '"//trim(comm_middleware)//"'")
+      call MPI_Abort(MPI_COMM_WORLD, 1, ierr)
+    end if
 
     call log_print_namelist()
   end subroutine

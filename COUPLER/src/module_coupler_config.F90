@@ -114,6 +114,8 @@ module coupler_config
   logical :: da_nc_enabled
   logical :: da_nc_force_fp32
   integer :: da_output_on = 1
+  ! DA<->NN 通信中间件: 'mct' 或 'gt'，默认 mct
+  character(16) :: comm_middleware = 'mct'
 
   !statements that specify the namelists
   namelist /namelist_total/ &
@@ -169,6 +171,7 @@ module coupler_config
     da_root               , &
     da_nc_enabled         , &
     da_nc_force_fp32       , &
-    da_output_on
+    da_output_on           , &
+    comm_middleware
 
 end module coupler_config 

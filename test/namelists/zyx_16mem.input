@@ -30,7 +30,7 @@
               70000, 85000, 92500, 100000
     da_asynchronous = 0
     da_mode = 0
-    ai_use_python             = .false.
+    ai_use_python             = .true.
     ai_share_process          = .false.
     fengwu_enabled            = .false.
     fengwu_config_file       = "/online1/thdida_group/share/exptest/fengwu-lite/configs/model_1440x721.yaml"
@@ -39,15 +39,16 @@
     fengwu_std_file          = "/online1/thdida_group/share/exptest/fengwu-lite/configs/fengwu_std.npy"
     atm_group = 0
     atm_group_num = 0
-    atm_stride = 64
+    atm_stride = 16
     atm_root = 0
-    da_group = 64
+    da_group = 16
     da_group_num = 1
-    da_stride = 64
+    da_stride = 16
     da_root = 0
     da_nc_enabled = .true.
     da_nc_force_fp32 = .true.
     da_output_on = 1
+    comm_middleware = 'mct' ! mct, gt
     vert_coord_template = 'wrf_l32'
     vert_coord_scheme = 'hybrid'
 /

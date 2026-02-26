@@ -125,7 +125,7 @@ contains
     character(*), intent(in) :: namelist_path
     integer, intent(in) :: MPI_DA_GROUP
     integer :: ierrs
-    integer :: nx, ny
+    integer :: nlat, nlon
     integer :: i
     integer :: n
     integer :: n_var
@@ -186,11 +186,11 @@ contains
     end if
 
     !print *, "da:", lrank, xst, xed, yst, yed
-    nx = xed - xst + 1
-    ny = yed - yst + 1
+    nlon = xed - xst + 1
+    nlat = yed - yst + 1
 
-    ! coords(1) lon, nx
-    ! coords(2) lat, ny
+    ! coords(1) lon, nlon
+    ! coords(2) lat, nlat
     call log_notice( &
       "proc_coords=("//trim(to_str(coords(1)))//","//trim(to_str(coords(2)))//"), "// &
       "proc_dims=("//trim(to_str(dims(1)))//","//trim(to_str(dims(2)))//"), "// &
@@ -212,7 +212,7 @@ contains
     ! print *, "da_parallel_nmax", n_max
 
     ! call obs_init(ens)
-    call pro_info_init(ny, nx, coords(2) + 1, coords(1) + 1, y_sec, y_res, x_sec, x_res)
+    call pro_info_init(nlat, nlon, coords(2) + 1, coords(1) + 1, y_sec, y_res, x_sec, x_res)
     ! call pro_info_show()
 
     ! TODO:
@@ -224,7 +224,7 @@ contains
     ! rank, coords(2)+1, coords(1)+1, dims(2), dims(1), &
     ! da_block_interval, da_block_overlap, da_gc_enable, .true., &
     ! da_loc_distance, da_obs_dense, pos2id, MPI_DA_GROUP, da_rc)
-    call letkf_init(ny, nx, n_max, rank, coords(2) + 1, coords(1) + 1, dims(2), dims(1), xst, yst, &
+    call letkf_init(nlat, nlon, n_max, rank, coords(2) + 1, coords(1) + 1, dims(2), dims(1), xst, yst, &
                     MPI_DA_GROUP, pos2id)
 
     !print *,'lekf init sucess'
@@ -244,15 +244,15 @@ contains
 
   end subroutine init_da_parallel
 
-  subroutine run_da_parallel(n_max, nx, ny, num_times, xb_in, xa_out, spread_b, spread_a)
+  subroutine run_da_parallel(n_max, nlat, nlon, num_times, xb_in, xa_out, spread_b, spread_a)
 
     integer, intent(in) :: n_max
-    integer, intent(in) :: nx, ny
+    integer, intent(in) :: nlat, nlon
     integer, intent(in) :: num_times
-    axb_type, intent(in) :: xb_in(ens, n_max, 1 - da_halo:nx + da_halo, 1 - da_halo:ny + da_halo)
-    axb_type, intent(out) :: xa_out(ens, n_max, 1 - da_halo:nx + da_halo, 1 - da_halo:ny + da_halo)
-    axb_type, intent(out) :: spread_b(n_max, 1:nx, 1:ny)
-    axb_type, intent(out) :: spread_a(n_max, 1:nx, 1:ny)
+    axb_type, intent(in) :: xb_in(ens, n_max, 1 - da_halo:nlat + da_halo, 1 - da_halo:nlon + da_halo)
+    axb_type, intent(out) :: xa_out(ens, n_max, 1 - da_halo:nlat + da_halo, 1 - da_halo:nlon + da_halo)
+    axb_type, intent(out) :: spread_b(n_max, 1:nlat, 1:nlon)
+    axb_type, intent(out) :: spread_a(n_max, 1:nlat, 1:nlon)
 
 #if (HALF_PRECISION == 1)
     type(rpe_var) :: tmp
@@ -261,15 +261,15 @@ contains
     axb_type:: axa_update
 
     if (num_times == 0) then
-      allocate (xb(ens, n_max, 1 - da_halo:nx + da_halo, 1 - da_halo:ny + da_halo))
-      allocate (axb(n_max, 1 - da_halo:nx + da_halo, 1 - da_halo:ny + da_halo))
-      allocate (xa(ens, n_max, 1 - da_halo:nx + da_halo, 1 - da_halo:ny + da_halo))
-      allocate (axa(n_max, 1 - da_halo:nx + da_halo, 1 - da_halo:ny + da_halo))
+      allocate (xb(ens, n_max, 1 - da_halo:nlat + da_halo, 1 - da_halo:nlon + da_halo))
+      allocate (axb(n_max, 1 - da_halo:nlat + da_halo, 1 - da_halo:nlon + da_halo))
+      allocate (xa(ens, n_max, 1 - da_halo:nlat + da_halo, 1 - da_halo:nlon + da_halo))
+      allocate (axa(n_max, 1 - da_halo:nlat + da_halo, 1 - da_halo:nlon + da_halo))
     end if
 
     ! dnn2letkf
-    do i = 1 - da_halo, ny + da_halo
-      do j = 1 - da_halo, nx + da_halo
+    do i = 1 - da_halo, nlon + da_halo
+      do j = 1 - da_halo, nlat + da_halo
         do k = 1, n_max
           do ens_num = 1, ens
             if (isnan(xb_in(ens_num, k, j, i))) then
@@ -298,10 +298,10 @@ contains
     call letkf_run(num_times, xb, axb, xa, axa)
 
     ! letkf2dnn
-    do i = 1 - da_halo, ny + da_halo
-      do j = 1 - da_halo, nx + da_halo
+    do i = 1 - da_halo, nlon + da_halo
+      do j = 1 - da_halo, nlat + da_halo
         do k = 1, n_max
-          if (i < 1 .or. i > ny .or. j < 1 .or. j > nx) then
+          if (i < 1 .or. i > nlon .or. j < 1 .or. j > nlat) then
             xa_out(1:ens, k, j, i) = 0
           else if (abs(grid_lat(j)) <= da_polar_letkf_lat) then
 !            xa_out(1:ens, k, j, i) = xa(1:ens, k, j, i) + axa(k, j, i)

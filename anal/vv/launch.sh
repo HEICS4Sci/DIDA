@@ -112,7 +112,7 @@ then
    # sw
    if [[ "$USE_NC" == 1 ]]; then
       echo "Use netcdf files for verification."
-      salloc -J dida-vv -n $p -p intel mpirun -n $p python consumer-level-nc-update-corun.py ../$pic_path ../namelist/initial_for_obstat.input 1234
+      salloc --exclusive -J dida-vv -n $p -p intel mpirun -n $p python consumer-level-nc-update-corun.py ../$pic_path ../namelist/initial_for_obstat.input 1234
    else
       echo "Use binary files for verification."
       python cal_rmse.py ../$pic_path ../namelist/initial_for_obstat.input 1234
