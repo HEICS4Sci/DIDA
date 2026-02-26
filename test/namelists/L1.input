@@ -36,7 +36,11 @@
     da_mode = 0
     ai_use_python             = .true.
     ai_share_process          = .false.
-    ai_parameter_path         = "/home/thdida_group/thdida/data/zyx/dida/DA/NN/parameters_bin"
+    fengwu_enabled            = .false.
+    fengwu_config_file       = "/online1/thdida_group/share/exptest/fengwu-lite/configs/model_1440x721.yaml"
+    fengwu_checkpoint_path   = "/online1/thdida_group/share/exptest/fengwu-lite/configs/weights_128x256_22.bin"
+    fengwu_mean_file         = "/online1/thdida_group/share/exptest/fengwu-lite/configs/fengwu_mean.npy"
+    fengwu_std_file          = "/online1/thdida_group/share/exptest/fengwu-lite/configs/fengwu_std.npy"
     atm_group = 0
     atm_group_num = 0
     atm_stride = 64
@@ -48,6 +52,7 @@
     da_nc_enabled = .true.
     da_nc_force_fp32 = .true.
     da_output_on = 1
+    comm_middleware = 'mct'
     vert_coord_template = 'wrf_l32'
     vert_coord_scheme = 'hybrid'
 /
@@ -106,6 +111,7 @@
     if_regular = .true.
     obs_hrz_interval_lon = 4
     obs_hrz_interval_lat = 4
+    obs_pole_lon_num = 5
     lat_a = 50.0
     lat_b = 85.0
     obs_vtc_interval = 1

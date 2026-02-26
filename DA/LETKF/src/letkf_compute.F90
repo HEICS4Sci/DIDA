@@ -1,7 +1,7 @@
 ! Calculate the data assimilation in current process
 
 ! ens        : ensemble number
-! nx, ny     : block size in a process, nx, ny horizonal
+! nlat, nlon : block size in a process, nlat(lat), nlon(lon) horizontal
 ! halo       : size of halo region
 ! n          : number of prognostic variables
 ! cube_n     : letkf cube size
@@ -13,15 +13,16 @@
 subroutine letkf_compute_nooverlap(xb, axb, xa, axa, ntimes, &
    yb, dis, rdiaginv, rloc, tmp_gc, tmp_flag)
    use string
+   use flogger
    use check_nan_mod
    use, intrinsic :: ieee_arithmetic
 
    ! background
-   xb_type, intent(in) :: xb(ens, n, 1 - halo:nx + halo, 1 - halo:ny + halo)
-   axb_type, intent(in) :: axb(n, 1 - halo:nx + halo, 1 - halo:ny + halo)
+   xb_type, intent(in) :: xb(ens, n, 1 - halo:nlat + halo, 1 - halo:nlon + halo)
+   axb_type, intent(in) :: axb(n, 1 - halo:nlat + halo, 1 - halo:nlon + halo)
    ! analysis
-   xb_type, intent(out) :: xa(ens, n, 1 - halo:nx + halo, 1 - halo:ny + halo)
-   axb_type, intent(out) :: axa(n, 1 - halo:nx + halo, 1 - halo:ny + halo)
+   xb_type, intent(out) :: xa(ens, n, 1 - halo:nlat + halo, 1 - halo:nlon + halo)
+   axb_type, intent(out) :: axa(n, 1 - halo:nlat + halo, 1 - halo:nlon + halo)
 
    integer, intent(in) :: ntimes
 
@@ -101,10 +102,14 @@ subroutine letkf_compute_nooverlap(xb, axb, xa, axa, ntimes, &
    real(8), allocatable :: recv_avg(:)
    integer :: global_max_obs, global_min_obs
    real(8) :: global_avg_obs
+   ! 观测数为0的格点坐标（用于结束打印）
+   integer :: max_cubes, num_zero, idx
+   integer, allocatable :: zero_i(:), zero_j(:)
+   character(len=65536) :: msg_n0
 
    if (da_collect_matrix) then
-      collect_lat_num = min(max_collect_latlon, nx)
-      collect_lon_num = min(max_collect_latlon, ny)
+      collect_lat_num = min(max_collect_latlon, nlat)
+      collect_lon_num = min(max_collect_latlon, nlon)
       ! allocate (evd_mat(ens, ens))
       allocate (evd_mats(ens, ens, collect_lat_num, collect_lon_num))
 
@@ -125,20 +130,23 @@ subroutine letkf_compute_nooverlap(xb, axb, xa, axa, ntimes, &
    cube_count = 0
    local_max_obs = 0
    local_min_obs = huge(local_min_obs)
+   max_cubes = ((nlon - 1)/cube_n + 1)*((nlat - 1)/cube_n + 1)
+   allocate (zero_i(max_cubes), zero_j(max_cubes))
+   num_zero = 0
 
-   do i = 1, ny, cube_n
+   do i = 1, nlon, cube_n
 
       si = i
       ei = i + cube_n - 1
       if (si < 1) si = 1
-      if (ei > ny) ei = ny
+      if (ei > nlon) ei = nlon
 
-      do j = 1, nx, cube_n
+      do j = 1, nlat, cube_n
 
          sj = j
          ej = j + cube_n - 1
          if (sj < 1) sj = 1
-         if (ej > nx) ej = nx
+         if (ej > nlat) ej = nlat
 
          ! if (letkf_rk == 3) then
          !   print *, "rank 3 processing cube i,j:", i, j
@@ -185,8 +193,8 @@ subroutine letkf_compute_nooverlap(xb, axb, xa, axa, ntimes, &
                   evd_mats(:, :, j, i) = evd_mat(:, :)
                   collect_need_output = .true.
                end if
-               if (at_south .and. (at_west .or. at_prime) .and. j >= (nx - collect_lat_num + 1) .and. i <= collect_lon_num) then
-                  evd_mats(:, :, j - (nx - collect_lat_num), i) = evd_mat(:, :)
+               if (at_south .and. (at_west .or. at_prime) .and. j >= (nlat - collect_lat_num + 1) .and. i <= collect_lon_num) then
+                  evd_mats(:, :, j - (nlat - collect_lat_num), i) = evd_mat(:, :)
                   collect_need_output = .true.
                end if
             end if
@@ -202,11 +210,23 @@ subroutine letkf_compute_nooverlap(xb, axb, xa, axa, ntimes, &
             call GPTLstop("xb_2_xa")
          else
             ! nobsl=0：无观测，分析=背景，直接复制
+            num_zero = num_zero + 1
+            zero_i(num_zero) = i
+            zero_j(num_zero) = j
             xa(:, :, sj:ej, si:ei) = xb(:, :, sj:ej, si:ei)
             axa(:, sj:ej, si:ei) = axb(:, sj:ej, si:ei)
          end if
       end do
    end do
+
+   ! 各进程结束后打印观测数为0的格点坐标（拼成一行）
+   msg_n0 = ""
+   do idx = 1, num_zero
+      if (idx > 1) msg_n0 = trim(msg_n0) // ","
+      msg_n0 = trim(msg_n0) // "(" // to_str(zero_i(idx)) // "," // to_str(zero_j(idx)) // ")"
+   end do
+   call log_notice("[letkf_compute] [NoVertical] rank " // to_str(letkf_rk) // " nobsl=0 cubes " // to_str(num_zero) // ": " // trim(msg_n0))
+   deallocate (zero_i, zero_j)
 
    call GPTLstart("da_collect_matrix_output")
    if (da_collect_matrix) then
@@ -228,8 +248,8 @@ subroutine letkf_compute_nooverlap(xb, axb, xa, axa, ntimes, &
             write (desc_unit, '(A,I0)') 'rank: ', letkf_rk
             write (desc_unit, '(A,I0)') 'yb_size: ', yb_size
             write (desc_unit, '(A,I0)') 'ens: ', ens
-            write (desc_unit, '(A,I0)') 'lat_points: ', nx
-            write (desc_unit, '(A,I0)') 'lon_points: ', ny
+            write (desc_unit, '(A,I0)') 'lat_points: ', nlat
+            write (desc_unit, '(A,I0)') 'lon_points: ', nlon
             write (desc_unit, '(A,I0)') 'collect latitude num: ', collect_lat_num
             write (desc_unit, '(A,I0)') 'collect longitude num: ', collect_lon_num
             write (desc_unit, '(A,1X,L1)') 'at north:', at_north
@@ -410,13 +430,15 @@ end subroutine
 ! With vertical localization
 subroutine letkf_compute_nooverlap_vertical(xb, axb, xa, axa, ntimes, &
    yb, dis, rdiaginv, rloc, rloc_no_vertical, obs_lnp, tmp_gc, tmp_flag)
+   use string
+   use flogger
 
    ! background
-   xb_type, intent(in) :: xb(ens, n, 1 - halo:nx + halo, 1 - halo:ny + halo)
-   axb_type, intent(in) :: axb(n, 1 - halo:nx + halo, 1 - halo:ny + halo)
+   xb_type, intent(in) :: xb(ens, n, 1 - halo:nlat + halo, 1 - halo:nlon + halo)
+   axb_type, intent(in) :: axb(n, 1 - halo:nlat + halo, 1 - halo:nlon + halo)
    ! analysis
-   xb_type, intent(out) :: xa(ens, n, 1 - halo:nx + halo, 1 - halo:ny + halo)
-   axb_type, intent(out) :: axa(n, 1 - halo:nx + halo, 1 - halo:ny + halo)
+   xb_type, intent(out) :: xa(ens, n, 1 - halo:nlat + halo, 1 - halo:nlon + halo)
+   axb_type, intent(out) :: axa(n, 1 - halo:nlat + halo, 1 - halo:nlon + halo)
 
    integer, intent(in) :: ntimes
 
@@ -500,10 +522,14 @@ subroutine letkf_compute_nooverlap_vertical(xb, axb, xa, axa, ntimes, &
    real(8), allocatable :: recv_avg(:)
    integer :: global_max_obs, global_min_obs
    real(8) :: global_avg_obs
+   ! 观测数为0的格点坐标（用于结束打印）
+   integer :: max_cubes_v, num_zero_v, idx_v
+   integer, allocatable :: zero_i_v(:), zero_j_v(:)
+   character(len=65536) :: msg_n0_v
 
    if (da_collect_matrix) then
-      collect_lat_num = min(max_collect_latlon, nx)
-      collect_lon_num = min(max_collect_latlon, ny)
+      collect_lat_num = min(max_collect_latlon, nlat)
+      collect_lon_num = min(max_collect_latlon, nlon)
       ! allocate (evd_mat(ens, ens))
       allocate (evd_mats(ens, ens, collect_lat_num, collect_lon_num))
 
@@ -520,22 +546,25 @@ subroutine letkf_compute_nooverlap_vertical(xb, axb, xa, axa, ntimes, &
    cube_count = 0
    local_max_obs = 0
    local_min_obs = huge(local_min_obs)
+   max_cubes_v = ((nlon - 1)/cube_n + 1)*((nlat - 1)/cube_n + 1)
+   allocate (zero_i_v(max_cubes_v), zero_j_v(max_cubes_v))
+   num_zero_v = 0
 
-   do i = 1, ny, cube_n
+   do i = 1, nlon, cube_n
 
       si = i
       ei = i + cube_n - 1
       if (si < 1) si = 1
-      if (ei > ny) ei = ny
+      if (ei > nlon) ei = nlon
 
       center_i = (si + ei)/2
 
-      do j = 1, nx, cube_n
+      do j = 1, nlat, cube_n
 
          sj = j
          ej = j + cube_n - 1
          if (sj < 1) sj = 1
-         if (ej > nx) ej = nx
+         if (ej > nlat) ej = nlat
 
          center_j = (sj + ej)/2
 
@@ -603,8 +632,8 @@ subroutine letkf_compute_nooverlap_vertical(xb, axb, xa, axa, ntimes, &
                      evd_mats(:, :, j, i) = evd_mat(:, :)
                      collect_need_output = .true.
                   end if
-                  if (at_south .and. (at_west .or. at_prime) .and. j >= (nx - collect_lat_num + 1) .and. i <= collect_lon_num) then
-                     evd_mats(:, :, j - (nx - collect_lat_num), i) = evd_mat(:, :)
+                  if (at_south .and. (at_west .or. at_prime) .and. j >= (nlat - collect_lat_num + 1) .and. i <= collect_lon_num) then
+                     evd_mats(:, :, j - (nlat - collect_lat_num), i) = evd_mat(:, :)
                      collect_need_output = .true.
                   end if
                end if
@@ -645,15 +674,27 @@ subroutine letkf_compute_nooverlap_vertical(xb, axb, xa, axa, ntimes, &
             end do
          else
             ! nobsl=0：无观测，分析=背景
+            num_zero_v = num_zero_v + 1
+            zero_i_v(num_zero_v) = i
+            zero_j_v(num_zero_v) = j
             xa(:, :, sj:ej, si:ei) = xb(:, :, sj:ej, si:ei)
          end if
 
       end do
    end do
 
+   ! 各进程结束后打印观测数为0的格点坐标（拼成一行）
+   msg_n0_v = ""
+   do idx_v = 1, num_zero_v
+      if (idx_v > 1) msg_n0_v = trim(msg_n0_v) // ","
+      msg_n0_v = trim(msg_n0_v) // "(" // to_str(zero_i_v(idx_v)) // "," // to_str(zero_j_v(idx_v)) // ")"
+   end do
+   call log_notice("[letkf_compute] [Vertical] rank " // to_str(letkf_rk) // " nobsl=0 cubes " // to_str(num_zero_v) // ": " // trim(msg_n0_v))
+   deallocate (zero_i_v, zero_j_v)
+
    call GPTLstart("xa_axa")
-   do i = 1, ny
-      do j = 1, nx
+   do i = 1, nlon
+      do j = 1, nlat
          do var_iter = 1, n
             axa(var_iter, j, i) = 0
             do ens_num = 1, ens
@@ -687,8 +728,8 @@ subroutine letkf_compute_nooverlap_vertical(xb, axb, xa, axa, ntimes, &
             write (desc_unit, '(A,I0)') 'rank: ', letkf_rk
             write (desc_unit, '(A,I0)') 'yb_size: ', yb_size
             write (desc_unit, '(A,I0)') 'ens: ', ens
-            write (desc_unit, '(A,I0)') 'lat_points: ', nx
-            write (desc_unit, '(A,I0)') 'lon_points: ', ny
+            write (desc_unit, '(A,I0)') 'lat_points: ', nlat
+            write (desc_unit, '(A,I0)') 'lon_points: ', nlon
             write (desc_unit, '(A,I0)') 'collect latitude num: ', collect_lat_num
             write (desc_unit, '(A,I0)') 'collect longitude num: ', collect_lon_num
             write (desc_unit, '(A,1X,L1)') 'at north:', at_north
@@ -794,11 +835,11 @@ end subroutine
 ! subroutine letkf_compute(xb, axb, xa, axa)
 
 !     ! background
-!     xb_type, intent(in) :: xb(ens, n, 1 - halo:nx + halo, 1 - halo:ny + halo)
-!     axb_type, intent(in) :: axb(n, 1 - halo:nx + halo, 1 - halo:ny + halo)
+!     xb_type, intent(in) :: xb(ens, n, 1 - halo:nlat + halo, 1 - halo:nlon + halo)
+!     axb_type, intent(in) :: axb(n, 1 - halo:nlat + halo, 1 - halo:nlon + halo)
 !     ! analysis
-!     xb_type, intent(out) :: xa(ens, n, 1 - halo:nx + halo, 1 - halo:ny + halo)
-!     axb_type, intent(out) :: axa(n, 1 - halo:nx + halo, 1 - halo:ny + halo)
+!     xb_type, intent(out) :: xa(ens, n, 1 - halo:nlat + halo, 1 - halo:nlon + halo)
+!     axb_type, intent(out) :: axa(n, 1 - halo:nlat + halo, 1 - halo:nlon + halo)
 
 !     ! halo region for overlapped cubes
 !     integer :: halo_s
@@ -833,7 +874,7 @@ end subroutine
 !     integer :: si, sj, ei, ej
 
 !     ! handle overlap of cubes
-!     yb_type :: cube_count(1 - overlap/2:nx + overlap/2, 1 - overlap/2:ny + overlap/2)
+!     yb_type :: cube_count(1 - overlap/2:nlat + overlap/2, 1 - overlap/2:nlon + overlap/2)
 
 !     halo_s = overlap/2
 
@@ -841,19 +882,19 @@ end subroutine
 !     axa(:, :, :) = 0
 !     cube_count(:, :) = 0
 
-!     do i = 1, ny, cube_n - overlap
+!     do i = 1, nlon, cube_n - overlap
 
 !         si = i
 !         ei = i + cube_n - 1
 !         if (si < 1) si = 1
-!         if (ei > ny) ei = ny
+!         if (ei > nlon) ei = nlon
 
-!         do j = 1, nx, cube_n - overlap
+!         do j = 1, nlat, cube_n - overlap
 
 !             sj = j
 !             ej = j + cube_n - 1
 !             if (sj < 1) sj = 1
-!             if (ej > nx) ej = nx
+!             if (ej > nlat) ej = nlat
 
 !             ! sk = 1
 !             ! ek = nz
@@ -885,8 +926,8 @@ end subroutine
 !         end do
 !     end do
 
-!     do i = 1, ny
-!         do j = 1, nx
+!     do i = 1, nlon
+!         do j = 1, nlat
 !             xa(:, :, j, i) = xa(:, :, j, i)/cube_count(j, i)
 !             axa(:, j, i) = axa(:, j, i)/cube_count(j, i)
 !             !if (pid == 0 .and. mod(j, 10) == 0 .and. mod(i, 10) == 0) print *, pid, axa(1, j, i), j, i
@@ -902,11 +943,11 @@ subroutine xb_2_xa_batch(batch, si_array, ei_array, sj_array, ej_array, xb, axb,
    integer, dimension(batch), intent(in) :: si_array, ei_array, sj_array, ej_array
 
    ! background
-   xb_type, intent(in) :: xb(ens, n, 1 - halo:nx + halo, 1 - halo:ny + halo)
-   axb_type, intent(in) :: axb(n, 1 - halo:nx + halo, 1 - halo:ny + halo)
+   xb_type, intent(in) :: xb(ens, n, 1 - halo:nlat + halo, 1 - halo:nlon + halo)
+   axb_type, intent(in) :: axb(n, 1 - halo:nlat + halo, 1 - halo:nlon + halo)
    ! analysis
-   xb_type, intent(out) :: xa(ens, n, 1 - halo:nx + halo, 1 - halo:ny + halo)
-   axb_type, intent(out) :: axa(n, 1 - halo:nx + halo, 1 - halo:ny + halo)
+   xb_type, intent(out) :: xa(ens, n, 1 - halo:nlat + halo, 1 - halo:nlon + halo)
+   axb_type, intent(out) :: axa(n, 1 - halo:nlat + halo, 1 - halo:nlon + halo)
 
    yb_type, intent(in) :: trans(ens, ens, batch)
    yb_type, intent(in) :: overline_w(ens, batch)
@@ -1038,9 +1079,9 @@ subroutine xb_add2_xa(dy, dx, sj, si, xb, axb, xa, axa, trans, overline_w)
    do i = 1, dx
       do j = 1, dy
          ! halo_factor = 1
-         ! if ((i <= overlap .and. si .ne. 1 - halo_s) .or. (dx - i + 1 <= overlap .and. si + dx - 1 .ne. nx + halo_s)) &
+         ! if ((i <= overlap .and. si .ne. 1 - halo_s) .or. (dx - i + 1 <= overlap .and. si + dx - 1 .ne. nlat + halo_s)) &
          ! halo_factor = halo_factor * 2
-         ! if ((j <= overlap .and. sj .ne. 1 - halo_s) .or. (dy - j + 1 <= overlap .and. sj + dy - 1 .ne. ny + halo_s)) &
+         ! if ((j <= overlap .and. sj .ne. 1 - halo_s) .or. (dy - j + 1 <= overlap .and. sj + dy - 1 .ne. nlon + halo_s)) &
          ! halo_factor = halo_factor * 2
          do var = 1, n
             mean = 0

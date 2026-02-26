@@ -96,7 +96,13 @@ module coupler_config
   integer :: da_mode
   logical :: ai_use_python
   logical :: ai_share_process
-  character(500) :: ai_parameter_path
+  ! FengWu: enable/disable all FengWu API calls (init/run/normalization/finalize)
+  logical :: fengwu_enabled = .false.
+  ! FengWu: config/checkpoint/mean/std (EXPTEST_ROOT=/online1/thdida_group/share/exptest; 25km=1440x721, 100km=128x256)
+  character(500) :: fengwu_config_file
+  character(500) :: fengwu_checkpoint_path
+  character(500) :: fengwu_mean_file
+  character(500) :: fengwu_std_file
   integer :: atm_group
   integer :: atm_group_num
   integer :: atm_stride
@@ -108,6 +114,8 @@ module coupler_config
   logical :: da_nc_enabled
   logical :: da_nc_force_fp32
   integer :: da_output_on = 1
+  ! DA<->NN 通信中间件: 'mct' 或 'gt'，默认 mct
+  character(16) :: comm_middleware = 'mct'
 
   !statements that specify the namelists
   namelist /namelist_total/ &
@@ -148,7 +156,11 @@ module coupler_config
     da_mode               , &
     ai_use_python         , &
     ai_share_process      , &
-    ai_parameter_path     , &
+    fengwu_enabled        , &
+    fengwu_config_file    , &
+    fengwu_checkpoint_path, &
+    fengwu_mean_file      , &
+    fengwu_std_file       , &
     atm_group             , &
     atm_group_num         , &
     atm_stride            , &
@@ -159,6 +171,7 @@ module coupler_config
     da_root               , &
     da_nc_enabled         , &
     da_nc_force_fp32       , &
-    da_output_on
+    da_output_on           , &
+    comm_middleware
 
 end module coupler_config 

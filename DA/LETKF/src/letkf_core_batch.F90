@@ -18,11 +18,11 @@
 !    use string
 
 !    ! background
-!    xb_type,  intent(in) :: xb(ens, n, 1-halo:nx+halo, 1-halo:ny+halo)
-!    axb_type, intent(in) :: axb(n, 1-halo:nx+halo, 1-halo:ny+halo)
+!    xb_type,  intent(in) :: xb(ens, n, 1-halo:nlat+halo, 1-halo:nlon+halo)
+!    axb_type, intent(in) :: axb(n, 1-halo:nlat+halo, 1-halo:nlon+halo)
 !    ! analysis
-!    xb_type,  intent(out) :: xa(ens, n, 1-halo:nx+halo, 1-halo:ny+halo)
-!    axb_type, intent(out) :: axa(n, 1-halo:nx+halo, 1-halo:ny+halo)
+!    xb_type,  intent(out) :: xa(ens, n, 1-halo:nlat+halo, 1-halo:nlon+halo)
+!    axb_type, intent(out) :: axa(n, 1-halo:nlat+halo, 1-halo:nlon+halo)
 
 !    ! yb       : objected observation variation
 !    ! ayb      : average objected observation
@@ -79,19 +79,19 @@
 !    ! call MPI_COMM_RANK(comm_letkf, rk, ierr)
 !    batch_cnt = 0
 
-!    do i = 1, ny, cube_n
+!    do i = 1, nlon, cube_n
 
 !       si = i
 !       ei = i + cube_n - 1
 !       if (si < 1)  si = 1
-!       if (ei > ny) ei = ny
+!       if (ei > nlon) ei = nlon
 
-!       do j = 1, nx, cube_n
+!       do j = 1, nlat, cube_n
 
 !          sj = j
 !          ej = j + cube_n - 1
 !          if (sj < 1)  sj = 1
-!          if (ej > nx) ej = nx
+!          if (ej > nlat) ej = nlat
 
 !          batch_cnt = batch_cnt + 1
 !          si_array(batch_cnt) = si
@@ -99,7 +99,7 @@
 !          ei_array(batch_cnt) = ei
 !          ej_array(batch_cnt) = ej
 
-!          if((batch_cnt .eq. batch_num) .or. ((i + cube_n .gt. ny) .and. (j + cube_n .gt. nx))) then
+!          if((batch_cnt .eq. batch_num) .or. ((i + cube_n .gt. nlon) .and. (j + cube_n .gt. nlat))) then
 ! #if (DEBUG == 1)
 !             call GPTLstart("Generate Yb matrix")
 ! #endif

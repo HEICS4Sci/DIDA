@@ -967,12 +967,16 @@
     integer :: my_av_size
     integer :: lim, st, ed, len_total, idtags, reqlen
     integer,dimension(:),pointer   :: map_reqs, map_sts
+    real :: progress, next_progress
 
     lim = 10000000
 
     call MP_comm_rank(mycomm, Lid, ierr)
 
     ! Get Remote Map Info
+    if (Lid == 0) then
+      write(*,'(A,I0)') 'RouterInit: Getting the number of overlapped processes, RemoteSegs=', RemoteSegs
+    end if
 
     RemoteRootID = ComponentRootRank(othercomp, ThisMCTWorld)
     MyGSegs = GlobalSegMap_ngseg(GSMap)
@@ -1098,6 +1102,7 @@
     max_overlap_segs = 0
 
     rst = 1
+    next_progress = 0.1
     do while(1)
       rp = RemoteSegPe(rst)
       do i = rst, RemoteSegs
@@ -1167,6 +1172,17 @@
         end if
       end if
 
+      progress = real(red) / real(max(1, RemoteSegs))
+      if (progress >= next_progress) then
+        if (Lid == 0) then
+          write(*,'(A,F6.2,A,I0,A,I0)') 'RouterInit: overlapped processes progress: ', &
+            progress*100.0, '% ', red, ' of ', RemoteSegs
+        end if
+        do while (next_progress <= progress)
+          next_progress = next_progress + 0.1
+        end do
+      end if
+
       rst = red + 1
       deallocate(RSegStart)
       deallocate(Rtemp)
@@ -1201,6 +1217,7 @@
     overlap_proc = 0
 
     rst = 1
+    next_progress = 0.1
     do while(1)
       rp = RemoteSegPe(rst)
       do i = rst, RemoteSegs
@@ -1288,6 +1305,17 @@
         Rout%locsize(overlap_proc) = 0
         do i = 1, overlap_seg
           Rout%locsize(overlap_proc) = Rout%locsize(overlap_proc) + Rout%seg_lengths(overlap_proc,i)
+        end do
+      end if
+
+      progress = real(red) / real(max(1, RemoteSegs))
+      if (progress >= next_progress) then
+        if (Lid == 0) then
+          write(*,'(A,F6.2,A,I0,A,I0,A)') 'RouterInit: ', progress*100.0, '% ', red, &
+            ' of ', RemoteSegs, ' remote segments scanned'
+        end if
+        do while (next_progress <= progress)
+          next_progress = next_progress + 0.1
         end do
       end if
 

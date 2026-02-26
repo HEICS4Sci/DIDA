@@ -21,12 +21,12 @@ module letkf_mod
   private
 
 ! ens        : ensemble number
-! nx, ny     : block size in a process, nx(lat), ny(lon) horizonal
+! nlat, nlon : block size in a process, nlat(lat), nlon(lon) horizontal
 ! halo       : size of halo region
 ! n          : number of prognostic variables with level
   integer :: letkf_rk
   integer :: ens
-  integer :: nx, ny, nz, halo
+  integer :: nlat, nlon, nz, halo
   integer :: n
 
 ! inflation_factor : inflation coefficient in computation
@@ -179,14 +179,14 @@ contains
     ! xb  : background variation
     ! axb : average background
 
-    xb_type, intent(in) :: xb(ens, n, 1 - halo:nx + halo, 1 - halo:ny + halo)
-    axb_type, intent(in) :: axb(n, 1 - halo:nx + halo, 1 - halo:ny + halo)
+    xb_type, intent(in) :: xb(ens, n, 1 - halo:nlat + halo, 1 - halo:nlon + halo)
+    axb_type, intent(in) :: axb(n, 1 - halo:nlat + halo, 1 - halo:nlon + halo)
 
     ! xb  : analyses variation
     ! axb : average analyses
 
-    xb_type, intent(out) :: xa(ens, n, 1 - halo:nx + halo, 1 - halo:ny + halo)
-    axb_type, intent(out) :: axa(n, 1 - halo:nx + halo, 1 - halo:ny + halo)
+    xb_type, intent(out) :: xa(ens, n, 1 - halo:nlat + halo, 1 - halo:nlon + halo)
+    axb_type, intent(out) :: axa(n, 1 - halo:nlat + halo, 1 - halo:nlon + halo)
 
     integer :: i, j, k, indx
 

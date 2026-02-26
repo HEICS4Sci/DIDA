@@ -1,5 +1,5 @@
 ! letkf initialization
-subroutine letkf_init(nx_in, ny_in, n_in, pid_in, &
+subroutine letkf_init(nlat_in, nlon_in, n_in, pid_in, &
    global_bx_in, global_by_in, global_nx_in, global_ny_in, global_xst_in, global_yst_in, &
    comm_letkf_in, pos2id)
 
@@ -10,7 +10,7 @@ subroutine letkf_init(nx_in, ny_in, n_in, pid_in, &
    use splitchar
    ! use mpal
 
-   integer, intent(in) :: nx_in, ny_in, n_in, pid_in
+   integer, intent(in) :: nlat_in, nlon_in, n_in, pid_in
    integer, intent(in) :: global_bx_in, global_by_in
    integer, intent(in) :: global_nx_in, global_ny_in
    integer, intent(in) :: global_xst_in, global_yst_in
@@ -27,8 +27,8 @@ subroutine letkf_init(nx_in, ny_in, n_in, pid_in, &
    integer :: cnt
 
    ens = svr_ensemble
-   nx = nx_in
-   ny = ny_in
+   nlat = nlat_in
+   nlon = nlon_in
    nz = num_lev
    halo = da_halo
    n = n_in

@@ -8,6 +8,4 @@
 #define yb_size       4
 #define ayb_size      4
 
-!#define USE_ONLINE_PERLIN
-
 #endif

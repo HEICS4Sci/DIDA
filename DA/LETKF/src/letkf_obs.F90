@@ -16,8 +16,8 @@
 subroutine gen_obs_struct(ntimes, xb, axb)
 
    integer,  intent(in) :: ntimes
-   xb_type,  intent(in) :: xb(ens, n, 1-halo:nx+halo, 1-halo:ny+halo)
-   axb_type, intent(in) :: axb(n, 1-halo:nx+halo, 1-halo:ny+halo)
+   xb_type,  intent(in) :: xb(ens, n, 1-halo:nlat+halo, 1-halo:nlon+halo)
+   axb_type, intent(in) :: axb(n, 1-halo:nlat+halo, 1-halo:nlon+halo)
    
    !!!----- zzz新建临时数组，避免传参切片内存 -----
    
@@ -63,8 +63,8 @@ subroutine gen_obs_struct(ntimes, xb, axb)
          call GPTLstart("Obslist get count")
 #endif
          if (ntimes == 0) then
-            call allocate_obslist(grid_lat(1), grid_lat(nx+1), &
-               grid_lon(1), grid_lon(ny+1), ntimes, obs_type_list(i), self)
+            call allocate_obslist(grid_lat(1), grid_lat(nlat+1), &
+               grid_lon(1), grid_lon(nlon+1), ntimes, obs_type_list(i), self)
          end if
 #if (DEBUG == 1)
          call GPTLstop("Obslist get count")
@@ -72,8 +72,8 @@ subroutine gen_obs_struct(ntimes, xb, axb)
       endif
 
       ! print *, "LETKFhaha", pid, self%obs_num
-      ! print *, "LETKFhaha", pid, grid_lat(1), grid_lat(nx+1), &
-      ! grid_lon(1), grid_lon(ny+1)
+      ! print *, "LETKFhaha", pid, grid_lat(1), grid_lat(nlat+1), &
+      ! grid_lon(1), grid_lon(nlon+1)
 #if (DEBUG_PRINT == 1)
       call mpi_barrier(comm_letkf, ierr)
       ! call log_notice("allocate obs struct done")
@@ -88,8 +88,8 @@ subroutine gen_obs_struct(ntimes, xb, axb)
 #if (DEBUG == 1)
          call GPTLstart("Obslist get data")
 #endif
-         call read_obs(ntimes, grid_lat(1), grid_lat(nx+1), &
-            grid_lon(1), grid_lon(ny+1), self)
+         call read_obs(ntimes, grid_lat(1), grid_lat(nlat+1), &
+            grid_lon(1), grid_lon(nlon+1), self)
 #if (DEBUG == 1)
          call GPTLstop("Obslist get data")
 #endif
@@ -281,7 +281,7 @@ subroutine find_obs_grid(lat, lon, tx, ty, ax, ay)
    integer :: i, j
 
    tx = 0
-   do i = 1, nx + 1
+   do i = 1, nlat + 1
       if (grid_lat(i) <= lat) then
          tx = i
          exit
@@ -290,13 +290,13 @@ subroutine find_obs_grid(lat, lon, tx, ty, ax, ay)
 #if (DEBUG == 1)
    if (tx == 0 .or. grid_lat(tx) < lat) then
       print *, pid, "lat", tx, grid_lat(tx), lat
-      print *, pid, "grid_lat", grid_lat(1: nx+1)
+      print *, pid, "grid_lat", grid_lat(1: nlat+1)
       call log_error("Outside interpolation!")
    endif
 #endif
 
    ty = 0
-   do j = 1, ny + 1
+   do j = 1, nlon + 1
       if (grid_lon(j) >= lon) then
          ty = j
          exit
@@ -305,7 +305,7 @@ subroutine find_obs_grid(lat, lon, tx, ty, ax, ay)
 #if (DEBUG == 1)
    if (ty == 0 .or. grid_lon(ty) < lon) then
       print *, pid, "lon", ty, grid_lon(ty), lon
-      print *, pid, "grid_lon", grid_lon(1: ny+1)
+      print *, pid, "grid_lon", grid_lon(1: nlon+1)
       call log_error("Outside interpolation!")
    endif
 #endif
