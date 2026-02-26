@@ -37,10 +37,11 @@ module nn_coupler
   use var_info_mod
   use flogger
   use mpi
+  use fengwu_fortran
   implicit none
 
   ! communicator info
-  integer :: nn_comm_rk, nn_comm_sz
+  integer :: nn_global_rk, nn_comm_rk, nn_comm_sz
   ! local lon range
   integer :: lon_st, lon_ed, local_nlon
   ! local lat range
@@ -63,27 +64,6 @@ module nn_coupler
   type(Router) :: R_NN2DA
   integer :: nn_lsize
 
-  interface
-    subroutine nn_c_init(dir, index_st, index_len, my_ens, my_lev, my_lat, my_lon) bind(c, name='ModuleCnnInit')
-      use iso_c_binding
-      ! character(c_char) :: dir(*)
-      character(c_char) :: dir(1000)
-      integer(c_int), intent(in) :: index_st, index_len, my_ens, my_lev, my_lat, my_lon
-    end subroutine
-
-    subroutine nn_c_predict(my_ens, my_lev, my_lat, my_lon, my_index, input_val, output_val, rk) &
-      bind(c, name='ModuleCnnPredict')
-      use iso_c_binding
-      integer(c_int), intent(in) :: my_ens, my_lev, my_lat, my_lon, my_index
-      type(c_ptr), value :: input_val, output_val
-      integer(c_int), intent(in) :: rk
-    end subroutine
-
-    subroutine nn_c_destroy() bind(c, name='ModuleCnnDestroy')
-      use iso_c_binding
-    end subroutine
-  end interface
-
 contains
 
   subroutine nn_init(MPI_NN_GROUP)
@@ -94,6 +74,7 @@ contains
     integer*8 :: nn_gsize
 
     ! Get rank & size
+    call MPI_Comm_rank(MPI_COMM_WORLD, nn_global_rk, nn_ierr)
     call MPI_Comm_rank(MPI_NN_GROUP, nn_comm_rk, nn_ierr)
     call MPI_Comm_size(MPI_NN_GROUP, nn_comm_sz, nn_ierr)
 
@@ -117,7 +98,7 @@ contains
     local_nlat = lat_ed - lat_st + 1
     local_nmem = mem_ed - mem_st + 1
     call stringsplit(dnn_var_name, ':', 20, var_name, n_var)
-    call log_print_root("n_var="//to_str(n_var))
+    call log_notice_root("n_var="//to_str(n_var))
     dnn_max = sum(dnn_var_lev(1:n_var))
 
     call log_notice("member_range=["//to_str(mem_st)//","//to_str(mem_ed)//"]")
@@ -151,10 +132,15 @@ contains
     ! 7. IO DA→NN naive (无 MPI)
     call gt_io_da2nn%init(gt_grid_io, GT_MODE_NAIVE, DA_Color, NN_Color)
     call log_notice("grid_transfer: NN IO grid initialized, num_peers="//to_str(gt_grid_io%num_peers))
-
-    call log_notice("BEGIN: nn_c_init with path "//trim(ai_parameter_path))
-    call nn_c_init(trim(ai_parameter_path), mem_st, local_nmem, 1, dnn_max, num_lat, num_lon)
-    call log_notice("END: nn_c_init")
+    
+    call log_notice_root("BEGIN: fengwu_init")
+    nn_ierr = fengwu_init_opt(trim(fengwu_config_file), trim(fengwu_checkpoint_path), &
+                              trim(fengwu_mean_file), trim(fengwu_std_file))
+    if (nn_ierr /= fengwu_ok) then
+      call log_error_root("fengwu_init failed with code "//to_str(nn_ierr))
+    else
+      call log_notice_root("fengwu_init OK")
+    end if
     deallocate (start_t)
     deallocate (length_t)
   end subroutine nn_init
@@ -173,10 +159,10 @@ contains
 
     ayb_type, dimension(:), pointer :: recvdata
     ayb_type, pointer :: recvdata_4dview(:, :, :, :)
-    yb_type, allocatable, dimension(:, :, :, :) :: data_in
-    yb_type, allocatable, dimension(:, :, :, :) :: data_out
-    real(4), allocatable, dimension(:, :, :) :: data_in_slice_fp32
-    real(4), allocatable, dimension(:, :, :) :: data_out_slice_fp32
+    yb_type, allocatable, dimension(:, :, :, :), target :: data_in
+    yb_type, allocatable, dimension(:, :, :, :), target :: data_out
+    real(4), allocatable, dimension(:, :, :), target :: data_in_slice_fp32
+    real(4), allocatable, dimension(:, :, :), target :: data_out_slice_fp32
 
     ! grid_transfer 相关变量 - 数据缓冲区和验证变量（类型和传输器已提升到模块作用域）
     real(8), allocatable :: gt_io_recv_data(:,:,:,:) ! IO 分发 Step 1 接收缓冲区
@@ -412,15 +398,57 @@ contains
 
       call GPTLstart("nn_predict")
       call log_notice("BEGIN: nn_predict")
-      do im = 1, local_nmem
-        if (yb_size == 8) then
-          data_in_slice_fp32 = real(data_in(:, :, :, im), kind=4)
-          !   call nn_predict(data_in_slice_fp32, data_out_slice_fp32, im, nn_comm_rk)
-          data_out(:, :, :, im) = real(data_out_slice_fp32, kind=8)
-        else
-          !   call nn_predict(data_in(:, :, :, im), data_out(:, :, :, im), im, nn_comm_rk)
-        end if
-      end do
+      ! TODO:
+      ! do im = 1, local_nmem
+      !   if (yb_size == 4) then
+      !     ! 与 Python 一致：送入模型前对输入做 (x - mean) / std 归一化
+      !     nn_ierr = fengwu_apply_input_normalization(c_loc(data_in(1, 1, 1, im)), &
+      !         int(dnn_max, c_int), int(local_nlat, c_int), int(local_nlon, c_int))
+      !     if (nn_ierr /= fengwu_ok) then
+      !       call log_error_root("fengwu_apply_input_normalization failed member "//to_str(im)//" code "//to_str(nn_ierr))
+      !       call MPI_Abort(MPI_COMM_WORLD, 1, nn_ierr)
+      !     end if
+      !     nn_ierr = fengwu_run(c_loc(data_in(1, 1, 1, im)), c_loc(data_out(1, 1, 1, im)), &
+      !                         1_c_int, int(dnn_max, c_int), int(local_nlat, c_int), int(local_nlon, c_int))
+      !     if (nn_ierr /= fengwu_ok) then
+      !       call log_error_root("fengwu_run failed member "//to_str(im)//" code "//to_str(nn_ierr))
+      !       call MPI_Abort(MPI_COMM_WORLD, 1, nn_ierr)
+      !     end if
+      !     ! 与 Python 一致：推理后对输出做 output*std+mean 反归一化，保证返回 DA 的是物理量
+      !     nn_ierr = fengwu_apply_output_denormalization(c_loc(data_out(1, 1, 1, im)), &
+      !         int(dnn_max, c_int), int(local_nlat, c_int), int(local_nlon, c_int))
+      !     if (nn_ierr /= fengwu_ok) then
+      !       call log_error_root("fengwu_apply_output_denormalization failed member "//to_str(im)//" code "//to_str(nn_ierr))
+      !       call MPI_Abort(MPI_COMM_WORLD, 1, nn_ierr)
+      !     end if
+      !   else if (yb_size == 8) then
+      !     data_in_slice_fp32 = real(data_in(:, :, :, im), kind=4)
+      !     ! 与 Python 一致：送入模型前对输入做归一化
+      !     nn_ierr = fengwu_apply_input_normalization(c_loc(data_in_slice_fp32), &
+      !         int(dnn_max, c_int), int(local_nlat, c_int), int(local_nlon, c_int))
+      !     if (nn_ierr /= fengwu_ok) then
+      !       call log_error_root("fengwu_apply_input_normalization failed member "//to_str(im)//" code "//to_str(nn_ierr))
+      !       call MPI_Abort(MPI_COMM_WORLD, 1, nn_ierr)
+      !     end if
+      !     nn_ierr = fengwu_run(c_loc(data_in_slice_fp32), c_loc(data_out_slice_fp32), &
+      !                         1_c_int, int(dnn_max, c_int), int(local_nlat, c_int), int(local_nlon, c_int))
+      !     if (nn_ierr /= fengwu_ok) then
+      !       call log_error_root("fengwu_run failed member "//to_str(im)//" code "//to_str(nn_ierr))
+      !       call MPI_Abort(MPI_COMM_WORLD, 1, nn_ierr)
+      !     end if
+      !     ! 与 Python 一致：推理后对输出做反归一化
+      !     nn_ierr = fengwu_apply_output_denormalization(c_loc(data_out_slice_fp32), &
+      !         int(dnn_max, c_int), int(local_nlat, c_int), int(local_nlon, c_int))
+      !     if (nn_ierr /= fengwu_ok) then
+      !       call log_error_root("fengwu_apply_output_denormalization failed member "//to_str(im)//" code "//to_str(nn_ierr))
+      !       call MPI_Abort(MPI_COMM_WORLD, 1, nn_ierr)
+      !     end if
+      !     data_out(:, :, :, im) = real(data_out_slice_fp32, kind=8)
+      !   else
+      !     call log_error_root("unsupported yb_size="//to_str(yb_size)//", expect 4 or 8")
+      !     call MPI_Abort(MPI_COMM_WORLD, 1, nn_ierr)
+      !   end if
+      ! end do
       call log_notice("END: nn_predict")
       call GPTLstop("nn_predict")
 
@@ -482,6 +510,10 @@ contains
       call GPTLstop("nn_grid_transfer_reverse_2stage_send")
       call log_notice("END: grid_transfer 2stage NN->DA, Cycle "//to_str(ts))
 
+      call log_notice("END: NN->LETKF, Cycle "//to_str(ts))
+
+      call GPTLpr(nn_global_rk)
+      call GPTLpr_summary_file(MPI_NN_GROUP, "nn_cycle"//to_str(ts)//".summary")
     end do
     deallocate (recvdata)
     deallocate (data_in)
@@ -495,12 +527,6 @@ contains
     if (allocated(gt_recv_data_2stage)) deallocate(gt_recv_data_2stage)
     if (allocated(gt_send_data_reverse)) deallocate(gt_send_data_reverse)
   end subroutine nn_run
-
-!   subroutine nn_predict(input_buf, output_buf, indx, rk)
-!     type(*), target :: input_buf(*), output_buf(*)
-!     integer, intent(in) :: indx, rk
-!     call nn_c_predict(1, dnn_max, num_lat, num_lon, indx, c_loc(input_buf), c_loc(output_buf), rk)
-!   end subroutine
 
   subroutine nn_final()
     call Router_clean(R_NN2DA)
@@ -516,7 +542,7 @@ contains
     call gt_nn2da_2stage%cleanup()
     call gt_grid%cleanup()
     ! NN_destroy_C_kernel
-    call nn_c_destroy()
+    call fengwu_finalize()
   end subroutine nn_final
 
 end module nn_coupler

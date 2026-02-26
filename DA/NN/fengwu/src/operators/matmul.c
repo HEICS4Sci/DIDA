@@ -1,0 +1,494 @@
+#include "operators.h"
+#include "arch_config.h"
+#include <stdlib.h>
+#include <string.h>
+#include <stdio.h>
+
+#if defined(USE_ONEDNN)
+// ===================== 920F平台：oneDNN实现 =====================
+#include <omp.h>
+#include <dnnl.h>
+
+// 全局oneDNN引擎和流
+static dnnl_engine_t g_engine = NULL;
+static dnnl_stream_t g_stream = NULL;
+static int g_onednn_initialized = 0;
+
+// 初始化oneDNN引擎和流
+static int init_onednn() {
+    if (g_onednn_initialized) {
+        return 0;
+    }
+    
+    dnnl_status_t status = dnnl_engine_create(&g_engine, dnnl_cpu, 0);
+    if (status != dnnl_success) {
+        fprintf(stderr, "ERROR: Failed to create oneDNN engine: %d\n", status);
+        return -1;
+    }
+    
+    status = dnnl_stream_create(&g_stream, g_engine, dnnl_stream_default_flags);
+    if (status != dnnl_success) {
+        fprintf(stderr, "ERROR: Failed to create oneDNN stream: %d\n", status);
+        dnnl_engine_destroy(g_engine);
+        g_engine = NULL;
+        return -1;
+    }
+    
+    g_onednn_initialized = 1;
+    return 0;
+}
+
+/* 主线程预热：在主线程中创建 engine/stream，避免在 OpenMP 工作线程中首次创建触发 DPC++ 设备查询 */
+void op_onednn_warmup_matmul(void) {
+    (void)init_onednn();
+}
+
+// 清理oneDNN资源
+void cleanup_onednn() {
+    if (g_stream != NULL) {
+        dnnl_stream_destroy(g_stream);
+        g_stream = NULL;
+    }
+    if (g_engine != NULL) {
+        dnnl_engine_destroy(g_engine);
+        g_engine = NULL;
+    }
+    g_onednn_initialized = 0;
+}
+
+// 使用oneDNN实现的矩阵乘法核心
+void op_matmul_sme_kernel(const float* A, const float* B, float* C,
+                          int64_t M, int64_t N, int64_t K) {
+    if (init_onednn() != 0) {
+        fprintf(stderr, "ERROR: Failed to initialize oneDNN\n");
+        return;
+    }
+    
+    dnnl_status_t status;
+    
+    // 创建内存描述符 - oneDNN 3.x使用堆上分配的指针
+    // A: [M, K], B: [K, N], C: [M, N]
+    dnnl_memory_desc_t a_md = NULL;
+    dnnl_memory_desc_t b_md = NULL;
+    dnnl_memory_desc_t c_md = NULL;
+    
+    dnnl_dims_t a_dims = {M, K};
+    dnnl_dims_t b_dims = {K, N};
+    dnnl_dims_t c_dims = {M, N};
+    
+    // 使用dnnl_memory_desc_create_with_tag创建memory descriptor
+    // 这是oneDNN 3.x的正确API（堆上分配）
+    // 对于matmul，如果输入数据已经是plain format（行优先），直接使用plain format
+    // 这样可以避免格式不匹配导致的NaN问题
+    // A: [M, K] - 行优先格式 dnnl_ab
+    status = dnnl_memory_desc_create_with_tag(&a_md, 2, a_dims, dnnl_f32, dnnl_ab);
+    if (status != dnnl_success) {
+        fprintf(stderr, "ERROR: Failed to create A memory descriptor: %d\n", status);
+        return;
+    }
+    
+    // B: [K, N] - 行优先格式 dnnl_ab
+    status = dnnl_memory_desc_create_with_tag(&b_md, 2, b_dims, dnnl_f32, dnnl_ab);
+    if (status != dnnl_success) {
+        fprintf(stderr, "ERROR: Failed to create B memory descriptor: %d\n", status);
+        dnnl_memory_desc_destroy(a_md);
+        return;
+    }
+    
+    // C: [M, N] - 行优先格式 dnnl_ab（plain format，n轴连续）
+    status = dnnl_memory_desc_create_with_tag(&c_md, 2, c_dims, dnnl_f32, dnnl_ab);
+    if (status != dnnl_success) {
+        fprintf(stderr, "ERROR: Failed to create C memory descriptor: %d\n", status);
+        dnnl_memory_desc_destroy(b_md);
+        dnnl_memory_desc_destroy(a_md);
+        return;
+    }
+    
+    // 创建matmul原始描述符
+    // oneDNN 3.x: dnnl_memory_desc_t 是指针类型，直接传递指针
+    dnnl_primitive_desc_t matmul_pd;
+    status = dnnl_matmul_primitive_desc_create(
+        &matmul_pd,
+        g_engine,
+        a_md,       // oneDNN 3.x: 直接传递指针
+        b_md,       // oneDNN 3.x: 直接传递指针
+        NULL,       // 无bias
+        c_md,       // oneDNN 3.x: 直接传递指针
+        NULL        // 无属性
+    );
+    
+    if (status != dnnl_success) {
+        fprintf(stderr, "ERROR: Failed to create matmul primitive descriptor: %d\n", status);
+        fprintf(stderr, "  This usually means invalid arguments. Checking parameters:\n");
+        fprintf(stderr, "  - A dimensions: M=%ld, K=%ld\n", M, K);
+        fprintf(stderr, "  - B dimensions: K=%ld, N=%ld\n", K, N);
+        fprintf(stderr, "  - C dimensions: M=%ld, N=%ld\n", M, N);
+        fprintf(stderr, "  - K dimension match? A[1]=%ld should equal B[0]=%ld\n", K, K);
+        fflush(stderr);
+        // oneDNN 3.x: 清理堆上分配的memory descriptors
+        dnnl_memory_desc_destroy(c_md);
+        dnnl_memory_desc_destroy(b_md);
+        dnnl_memory_desc_destroy(a_md);
+        return;
+    }
+    
+    // 创建matmul原始对象
+    dnnl_primitive_t matmul_prim;
+    status = dnnl_primitive_create(&matmul_prim, matmul_pd);
+    if (status != dnnl_success) {
+        fprintf(stderr, "ERROR: Failed to create matmul primitive: %d\n", status);
+        dnnl_primitive_desc_destroy(matmul_pd);
+        // oneDNN 3.x: 清理堆上分配的memory descriptors
+        dnnl_memory_desc_destroy(c_md);
+        dnnl_memory_desc_destroy(b_md);
+        dnnl_memory_desc_destroy(a_md);
+        return;
+    }
+    
+    // 从primitive descriptor查询实际使用的memory descriptors
+    const_dnnl_memory_desc_t matmul_src_md = NULL;
+    const_dnnl_memory_desc_t matmul_weights_md = NULL;
+    const_dnnl_memory_desc_t matmul_dst_md = NULL;
+    
+    status = dnnl_primitive_desc_query(matmul_pd, dnnl_query_src_md, 0, &matmul_src_md);
+    if (status != dnnl_success || !matmul_src_md) {
+        fprintf(stderr, "ERROR: Failed to query src memory desc from primitive desc: %d\n", status);
+        dnnl_primitive_destroy(matmul_prim);
+        dnnl_primitive_desc_destroy(matmul_pd);
+        dnnl_memory_desc_destroy(c_md);
+        dnnl_memory_desc_destroy(b_md);
+        dnnl_memory_desc_destroy(a_md);
+        return;
+    }
+    
+    status = dnnl_primitive_desc_query(matmul_pd, dnnl_query_weights_md, 0, &matmul_weights_md);
+    if (status != dnnl_success || !matmul_weights_md) {
+        fprintf(stderr, "ERROR: Failed to query weights memory desc from primitive desc: %d\n", status);
+        dnnl_primitive_destroy(matmul_prim);
+        dnnl_primitive_desc_destroy(matmul_pd);
+        dnnl_memory_desc_destroy(c_md);
+        dnnl_memory_desc_destroy(b_md);
+        dnnl_memory_desc_destroy(a_md);
+        return;
+    }
+    
+    status = dnnl_primitive_desc_query(matmul_pd, dnnl_query_dst_md, 0, &matmul_dst_md);
+    if (status != dnnl_success || !matmul_dst_md) {
+        fprintf(stderr, "ERROR: Failed to query dst memory desc from primitive desc: %d\n", status);
+        dnnl_primitive_destroy(matmul_prim);
+        dnnl_primitive_desc_destroy(matmul_pd);
+        dnnl_memory_desc_destroy(c_md);
+        dnnl_memory_desc_destroy(b_md);
+        dnnl_memory_desc_destroy(a_md);
+        return;
+    }
+    
+    // 创建内存对象
+    // 重要：使用原始的内存描述符（a_md, b_md, c_md）创建内存对象
+    // 因为我们的数据已经是plain format（dnnl_ab），而primitive descriptor也是用plain format创建的
+    // 使用查询到的格式可能导致格式不匹配，从而产生NaN
+    // oneDNN的matmul支持plain format输入，所以直接使用原始描述符是安全的
+    dnnl_memory_t a_mem, b_mem, c_mem;
+    
+    status = dnnl_memory_create(&a_mem, a_md, g_engine, (void*)A);
+    if (status != dnnl_success) {
+        fprintf(stderr, "ERROR: Failed to create A memory: %d\n", status);
+        goto cleanup;
+    }
+    
+    status = dnnl_memory_create(&b_mem, b_md, g_engine, (void*)B);
+    if (status != dnnl_success) {
+        fprintf(stderr, "ERROR: Failed to create B memory: %d\n", status);
+        dnnl_memory_destroy(a_mem);
+        goto cleanup;
+    }
+    
+    status = dnnl_memory_create(&c_mem, c_md, g_engine, (void*)C);
+    if (status != dnnl_success) {
+        fprintf(stderr, "ERROR: Failed to create C memory: %d\n", status);
+        dnnl_memory_destroy(a_mem);
+        dnnl_memory_destroy(b_mem);
+        goto cleanup;
+    }
+    
+    // 执行matmul
+    dnnl_exec_arg_t args[] = {
+        {DNNL_ARG_SRC, a_mem},
+        {DNNL_ARG_WEIGHTS, b_mem},
+        {DNNL_ARG_DST, c_mem},
+    };
+    
+    int nargs = 3;
+    
+    status = dnnl_primitive_execute(matmul_prim, g_stream, nargs, args);
+    if (status != dnnl_success) {
+        fprintf(stderr, "ERROR: Failed to execute matmul primitive: %d\n", status);
+    }
+    
+    // 等待执行完成
+    dnnl_stream_wait(g_stream);
+    
+    // 清理内存对象
+    dnnl_memory_destroy(a_mem);
+    dnnl_memory_destroy(b_mem);
+    dnnl_memory_destroy(c_mem);
+    
+    // 清理原始对象和描述符
+    dnnl_primitive_destroy(matmul_prim);
+    dnnl_primitive_desc_destroy(matmul_pd);
+    // oneDNN 3.x: 清理堆上分配的memory descriptors
+    dnnl_memory_desc_destroy(c_md);
+    dnnl_memory_desc_destroy(b_md);
+    dnnl_memory_desc_destroy(a_md);
+    return;
+    
+cleanup:
+    // 清理原始对象和描述符（仅在错误路径）
+    dnnl_primitive_destroy(matmul_prim);
+    dnnl_primitive_desc_destroy(matmul_pd);
+    // oneDNN 3.x: 清理堆上分配的memory descriptors
+    dnnl_memory_desc_destroy(c_md);
+    dnnl_memory_desc_destroy(b_md);
+    dnnl_memory_desc_destroy(a_md);
+}
+
+#elif defined(USE_ATHREAD)
+// ===================== SW平台：Athread实现 =====================
+#include "athread_utils.h"
+
+#ifdef __sw_64__
+
+// 从核函数声明 - 使用 SLAVE_FUN 宏
+extern void SLAVE_FUN(athread_matmul_slave)(void* arg);
+
+// Athread加速的矩阵乘法
+void op_matmul_athread(const float* A, const float* B, float* C,
+                       int64_t M, int64_t N, int64_t K) {
+    // 准备参数
+    AthreadMatmulParam param;
+    param.A = A;
+    param.B = B;
+    param.C = C;
+    param.M = M;
+    param.N = N;
+    param.K = K;
+    param.tile_size = athread_calc_tile_size(M);
+    
+    // 使用 athread_spawn 启动从核计算（不是 spawn_proxy_run）
+    athread_spawn(athread_matmul_slave, &param);
+    
+    // MPE处理剩余行
+    int64_t mpe_start = ATHREAD_NUM_CPES * param.tile_size;
+    if (mpe_start < M) {
+        for (int64_t i = mpe_start; i < M; i++) {
+            const float* A_row = A + i * K;
+            float* C_row = C + i * N;
+            
+            for (int64_t j = 0; j < N; j++) {
+                float sum = 0.0f;
+                
+                // 使用SIMD优化
+                #pragma ivdep
+                for (int64_t k = 0; k < K; k++) {
+                    sum += A_row[k] * B[k * N + j];
+                }
+                
+                C_row[j] = sum;
+            }
+        }
+    }
+    
+    // 等待从核完成
+    athread_join();
+}
+
+// 批量矩阵乘法的Athread实现
+void op_batch_matmul_athread(const float* A, const float* B, float* C,
+                             int64_t batch_size, int64_t M, int64_t N, int64_t K) {
+    // 按batch分块给CPE
+    int64_t tile_size = athread_calc_tile_size(batch_size);
+    
+    // 为每个batch准备参数
+    for (int64_t batch = 0; batch < batch_size; batch++) {
+        const float* A_batch = A + batch * M * K;
+        const float* B_batch = B + batch * K * N;
+        float* C_batch = C + batch * M * N;
+        
+        // 如果batch数量足够多，可以并行处理多个batch
+        if (batch < ATHREAD_NUM_CPES * tile_size) {
+            // 使用Athread加速
+            op_matmul_athread(A_batch, B_batch, C_batch, M, N, K);
+        } else {
+            // MPE处理剩余batch
+            // 这里可以调用swblas或其他优化实现
+            extern void sw_RowMajor_sgemm(
+                const char transa, const char transb,
+                const int m, const int n, const int k,
+                const float alpha,
+                const float* a, const int lda,
+                const float* b, const int ldb,
+                const float beta,
+                float* c, const int ldc);
+            
+            sw_RowMajor_sgemm('N', 'N', M, N, K,
+                             1.0f, A_batch, K, B_batch, N,
+                             0.0f, C_batch, N);
+        }
+    }
+}
+
+// 使用Athread实现的矩阵乘法核心
+void op_matmul_sme_kernel(const float* A, const float* B, float* C,
+                          int64_t M, int64_t N, int64_t K) {
+    // 根据矩阵大小选择实现
+    // 小矩阵使用swblas，大矩阵使用Athread
+    const int64_t ATHREAD_THRESHOLD = 512;
+    
+    if (M >= ATHREAD_THRESHOLD || N >= ATHREAD_THRESHOLD) {
+        // 使用Athread加速
+        op_matmul_athread(A, B, C, M, N, K);
+    } else {
+        // 使用swblas
+        extern void sw_RowMajor_sgemm(
+            const char transa, const char transb,
+            const int m, const int n, const int k,
+            const float alpha,
+            const float* a, const int lda,
+            const float* b, const int ldb,
+            const float beta,
+            float* c, const int ldc);
+        
+        sw_RowMajor_sgemm('N', 'N', M, N, K,
+                         1.0f, A, K, B, N,
+                         0.0f, C, N);
+    }
+}
+
+// 清理函数（保持接口兼容）
+void cleanup_onednn() {
+    // Athread 不需要清理
+}
+
+#else // !__sw_64__
+
+// 非神威平台回退到swblas实现
+void op_matmul_sme_kernel(const float* A, const float* B, float* C,
+                          int64_t M, int64_t N, int64_t K) {
+    extern void sw_RowMajor_sgemm(
+        const char transa, const char transb,
+        const int m, const int n, const int k,
+        const float alpha,
+        const float* a, const int lda,
+        const float* b, const int ldb,
+        const float beta,
+        float* c, const int ldc);
+    
+    sw_RowMajor_sgemm('N', 'N', M, N, K,
+                     1.0f, A, K, B, N,
+                     0.0f, C, N);
+}
+
+// 清理函数（保持接口兼容）
+void cleanup_onednn() {
+    // swblas 不需要清理
+}
+
+#endif // __sw_64__
+
+#elif defined(USE_SWBLAS)
+// ===================== SW平台：swblas实现（当USE_ATHREAD未定义时使用） =====================
+#include <omp.h>
+
+// swblas SGEMM 函数声明
+// 神威 BLAS 使用 sw_RowMajor_sgemm 接口
+// C = alpha * op(A) * op(B) + beta * C
+extern void sw_RowMajor_sgemm(
+    const char transa, const char transb,
+    const int m, const int n, const int k,
+    const float alpha,
+    const float* a, const int lda,
+    const float* b, const int ldb,
+    const float beta,
+    float* c, const int ldc);
+
+// 使用swblas实现的矩阵乘法核心
+void op_matmul_sme_kernel(const float* A, const float* B, float* C,
+                          int64_t M, int64_t N, int64_t K) {
+    // 使用 swblas 的 sw_RowMajor_sgemm 函数
+    // C = 1.0 * A * B + 0.0 * C
+    // A: [M, K], B: [K, N], C: [M, N]
+    
+    const char transa = 'N';  // A 不转置
+    const char transb = 'N';  // B 不转置
+    int m = (int)M;
+    int n = (int)N;
+    int k = (int)K;
+    float alpha = 1.0f;
+    float beta = 0.0f;
+    int lda = k;  // A 的 leading dimension (行优先)
+    int ldb = n;  // B 的 leading dimension (行优先)
+    int ldc = n;  // C 的 leading dimension (行优先)
+    
+    sw_RowMajor_sgemm(transa, transb, m, n, k,
+                      alpha, A, lda, B, ldb,
+                      beta, C, ldc);
+}
+
+// 清理函数（保持接口兼容）
+void cleanup_onednn() {
+    // swblas 不需要清理
+}
+
+#else
+#error "No matmul implementation selected. Please define USE_ONEDNN, USE_ATHREAD, or USE_SWBLAS"
+#endif
+
+// ===================== 架构无关的实现（保留920F原先的代码） =====================
+#include <omp.h>
+
+void op_matmul(const Tensor* a, const Tensor* b, Tensor* c, OpContext* ctx) {
+    if (!a || !b || !c) {
+        fprintf(stderr, "ERROR: NULL tensor in op_matmul!\n");
+        fprintf(stderr, "  a=%p, b=%p, c=%p\n", (void*)a, (void*)b, (void*)c);
+        fflush(stderr);
+        return;
+    }
+    
+    if (!a->data || !b->data || !c->data) {
+        fprintf(stderr, "ERROR: NULL data pointer in op_matmul!\n");
+        fprintf(stderr, "  a->data=%p, b->data=%p, c->data=%p\n",
+                a->data, b->data, c->data);
+        fflush(stderr);
+        return;
+    }
+    
+    int64_t M = a->shape[0];
+    int64_t K = a->shape[1];
+    int64_t N = b->shape[1];
+    
+    const float* A = (const float*)a->data;
+    const float* B = (const float*)b->data;
+    float* C = (float*)c->data;
+    
+    op_matmul_sme_kernel(A, B, C, M, N, K);
+}
+
+void op_batch_matmul(const Tensor* a, const Tensor* b, Tensor* c, OpContext* ctx) {
+    int64_t batch_size = a->shape[0];
+    int64_t M = a->shape[1];
+    int64_t K = a->shape[2];
+    int64_t N = b->shape[2];
+    
+    const float* A = (const float*)a->data;
+    const float* B = (const float*)b->data;
+    float* C = (float*)c->data;
+    
+    #pragma omp parallel for
+    for (int64_t batch = 0; batch < batch_size; batch++) {
+        const float* A_batch = A + batch * M * K;
+        const float* B_batch = B + batch * K * N;
+        float* C_batch = C + batch * M * N;
+        
+        op_matmul_sme_kernel(A_batch, B_batch, C_batch, M, N, K);
+    }
+}

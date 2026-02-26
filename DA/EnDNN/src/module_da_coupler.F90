@@ -312,7 +312,10 @@ contains
     deallocate (length_n)
 
     ! Router init (DA -> NN)
-    call Router_init_py(NN_Id, DA_NN_MAP, MPI_DA_GROUP, R_DA2NN)
+    ! TODO: temp solution
+    if (.not. ai_share_process) then
+      call Router_init_py(NN_Id, DA_NN_MAP, MPI_DA_GROUP, R_DA2NN)
+    end if
 
     ! ---- grid_transfer 初始化 (MPI_COMM_WORLD 集体操作，DA 和 NN 必须按相同顺序调用) ----
     call gt_grid%init(MPI_COMM_WORLD, DA_Color, NN_Color, &
@@ -670,84 +673,80 @@ contains
     ! IO
     ! era5-dataset-init-member: 69*721*1440
     ! nc_data(:, :, :, :) = 1
-#if 1
-    ! 1. perlin version
-    if (myrank == 0) then
-      print *, "perlin_member_counts=", perlin_member_counts
-      print *, "perlin_std_profile=", perlin_std_profile
-    end if
-    call log_print_master("BEGIN: generate_members_main")
-    call GPTLstart("generate_members_main")
-    call generate_members_main(mem_num, num_members_files, init_root_path, &
-                               octaves, persistence, amplitude, stretch, &
-                               perlin_member_counts, perlin_std_profile, &
-                               num_lon, num_lat, dnn_max, num_grids, &
-                               MPI_DA_GROUP, perlin_data)
-    call GPTLstop("generate_members_main")
-    call log_print_master("END: generate_members_main")
+    if (online_perlin_enabled) then
+      ! 1. perlin version (online)
+      call log_print_root("initial_members: using online Perlin")
+      call GPTLstart("generate_members_main")
+      call generate_members_main(mem_num, num_members_files, init_root_path, &
+                                 octaves, persistence, amplitude, stretch, &
+                                 perlin_member_counts, perlin_std_profile, &
+                                 num_lon, num_lat, dnn_max, num_grids, &
+                                 MPI_DA_GROUP, perlin_data)
+      call GPTLstop("generate_members_main")
 
-    ! TODO: fixed nc_mem=1
-    if (nc_mem > 0) then
-      debug_int = 0
-      do iz = 1, dnn_max
-        do iy = 1, num_lat
-          do ix = 1, num_lon
-            nc_data(ix, iy, iz, 1) = perlin_data(debug_int + 1)
-            debug_int = debug_int + 1
-          end do
-        end do
-      end do
-
-      debug_int = 0
-      do mem_i = 1, nc_mem
-        do iy = 1, num_lat
-          do ix = 1, num_lon
-            do iz = 1, dnn_max
-              recv_ncdata(debug_int + 1) = nc_data(ix, iy, iz, mem_i)
+      ! TODO: fixed nc_mem=1
+      if (nc_mem > 0) then
+        debug_int = 0
+        do iz = 1, dnn_max
+          do iy = 1, num_lat
+            do ix = 1, num_lon
+              nc_data(ix, iy, iz, 1) = perlin_data(debug_int + 1)
               debug_int = debug_int + 1
             end do
           end do
         end do
-      end do
-      call AttrVect_importRAttr(NC_AV, "val", recv_ncdata)
-    end if
-#else
-    ! 2. offline version
-    if (nc_mem > 0) then
-      ens_id = 0 + (nc_memst - 1)*ens_step
-      do i = 1, nc_mem
-        init_data_paths(i) = init_root_path
-        write (s_id, "(i0)") ens_id
-        lens = len_trim(s_id)
 
-        init_data_paths(i) (lth - 4:lth - 4 + lens - 1) = s_id
-        init_data_paths(i) (lth - 4 + lens:lth - 4 + lens + 3) = '.bin'
-        ens_id = ens_id + ens_step
-      end do
-
-      do i = 1, nc_mem
-        da_size = 4*num_grids
-        open (10, file=init_data_paths(i), access='direct', form='unformatted', status='old', recl=da_size)
-        read (10, rec=1) temp_data
-        nc_data(:, :, :, i) = temp_data(:, :, :)
-        close (10)
-      end do
-
-      debug_int = 0
-      do mem_i = 1, nc_mem
-        do iy = 1, num_lat
-          do ix = 1, num_lon
-            do iz = 1, dnn_max
-              recv_ncdata(debug_int + 1) = nc_data(ix, iy, iz, mem_i)
-              debug_int = debug_int + 1
+        debug_int = 0
+        do mem_i = 1, nc_mem
+          do iy = 1, num_lat
+            do ix = 1, num_lon
+              do iz = 1, dnn_max
+                recv_ncdata(debug_int + 1) = nc_data(ix, iy, iz, mem_i)
+                debug_int = debug_int + 1
+              end do
             end do
           end do
         end do
-      end do
+        call AttrVect_importRAttr(NC_AV, "val", recv_ncdata)
+      end if
+    else
+      ! 2. offline version
+      call log_print_root("initial_members: using offline bin files")
+      if (nc_mem > 0) then
+        ens_id = 0 + (nc_memst - 1)*ens_step
+        do i = 1, nc_mem
+          init_data_paths(i) = init_root_path
+          write (s_id, "(i0)") ens_id
+          lens = len_trim(s_id)
 
-      call AttrVect_importRAttr(NC_AV, "val", recv_ncdata)
+          init_data_paths(i) (lth - 4:lth - 4 + lens - 1) = s_id
+          init_data_paths(i) (lth - 4 + lens:lth - 4 + lens + 3) = '.bin'
+          ens_id = ens_id + ens_step
+        end do
+
+        do i = 1, nc_mem
+          da_size = 4*num_grids
+          open (10, file=init_data_paths(i), access='direct', form='unformatted', status='old', recl=da_size)
+          read (10, rec=1) temp_data
+          nc_data(:, :, :, i) = temp_data(:, :, :)
+          close (10)
+        end do
+
+        debug_int = 0
+        do mem_i = 1, nc_mem
+          do iy = 1, num_lat
+            do ix = 1, num_lon
+              do iz = 1, dnn_max
+                recv_ncdata(debug_int + 1) = nc_data(ix, iy, iz, mem_i)
+                debug_int = debug_int + 1
+              end do
+            end do
+          end do
+        end do
+
+        call AttrVect_importRAttr(NC_AV, "val", recv_ncdata)
+      end if
     end if
-#endif
 
     ! NC -> LETKF data layout
     call Rearranger_rearrange(NC_AV, DA_AV_NN, R_NC2DA)
@@ -875,8 +874,14 @@ contains
       call GPTLstop("extract_da_vars_and_fill_halo")
 
       call GPTLstart("run_da_parallel")
-      ! call run_da_parallel(da_nmax, ny, nx, ts - 1, da_data, result_data, spread_b, spread_a)
+      call run_da_parallel(da_nmax, ny, nx, ts - 1, da_data, result_data, spread_b, spread_a)
       call GPTLstop("run_da_parallel")
+
+      call GPTLpr(myglobalrank)
+      call GPTLpr_summary_file(MPI_DA_GROUP, "letkf_cycle"//to_str(ts)//".summary")
+      
+      ! call MPI_Barrier(MPI_DA_GROUP, ierr)
+      ! call MPI_Abort(MPI_DA_GROUP, 1, ierr)
 
       call GPTLstart("letkf_mct_send_pack")
       call log_notice("BEGIN: LETKF->NN, Cycle "//to_str(ts))
@@ -1229,170 +1234,101 @@ contains
       ! result_data_mean = sum(result_data(1:mem_num, 1:da_nmax, 1:ny, 1:nx), dim=1)/mem_num
 
       ! ! LETKF checkpoint
-      ! ! if (wr_checkpoint == 1 .and. mod(ts, checkpoint_freq) == 0) then
-      ! !   curr_time = da_start_time + create_timedelta(seconds=ts*da_in_seconds)
-      ! !   curr_time_str = curr_time%format('%Y%m%d%H%M')
-      ! !   call log_notice("write checkpoint "//curr_time_str)
+      ! if (checkpoint_enabled == 1 .and. mod(ts, checkpoint_freq) == 0) then
+      !   curr_time = da_start_time + create_timedelta(seconds=ts*da_in_seconds)
+      !   curr_time_str = curr_time%format('%Y%m%d%H%M')
+      !   call log_notice("BEGIN: write_checkpoint, Cycle "//to_str(ts)//, ", Time "//curr_time_str)
 
-      ! !   do mem_i = 1, mem_num
-      ! !     do iy = 1, ny
-      ! !       do ix = 1, nx
-      ! !         do iz = 1, dnn_max
-      ! !           nn_data(debug_int + 1) = data_from_svr(mem_i, iz, iy, ix)
-      ! !           debug_int = debug_int + 1
-      ! !         end do
-      ! !       end do
-      ! !     end do
-      ! !   end do
-      ! !   call AttrVect_importRAttr(DA_AV_NN, "val", nn_data)
-      ! !   call Rearranger_rearrange(DA_AV_NN, NC_AV, R_DA2NC)
+      !   !   do mem_i = 1, mem_num
+      !   !     do iy = 1, ny
+      !   !       do ix = 1, nx
+      !   !         do iz = 1, dnn_max
+      !   !           nn_data(debug_int + 1) = data_from_svr(mem_i, iz, iy, ix)
+      !   !           debug_int = debug_int + 1
+      !   !         end do
+      !   !       end do
+      !   !     end do
+      !   !   end do
+      !   !   call AttrVect_importRAttr(DA_AV_NN, "val", nn_data)
+      !   !   call Rearranger_rearrange(DA_AV_NN, NC_AV, R_DA2NC)
 
-      ! !   call AttrVect_exportRAttr(NC_AV, "val", recv_ncdata, nc_size)
+      !   !   call AttrVect_exportRAttr(NC_AV, "val", recv_ncdata, nc_size)
 
-      ! !   do mem_i = 1, nc_mem
-      ! !     do iy = 1, num_lat
-      ! !       do ix = 1, num_lon
-      ! !         do iz = 1, dnn_max
-      ! !           nc_data(ix, iy, iz, mem_i) = recv_ncdata(debug_int + 1)
-      ! !           debug_int = debug_int + 1
-      ! !         end do
-      ! !       end do
-      ! !     end do
-      ! !   end do
+      !   !   do mem_i = 1, nc_mem
+      !   !     do iy = 1, num_lat
+      !   !       do ix = 1, num_lon
+      !   !         do iz = 1, dnn_max
+      !   !           nc_data(ix, iy, iz, mem_i) = recv_ncdata(debug_int + 1)
+      !   !           debug_int = debug_int + 1
+      !   !         end do
+      !   !       end do
+      !   !     end do
+      !   !   end do
 
-      ! !   if (nc_mem > 0) then
-      ! !     ens_id = 0 + (nc_memst - 1)*ens_step
-      ! !     lth = len_trim(checkpoint_path)
-      ! !     do i = 1, nc_mem
-      ! !       chk_data_paths(i) = checkpoint_path
-      ! !       chk_data_paths(i) (lth + 1:lth + 1) = to_str(checkpoint_fid)
+      !   !   if (nc_mem > 0) then
+      !   !     ens_id = 0 + (nc_memst - 1)*ens_step
+      !   !     lth = len_trim(checkpoint_path)
+      !   !     do i = 1, nc_mem
+      !   !       chk_data_paths(i) = checkpoint_path
+      !   !       chk_data_paths(i) (lth + 1:lth + 1) = to_str(checkpoint_fid)
 
-      ! !       write (s_id, "(i0)") ens_id
-      ! !       lens = len_trim(s_id)
+      !   !       write (s_id, "(i0)") ens_id
+      !   !       lens = len_trim(s_id)
 
-      ! !       chk_data_paths(i) (lth + 2:lth + 2) = '_'
-      ! !       chk_data_paths(i) (lth + 3:lth + 3 + lens - 1) = s_id
-      ! !       chk_data_paths(i) (lth + 3 + lens:lth + 3 + lens + 3) = '.bin'
-      ! !       ens_id = ens_id + ens_step
-      ! !       call log_notice("chk_path "//chk_data_paths(i))
-      ! !     end do
+      !   !       chk_data_paths(i) (lth + 2:lth + 2) = '_'
+      !   !       chk_data_paths(i) (lth + 3:lth + 3 + lens - 1) = s_id
+      !   !       chk_data_paths(i) (lth + 3 + lens:lth + 3 + lens + 3) = '.bin'
+      !   !       ens_id = ens_id + ens_step
+      !   !       call log_notice("chk_path "//chk_data_paths(i))
+      !   !     end do
 
-      ! !     do i = 1, nc_mem
+      !   !     do i = 1, nc_mem
 
-      ! !       if (double_checkpoint == 0) then
-      ! !         da_size = 4*num_grids
-      ! !         open (10, file=chk_data_paths(i), access='direct', form='unformatted', status='replace', recl=da_size)
-      ! !         temp_data(:, :, :) = nc_data(:, :, :, i)
-      ! !         write (10, rec=1) temp_data
-      ! !         close (10)
-      ! !       else
-      ! !         da_size = 8*num_grids
-      ! !         open (10, file=chk_data_paths(i), access='direct', form='unformatted', status='replace', recl=da_size)
-      ! !         write (10, rec=1) nc_data(:, :, :, i)
-      ! !         close (10)
-      ! !       end if
+      !   !       if (double_checkpoint == 0) then
+      !   !         da_size = 4*num_grids
+      !   !         open (10, file=chk_data_paths(i), access='direct', form='unformatted', status='replace', recl=da_size)
+      !   !         temp_data(:, :, :) = nc_data(:, :, :, i)
+      !   !         write (10, rec=1) temp_data
+      !   !         close (10)
+      !   !       else
+      !   !         da_size = 8*num_grids
+      !   !         open (10, file=chk_data_paths(i), access='direct', form='unformatted', status='replace', recl=da_size)
+      !   !         write (10, rec=1) nc_data(:, :, :, i)
+      !   !         close (10)
+      !   !       end if
 
-      ! !       !call fiona_start_input('i0', file_idx=i)
+      !   !       !call fiona_start_input('i0', file_idx=i)
 
-      ! !       !is = 1; ie = num_lon
-      ! !       !js = 1; je = num_lat
-      ! !       !ks = 1; ke = num_lev
-      ! !       !nc_start = [is,js,ks]
-      ! !       !nc_count = [ie,je,ke]
+      !   !       !is = 1; ie = num_lon
+      !   !       !js = 1; je = num_lat
+      !   !       !ks = 1; ke = num_lev
+      !   !       !nc_start = [is,js,ks]
+      !   !       !nc_count = [ie,je,ke]
 
-      ! !       !call fiona_input('i0', 'phs', nc_data(is:ie,js:je,1,i), start=nc_start, count=nc_count)
-      ! !       !call fiona_input('i0', 'pt' , nc_data(is:ie,js:je,65+ks:65+ke,i), start=nc_start, count=nc_count)
-      ! !       !call fiona_input('i0', 'u_Agrid', nc_data(is:ie,js:je,1+ks:1+ke,i), start=nc_start, count=nc_count)
-      ! !       !call fiona_input('i0', 'v_Agrid', nc_data(is:ie,js:je,33+ks:33+ke,i), start=nc_start, count=nc_count)
-      ! !       !call fiona_end_input('i0')
+      !   !       !call fiona_input('i0', 'phs', nc_data(is:ie,js:je,1,i), start=nc_start, count=nc_count)
+      !   !       !call fiona_input('i0', 'pt' , nc_data(is:ie,js:je,65+ks:65+ke,i), start=nc_start, count=nc_count)
+      !   !       !call fiona_input('i0', 'u_Agrid', nc_data(is:ie,js:je,1+ks:1+ke,i), start=nc_start, count=nc_count)
+      !   !       !call fiona_input('i0', 'v_Agrid', nc_data(is:ie,js:je,33+ks:33+ke,i), start=nc_start, count=nc_count)
+      !   !       !call fiona_end_input('i0')
 
-      ! !     end do
+      !   !     end do
 
-      ! !     print *, "nc_write_data", myrank, nc_data(1, 10, 1, 1), nc_data(1, 11, 1, 1), nc_data(1, 12, 1, 1), nc_data(1, 13, 1, 1)
+      !   !     print *, "nc_write_data", myrank, nc_data(1, 10, 1, 1), nc_data(1, 11, 1, 1), nc_data(1, 12, 1, 1), nc_data(1, 13, 1, 1)
 
-      ! !     call log_notice("success write checkpoint "//to_str(checkpoint_fid)//" "//curr_time_str)
-      ! !   end if
-      ! !   checkpoint_fid = 1 - checkpoint_fid
+      !   call log_notice("success write checkpoint "//to_str(checkpoint_fid)//" "//curr_time_str)
 
-      ! ! end if
+      !   ! ! --- 新增：记录当前最新的 Checkpoint 状态到文本文件 ---
+      !   ! open (20, file=trim(checkpoint_path)//'latest_checkpoint.txt', &
+      !   !       status='replace', action='write')
+      !   ! write (20, '(A, I0)') "Latest_FID: ", checkpoint_fid
+      !   ! write (20, '(A, I0)') "Cycle_TS:   ", ts
+      !   ! write (20, '(A)') "Time_Str:   "//curr_time_str
+      !   ! close (20)
+      !   ! ! --------------------------------------------------
+      !   ! call log_notice("success write checkpoint "//to_str(checkpoint_fid)//" "//curr_time_str)
 
-      ! curr_time = da_start_time + create_timedelta(seconds=(ts - 1)*da_in_seconds)
-      ! curr_time_str = curr_time%format('%Y%m%d%H%M')
-      ! if (da_nc_enabled) then
-      !   call mpi_barrier(MPI_DA_GROUP, ierr)
-      !   call log_print_root("BEGIN: da_output_nc")
-      !   call da_output_nc(myrank, MPI_DA_GROUP, yst, yed, xst, xed, obs_num_2d, obs_num_3d, d_var_name, &
-      !                     curr_time_str, da_data_mean, result_data_mean, spread_b, spread_a)
-      !   call mpi_barrier(MPI_DA_GROUP, ierr)
-      !   call log_print_root("END: da_output_nc")
-      ! else
-      !   call log_print_root("BEGIN: da_output_binary")
-      !   !output to binary file
-      !   debug_int = 0
-      !   do j = 1, ny
-      !     do i = 1, nx
-      !       do k = 1, dnn_max
-      !         debug_int = debug_int + 1
-      !         if (k > (dnn_max - da_nmax)) then
-      !           bin_data(debug_int) = da_data_mean(k - (dnn_max - da_nmax), j, i)
-      !         end if
-      !       end do
-      !     end do
-      !   end do
-      !   call AttrVect_importRAttr(Av_Bin, "val", bin_data)
-      !   call Rearranger_rearrange(Av_Bin, Av_Binout, R_Binout)
-      !   if (myrank == 0) then
-      !     call AttrVect_exportRAttr(Av_Binout, "val", binout_data, ssz)
-      !     debug_int = 0
-      !     do j = 1, num_lat
-      !       do i = 1, num_lon
-      !         do k = 1, dnn_max
-      !           debug_int = debug_int + 1
-      !           temp_data(i, j, k) = binout_data(debug_int)
-      !         end do
-      !       end do
-      !     end do
-      !     bin_path = "axb_"//curr_time_str//".bin"
-      !     da_size = 4*num_grids
-      !     open (10, file=bin_path, access='direct', form='unformatted', status='replace', recl=da_size)
-      !     write (10, rec=1) temp_data
-      !     close (10)
-      !   end if
-
-      !   debug_int = 0
-      !   do j = 1, ny
-      !     do i = 1, nx
-      !       do k = 1, dnn_max
-      !         debug_int = debug_int + 1
-      !         if (k > (dnn_max - da_nmax)) then
-      !           bin_data(debug_int) = result_data_mean(k - (dnn_max - da_nmax), j, i)
-      !         end if
-      !       end do
-      !     end do
-      !   end do
-      !   call AttrVect_importRAttr(Av_Bin, "val", bin_data)
-      !   call Rearranger_rearrange(Av_Bin, Av_Binout, R_Binout)
-      !   if (myrank == 0) then
-      !     call AttrVect_exportRAttr(Av_Binout, "val", binout_data, ssz)
-      !     debug_int = 0
-      !     do j = 1, num_lat
-      !       do i = 1, num_lon
-      !         do k = 1, dnn_max
-      !           debug_int = debug_int + 1
-      !           temp_data(i, j, k) = binout_data(debug_int)
-      !         end do
-      !       end do
-      !     end do
-      !     bin_path = "axa_"//curr_time_str//".bin"
-      !     da_size = 4*num_grids
-      !     open (10, file=bin_path, access='direct', form='unformatted', status='replace', recl=da_size)
-      !     write (10, rec=1) temp_data
-      !     close (10)
-      !   end if
-
-      !   !call da_output_redis(myrank, MPI_DA_GROUP, yst, yed, xst, xed, obs_num_2d, obs_num_3d, var_name_ordered, &
-      !   ! curr_time_str, da_data_mean, result_data_mean, spread_b, spread_a)
-      !   call log_print_root("END: da_output_binary")
+      !   ! Flip checkpoint_fid
+      !   checkpoint_fid = 1 - checkpoint_fid
       ! end if
 
       call GPTLstop("letkf_output")
@@ -1402,7 +1338,7 @@ contains
       call GPTLstop("letkf_cycles")
 
       call GPTLpr(myglobalrank)
-      ! call GPTLpr_summary(MPI_DA_GROUP)
+      call GPTLpr_summary_file(MPI_DA_GROUP, "letkf_cycle"//to_str(ts)//".summary")
     end do
 
     deallocate (da_data)
@@ -1440,6 +1376,7 @@ contains
     call GlobalSegMap_clean(DA_GSMap)
     call GlobalSegMap_clean(DA_N_GSMap)
     call MCTWorld_clean()
+    
     ! 清理 grid_transfer
     call gt_io_da2nn%cleanup()
     call gt_grid_io%cleanup()

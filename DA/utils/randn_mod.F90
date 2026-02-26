@@ -73,5 +73,31 @@ contains
       deallocate(zeta)
   end function randn_fix
 
+  ! 确定性正态随机数：对相同的 (seed, stream_id) 始终返回相同值，用于多进程时保证同一观测得到相同扰动
+  function randn_deterministic(seed, stream_id) result(res)
+    implicit none
+    integer, intent(in) :: seed
+    integer(8), intent(in) :: stream_id
+    double precision :: res
+    integer(8) :: state8
+    integer :: state
+    double precision :: u1, u2
+    integer(8), parameter :: a8 = 1103515245_8, c8 = 12345_8, m8 = 2147483648_8
+
+    ! 由 (seed, stream_id) 得到确定性的初始状态
+    state = mod(mod(seed, 2147483647) + mod(mod(stream_id, 2147483647_8) * 7919_8, 2147483647_8), 2147483647)
+    if (state <= 0) state = state + 2147483647
+
+    ! LCG 生成两个 [0,1) 均匀数，再 Box-Muller 得到正态
+    state8 = int(state, 8)
+    state8 = mod(state8 * a8 + c8, m8)
+    u1 = dble(state8) / 2147483648.0d0
+    if (u1 <= 0.0d0 .or. u1 >= 1.0d0) u1 = 0.5d0
+    state8 = mod(state8 * a8 + c8, m8)
+    u2 = dble(state8) / 2147483648.0d0
+    if (u2 <= 0.0d0 .or. u2 >= 1.0d0) u2 = 0.5d0
+    res = sqrt(-2.0d0 * log(u1)) * cos(2.0d0 * pi * u2)
+  end function randn_deterministic
+
 end module randn_mod
 

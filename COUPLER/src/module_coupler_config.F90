@@ -62,6 +62,7 @@ module coupler_config
   character(256) :: redis_address
   character(30) :: atm_mpas_sceneid
   character(256) :: init_root_path
+  logical :: online_perlin_enabled = .false.
   character(256) :: obs_root_path
   integer :: num_lon
   integer :: num_lat
@@ -70,7 +71,7 @@ module coupler_config
   character(30)   :: vert_coord_scheme    = 'hybrid'
   character(30)   :: vert_coord_template  = 'N/A'
 
-  integer :: wr_checkpoint = 0
+  logical :: checkpoint_enabled = .false.
   integer :: checkpoint_freq = 0
   character(256) :: checkpoint_path
   integer :: double_checkpoint = 0
@@ -95,7 +96,11 @@ module coupler_config
   integer :: da_mode
   logical :: ai_use_python
   logical :: ai_share_process
-  character(500) :: ai_parameter_path
+  ! FengWu: config/checkpoint/mean/std (EXPTEST_ROOT=/online1/thdida_group/share/exptest; 25km=1440x721, 100km=128x256)
+  character(500) :: fengwu_config_file
+  character(500) :: fengwu_checkpoint_path
+  character(500) :: fengwu_mean_file
+  character(500) :: fengwu_std_file
   integer :: atm_group
   integer :: atm_group_num
   integer :: atm_stride
@@ -114,8 +119,9 @@ module coupler_config
     redis_address         , &
     atm_mpas_sceneid      , &
     init_root_path        , &
+    online_perlin_enabled , &
     obs_root_path        , &
-    wr_checkpoint         , &
+    checkpoint_enabled         , &
     checkpoint_freq       , &
     checkpoint_path       , &
     double_checkpoint     , &
@@ -146,7 +152,10 @@ module coupler_config
     da_mode               , &
     ai_use_python         , &
     ai_share_process      , &
-    ai_parameter_path     , &
+    fengwu_config_file    , &
+    fengwu_checkpoint_path, &
+    fengwu_mean_file      , &
+    fengwu_std_file       , &
     atm_group             , &
     atm_group_num         , &
     atm_stride            , &

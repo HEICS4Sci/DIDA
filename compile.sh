@@ -14,16 +14,18 @@ fi
 source ./check.sh
 
 if [[ "$DIDA_PLATFORM" == "x86" ]]; then
-  export CC=mpiicc
-  export CXX=mpiicpc
-  export FC=mpiifort
+  export CC=mpiicx
+  export CXX=mpiicpx
+  export FC=mpiifx
   # export FFLAGS="-assume byterecl -qopenmp"
-  export CFLAGS="-g"
-  export CXXFLAGS="-g"
+  export CFLAGS="-g -O3"
+  export CXXFLAGS="-g -O3"
   # export CFLAGS="-g -traceback -fsanitize=address,undefined,memory -fstack-protector-all -fno-omit-frame-pointer"
   # export CXXFLAGS="-g -traceback -fsanitize=address,undefined,memory -fstack-protector-all -fno-omit-frame-pointer"
-  export FFLAGS="-assume byterecl -qopenmp -g"
+  export FFLAGS="-assume byterecl -qopenmp -g -O3"
   # export FFLAGS="-assume byterecl -qopenmp -g -traceback -check all"
+  export NUMA_ROOT=/apps/support/intel_spr_rocky8.9/spack/0.22.0/opt/spack/linux-rocky8-icelake/gcc-8.5.0/numactl-2.0.14-5u4wdjaronlwnarutc3kvb4qgwl3emdb
+  export DNNL_ROOT=/apps/support/intel_spr_rocky8.9/oneapi/2024.2.0/dnnl/2024.2
 elif [[ "$DIDA_PLATFORM" == "kp" ]]; then
   export CC=mpicc
   export CXX=mpicxx
@@ -63,7 +65,13 @@ else
   fi
   mkdir ${DIDAROOT}/$build_dir
   cd ${DIDAROOT}/$build_dir
-  cmake .. -DDIDA_PLATFORM=$DIDA_PLATFORM
+  CMAKE_EXTRA=""
+  if [[ "$DIDA_PLATFORM" == "x86" ]]; then
+    # FengWu (DA/NN) needs NUMA and oneDNN; same as fengwu_inference/scripts/x86_build.sh
+    [[ -n "$NUMA_ROOT" ]] && CMAKE_EXTRA="$CMAKE_EXTRA -DNUMA_ROOT=$NUMA_ROOT"
+    [[ -n "$DNNL_ROOT" ]] && CMAKE_EXTRA="$CMAKE_EXTRA -DDNNL_ROOT=$DNNL_ROOT"
+  fi
+  cmake .. -DDIDA_PLATFORM=$DIDA_PLATFORM $CMAKE_EXTRA
   make -j $threads
 
   echo ' '

@@ -1,15 +1,129 @@
-cmake_minimum_required(VERSION 3.0)
-
-project(da)
+cmake_minimum_required(VERSION 3.8.0)
+project(da LANGUAGES C Fortran)
 
 message(STATUS "Configuring DA for platform ${DIDA_PLATFORM}")
 
-if (DIDA_PLATFORM STREQUAL "x86")
-    include(cmake/x86.cmake)
-elseif (DIDA_PLATFORM STREQUAL "kp")
-    include(cmake/kp.cmake)
-elseif (DIDA_PLATFORM STREQUAL "sw")
-    include(cmake/sw.cmake)
+if(NOT DIDA_PLATFORM)
+  message(FATAL_ERROR "DIDA_PLATFORM must be set by parent (x86, kp, sw)")
+endif()
+
+# Unified DA/utils configuration: x86, kp, sw (uses DIDA_PLATFORM from parent)
+if(DIDA_PLATFORM STREQUAL "sw")
+  set(_is_sw_platform 1)
+  if(DEFINED MASTER AND MASTER)
+    set(_is_sw_master 1)
+  else()
+    set(_is_sw_master 0)
+  endif()
 else()
-    message(FATAL_ERROR "Unsupported DIDA_PLATFORM: ${DIDA_PLATFORM}")
+  set(_is_sw_platform 0)
+  set(_is_sw_master 0)
+endif()
+
+# Fortran flags for DA sources
+if(DIDA_PLATFORM STREQUAL "x86")
+  set(CMAKE_Fortran_FLAGS "${CMAKE_Fortran_FLAGS} -g -traceback -fp-model precise")
+elseif(DIDA_PLATFORM STREQUAL "kp")
+  set(CMAKE_Fortran_FLAGS "${CMAKE_Fortran_FLAGS} -g -fp-model precise")
+elseif(DIDA_PLATFORM STREQUAL "sw")
+  set(CMAKE_Fortran_FLAGS "${CMAKE_Fortran_FLAGS} -g -fcray-pointer")
+endif()
+
+set(utils_files
+  grid_transfer.F90
+  pro_info.F90
+  da_namelist_mod.F90
+  splitchar.F90
+  var_info.F90
+  vert_coord_mod.F90
+  randn_mod.F90
+  da_output.F90
+)
+
+if(DIDA_PLATFORM STREQUAL "sw")
+  set(letkf_core_file
+    ../LETKF/src/letkf_core.F90
+    ../LETKF/src/letkf_core_batch.F90
+    ../LETKF/src/letkf_core_mpal.F90
+  )
+  set(letkf_files
+    ../LETKF/src/letkf.F90
+    ../LETKF/src/read_obs_mod.F90
+  )
+else()
+  set(letkf_core_file
+    ../LETKF/src/check_nan_mod.F90
+    ../LETKF/src/letkf_core.F90
+    ../LETKF/src/letkf_core_batch.F90
+    ../LETKF/src/letkf_core_mpal.F90
+  )
+  set(letkf_files
+    ../LETKF/src/check_nan_mod.F90
+    ../LETKF/src/letkf.F90
+    ../LETKF/src/read_obs_mod.F90
+  )
+endif()
+
+add_subdirectory(../NN/fengwu ${CMAKE_BINARY_DIR}/NN_fengwu)
+
+if(DIDA_PLATFORM STREQUAL "sw")
+  set(dnn_files
+    ../EnDNN/src/module_da.F90
+    ../EnDNN/src/module_da_config.F90
+    ../EnDNN/src/module_da_coupler.F90
+    ../EnDNN/src/module_da_parallel.F90
+    ../NN/src/fengwu_fortran.f90
+    ../NN/src/module_nn_coupler.F90
+  )
+else()
+  set(dnn_files
+    ../EnDNN/src/module_da.F90
+    ../EnDNN/src/module_da_config.F90
+    ../EnDNN/src/module_da_coupler.F90
+    ../EnDNN/src/module_da_parallel.F90
+    ../perlin/perlin_c_interface.F90
+    ../perlin/perlin_ensemble.F90
+    ../NN/src/fengwu_fortran.f90
+    ../NN/src/module_nn_coupler.F90
+  )
+endif()
+
+add_library(utils ${utils_files})
+if(_is_sw_platform)
+  target_link_libraries(utils atm coupler fiona flogger fortran_string netcdff netcdf hdf5_hl hdf5 z ${MPI_Fortran_LIBRARIES})
+else()
+  target_link_libraries(utils atm coupler fiona flogger fortran_string ${MPI_Fortran_LIBRARIES})
+endif()
+
+add_library(letkf_core ${letkf_core_file})
+if(_is_sw_platform)
+  if(_is_sw_master)
+    target_link_libraries(letkf_core swhgemm mpal rpe lapack swlapack mylib swblas sw_evd m_slave tmglib)
+  else()
+    target_link_libraries(letkf_core swhgemm mpal rpe lapack swlapack mylib swblas sw_evd m_slave)
+  endif()
+else()
+  target_link_libraries(letkf_core flogger)
+endif()
+
+add_library(letkf ${letkf_files})
+if(_is_sw_platform)
+  if(_is_sw_master)
+    target_link_libraries(letkf letkf_core atm utils atm flogger coupler mpal rpe m ${MPI_Fortran_LIBRARIES})
+  else()
+    target_link_libraries(letkf letkf_core atm utils atm flogger coupler mpal rpe m_slave ${MPI_Fortran_LIBRARIES})
+  endif()
+else()
+  target_link_libraries(letkf letkf_core atm utils atm coupler ${MPI_Fortran_LIBRARIES})
+endif()
+
+add_library(da ${dnn_files})
+if(DIDA_PLATFORM STREQUAL "x86")
+  target_link_libraries(da letkf letkf_core utils atm flogger coupler pnetcdf mpal rpe cadnaF perlin fengwu_api ${MPI_Fortran_LIBRARIES})
+elseif(DIDA_PLATFORM STREQUAL "kp")
+  target_link_libraries(da letkf letkf_core utils atm flogger coupler perlin fengwu_api ${MPI_Fortran_LIBRARIES})
+elseif(DIDA_PLATFORM STREQUAL "sw")
+  target_link_libraries(da letkf utils atm coupler fengwu_api m_slave swdnn swblas2 ${MPI_Fortran_LIBRARIES})
+else()
+  target_link_libraries(da letkf letkf_core utils atm flogger coupler ${MPI_Fortran_LIBRARIES})
 endif()

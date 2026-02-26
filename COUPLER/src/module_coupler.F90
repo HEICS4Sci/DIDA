@@ -110,9 +110,7 @@ contains
 
     DA_Id = atm_ensemble_group + 1
     NN_Id = DA_Id + 1
-    
     DEFAULT_Id = DA_Id + 1
-
     if ((cinfo%atm_np + cinfo%da_np) .lt. cinfo%globalsize) then
       call log_warning_root("atm procs add da procs < total proc size! &
 &        maybe some node is free!")
@@ -149,7 +147,7 @@ contains
     end do
 
     if (.not. ai_use_python .and. .not. ai_share_process) then
-      do i = 0, svr_ensemble
+      do i = 0, svr_ensemble - 1
         color(da_stride + i) = NN_Color
         snode_color(da_stride + i) = 0
         atm_gcolor(da_stride + i) = NN_Color
@@ -160,7 +158,6 @@ contains
     snode%snode_id = snode_color(cinfo%globalrank)
     atm_groupmember%atm_subgid = atm_gcolor(cinfo%globalrank) + 1
     atm_groupmember%snode_id = snode_color(cinfo%globalrank)
-
     call MPI_COMM_SPLIT(dida_comm, snode_color(cinfo%globalrank), &
                         0, snode%snode_comm, ierr)
     call MPI_COMM_SIZE(snode%snode_comm, snode%snode_size, ierr)
