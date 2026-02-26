@@ -30,6 +30,7 @@ elseif(DIDA_PLATFORM STREQUAL "sw")
 endif()
 
 set(utils_files
+  grid_transfer.F90
   pro_info.F90
   da_namelist_mod.F90
   splitchar.F90
