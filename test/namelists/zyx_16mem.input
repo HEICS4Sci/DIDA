@@ -30,8 +30,9 @@
               70000, 85000, 92500, 100000
     da_asynchronous = 0
     da_mode = 0
-    ai_use_python             = .true.
+    ai_use_python             = .false.
     ai_share_process          = .false.
+    fengwu_enabled            = .false.
     fengwu_config_file       = "/online1/thdida_group/share/exptest/fengwu-lite/configs/model_1440x721.yaml"
     fengwu_checkpoint_path   = "/online1/thdida_group/share/exptest/fengwu-lite/configs/weights_128x256_22.bin"
     fengwu_mean_file         = "/online1/thdida_group/share/exptest/fengwu-lite/configs/fengwu_mean.npy"
