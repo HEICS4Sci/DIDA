@@ -350,7 +350,7 @@ contains
           else
             factor = cos(lat_b*pi/180.0d0) / cos(lat_a*pi/180.0d0)
           end if
-          step_lat_i = max(1, nint(dble(obs_hrz_interval_lat) / factor))
+          step_lat_i = max(1, floor(dble(obs_hrz_interval_lat) / factor))
           if ((j==1) .or. (j - last_taken) >= step_lat_i) then
             nglobal = nglobal + 1
             tmp_lat_list(nglobal) = j

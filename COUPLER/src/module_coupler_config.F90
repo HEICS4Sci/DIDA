@@ -96,6 +96,8 @@ module coupler_config
   integer :: da_mode
   logical :: ai_use_python
   logical :: ai_share_process
+  ! FengWu: enable/disable all FengWu API calls (init/run/normalization/finalize)
+  logical :: fengwu_enabled = .false.
   ! FengWu: config/checkpoint/mean/std (EXPTEST_ROOT=/online1/thdida_group/share/exptest; 25km=1440x721, 100km=128x256)
   character(500) :: fengwu_config_file
   character(500) :: fengwu_checkpoint_path
@@ -152,6 +154,7 @@ module coupler_config
     da_mode               , &
     ai_use_python         , &
     ai_share_process      , &
+    fengwu_enabled        , &
     fengwu_config_file    , &
     fengwu_checkpoint_path, &
     fengwu_mean_file      , &

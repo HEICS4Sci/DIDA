@@ -31,6 +31,7 @@
    da_mode                   = 0
    ai_use_python             = .true.
    ai_share_process          = .false.
+   fengwu_enabled            = .false.
    fengwu_config_file        = "/online1/thdida_group/share/exptest/fengwu-lite/configs/model_128x256.yaml"
    fengwu_checkpoint_path    = "/online1/thdida_group/share/exptest/fengwu-lite/configs/weights_128x256.bin"
    fengwu_mean_file          = "/online1/thdida_group/share/exptest/fengwu-lite/configs/fengwu_mean_128x256.npy"

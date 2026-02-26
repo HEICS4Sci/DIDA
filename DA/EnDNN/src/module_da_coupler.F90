@@ -767,19 +767,32 @@ contains
     call GPTLstart("grid_transfer_io_dist")
     call log_notice("BEGIN: grid_transfer IO distribution")
 
-    ! Step 1: 打包 perlin_data 并发送给 NN
+    ! Step 1: 打包初始场并发送给 NN（与 MCT 输入一致：online 用 perlin_data，offline 用 nc_data）
     if (nc_mem > 0) then
       ! DA[0:15]: 有数据, 打包为 (lon, lat, lev, mem=nc_mem) 格式
       allocate(gt_io_send(num_lon, num_lat, dnn_max, nc_mem))
-      debug_int = 0
-      do iz = 1, dnn_max
-        do iy = 1, num_lat
-          do ix = 1, num_lon
-            gt_io_send(ix, iy, iz, 1) = dble(perlin_data(debug_int + 1))
-            debug_int = debug_int + 1
+      if (online_perlin_enabled) then
+        debug_int = 0
+        do iz = 1, dnn_max
+          do iy = 1, num_lat
+            do ix = 1, num_lon
+              gt_io_send(ix, iy, iz, 1) = dble(perlin_data(debug_int + 1))
+              debug_int = debug_int + 1
+            end do
           end do
         end do
-      end do
+      else
+        ! offline: perlin_data 未填充，使用 nc_data（与 MCT 路径一致）
+        do mem_i = 1, nc_mem
+          do iz = 1, dnn_max
+            do iy = 1, num_lat
+              do ix = 1, num_lon
+                gt_io_send(ix, iy, iz, mem_i) = dble(nc_data(ix, iy, iz, mem_i))
+              end do
+            end do
+          end do
+        end do
+      end if
     else
       ! DA[16:127]: 没有数据, 分配 dummy 缓冲区 (0 peers, 不会被访问)
       allocate(gt_io_send(1, 1, 1, 1))
