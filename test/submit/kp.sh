@@ -94,11 +94,10 @@ AI_MPI_RUN_ARGS=""
 
 # --- 构造运行命令 ---
 if [[ "$ai_use_python" == "true" ]]; then
-    # MPMD 模式：DA + AI
-    # 注意：--rankfile 放在全局位置
+    # MPMD 模式：DA + AI；Python 从 namelist 路径自读配置
     CMD="mpirun --rankfile ${RFPATH} \
         -n $num_proc_da $LETKF_MPI_RUN_ARGS $COMMON_ARGS ./dida.exe ./namelists.input : \
-        -n $num_proc_ai $AI_MPI_RUN_ARGS $COMMON_ARGS /home/share/zhouyongxiao/miniconda3/envs/torch2.9/bin/python ./$py_script --total_num $atm_ensemble_total --bias_rank $num_proc_da --num_cycles $num_cycles --num_lon $num_lon --num_lat $num_lat"
+        -n $num_proc_ai $AI_MPI_RUN_ARGS $COMMON_ARGS /home/share/zhouyongxiao/miniconda3/envs/torch2.9/bin/python ./$py_script \"$namelist_path\""
 else
     # 纯 DA 模式
     # 如果此时 num_proc 对应的 rankfile 不同，请确保 RFPATH 正确

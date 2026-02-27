@@ -10,3 +10,4 @@ torchvision==0.12.0
 tqdm==4.64.1
 xarray==2022.12.0
 mpi4py==3.1.5 # other versions might work
+f90nml  # test/fengwu.py 读取 namelist

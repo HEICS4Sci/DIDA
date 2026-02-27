@@ -31,6 +31,8 @@ module nn_coupler
   use grid_transfer
   use coupler_config
   use pro_info
+  use da_namelist_mod, only: octaves, persistence, amplitude, stretch, perlin_std_profile, parse_namelist
+  use perlin_ensemble
   !use redis_mod
   use string
   use splitchar
@@ -80,6 +82,11 @@ contains
     integer, allocatable, dimension(:) :: length_t
     integer*8, allocatable, dimension(:) :: start_t
     integer*8 :: nn_gsize
+    character(256) :: nml_path
+
+    ! NN 秩也需读取 namelist（含 namelist_perlin），供初值阶段在线 Perlin 使用
+    call get_command_argument(1, nml_path)
+    if (len_trim(nml_path) > 0) call parse_namelist(trim(nml_path))
 
     ! Get rank & size
     call MPI_Comm_rank(MPI_COMM_WORLD, nn_global_rk, nn_ierr)
@@ -171,7 +178,7 @@ contains
   subroutine nn_run(MPI_NN_GROUP)
     use datetime
     use coupler_config, only: da_start_time_array => da_start_time, end_time_array => end_time, &
-                              da_in_seconds
+                              da_in_seconds, init_from_nn, online_perlin_enabled, init_root_path
 
     integer, intent(in) :: MPI_NN_GROUP
     integer :: da_time
@@ -179,6 +186,8 @@ contains
     type(datetime_type) end_time
     type(timedelta_type) delta_time
     integer :: ts, ix, iy, iz, im, gt_tag
+    integer :: buf_size, idx
+    real(c_float), allocatable :: perlin_out_1d(:)
 
     da_start_time = create_datetime(year=da_start_time_array(1), &
                                     month=da_start_time_array(2), &
@@ -195,9 +204,34 @@ contains
 
     if (trim(comm_middleware) == 'gt') then
       call GPTLstart("grid_transfer_io_dist")
-      gt_io_recv_data = 0.0
-      call gt_io_da2nn%execute(MPI_COMM_WORLD, gt_io_recv_data, 9001)
-      call gt_nn2da_2stage%execute(MPI_COMM_WORLD, gt_io_recv_data, 9002)
+      if (init_from_nn .and. online_perlin_enabled) then
+        ! NN 侧在线生成初值：Perlin 生成后直接发 9002，不收 9001
+        call log_notice_root("initial_members: NN side online Perlin, then send 9002")
+        buf_size = local_nmem*dnn_max*local_nlat*local_nlon
+        allocate (perlin_out_1d(buf_size))
+        call generate_members_nn_rank(init_root_path, mem_st, local_nmem, &
+                                      num_lon, num_lat, dnn_max, &
+                                      octaves, persistence, amplitude, stretch, &
+                                      perlin_std_profile, nn_comm_rk, perlin_out_1d)
+        ! C 序 (member,lev,lat,lon) -> gt_io_recv_data(lon,lat,lev,member)
+        do im = 1, local_nmem
+          do iz = 1, dnn_max
+            do iy = 1, local_nlat
+              do ix = 1, local_nlon
+                idx = (im - 1)*dnn_max*local_nlat*local_nlon + (iz - 1)*local_nlat*local_nlon + (iy - 1)*local_nlon + ix
+                gt_io_recv_data(ix, iy, iz, im) = real(perlin_out_1d(idx), kind=kind(gt_io_recv_data))
+              end do
+            end do
+          end do
+        end do
+        deallocate (perlin_out_1d)
+        call gt_nn2da_2stage%execute(MPI_COMM_WORLD, gt_io_recv_data, 9002)
+      else
+        ! 初值由 DA 提供：先收 9001，再发回 9002
+        gt_io_recv_data = 0.0
+        call gt_io_da2nn%execute(MPI_COMM_WORLD, gt_io_recv_data, 9001)
+        call gt_nn2da_2stage%execute(MPI_COMM_WORLD, gt_io_recv_data, 9002)
+      end if
       call GPTLstop("grid_transfer_io_dist")
     end if
 

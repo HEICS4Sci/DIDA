@@ -631,132 +631,153 @@ subroutine init_da_coupler(MPI_DA_GROUP)
     ens_step = 1
     lth = len_trim(init_root_path)
 
-    ! IO
-    ! era5-dataset-init-member: 69*721*1440
-    ! nc_data(:, :, :, :) = 1
-    if (online_perlin_enabled) then
-      ! 1. perlin version (online)
-      call log_print_root("initial_members: using online Perlin")
-      call GPTLstart("generate_members_main")
-      call generate_members_main(mem_num, num_members_files, init_root_path, &
-                                 octaves, persistence, amplitude, stretch, &
-                                 perlin_member_counts, perlin_std_profile, &
-                                 num_lon, num_lat, dnn_max, num_grids, &
-                                 MPI_DA_GROUP, perlin_data)
-      call GPTLstop("generate_members_main")
-
-      ! TODO: fixed nc_mem=1
-      if (nc_mem > 0) then
-        debug_int = 0
-        do iz = 1, dnn_max
-          do iy = 1, num_lat
-            do ix = 1, num_lon
-              nc_data(ix, iy, iz, 1) = perlin_data(debug_int + 1)
-              debug_int = debug_int + 1
-            end do
-          end do
-        end do
-
-        if (trim(comm_middleware) == 'mct') then
-          debug_int = 0
-          do mem_i = 1, nc_mem
-            do iy = 1, num_lat
-              do ix = 1, num_lon
-                do iz = 1, dnn_max
-                  recv_ncdata(debug_int + 1) = nc_data(ix, iy, iz, mem_i)
-                  debug_int = debug_int + 1
-                end do
+    ! 初值由 NN 侧提供时：DA 仅接收 9002，不做 Perlin/离线读
+    if (init_from_nn) then
+      call log_print_root("initial_members: from NN (receive only)")
+      if (trim(comm_middleware) == 'gt') then
+        call GPTLstart("grid_transfer_io_dist")
+        gt_io_recv = 0.0
+        call gt_nn2da_2stage%execute(MPI_COMM_WORLD, gt_io_recv, 9002)
+        do gt_im = 1, svr_ensemble
+          do gt_iz = 1, dnn_max
+            do gt_iy = 1, local_nlat
+              do gt_ix = 1, local_nlon
+                data_from_svr(gt_im, gt_iz, gt_iy, gt_ix) = real(gt_io_recv(gt_ix, gt_iy, gt_iz, gt_im), kind=kind(data_from_svr))
               end do
             end do
           end do
-          call AttrVect_importRAttr(NC_AV, "val", recv_ncdata)
-        end if
+        end do
+        call GPTLstop("grid_transfer_io_dist")
+      else if (trim(comm_middleware) == 'mct') then
+        call log_error("initial_members: init_from_nn with MCT not implemented yet")
       end if
     else
-      ! 2. offline version
-      call log_print_root("initial_members: using offline bin files")
-      if (nc_mem > 0) then
-        ens_id = 0 + (nc_memst - 1)*ens_step
-        do i = 1, nc_mem
-          init_data_paths(i) = init_root_path
-          write (s_id, "(i0)") ens_id
-          lens = len_trim(s_id)
+      ! IO：DA 侧在线 Perlin 或离线读
+      ! era5-dataset-init-member: 69*721*1440
+      if (online_perlin_enabled) then
+        ! 1. perlin version (online)
+        call log_print_root("initial_members: using online Perlin (DA side)")
+        call GPTLstart("generate_members_main")
+        call generate_members_main(mem_num, num_members_files, init_root_path, &
+                                   octaves, persistence, amplitude, stretch, &
+                                   perlin_member_counts, perlin_std_profile, &
+                                   num_lon, num_lat, dnn_max, num_grids, &
+                                   MPI_DA_GROUP, perlin_data)
+        call GPTLstop("generate_members_main")
 
-          init_data_paths(i) (lth - 4:lth - 4 + lens - 1) = s_id
-          init_data_paths(i) (lth - 4 + lens:lth - 4 + lens + 3) = '.bin'
-          ens_id = ens_id + ens_step
-        end do
-
-        do i = 1, nc_mem
-          da_size = 4*num_grids
-          open (10, file=init_data_paths(i), access='direct', form='unformatted', status='old', recl=da_size)
-          read (10, rec=1) temp_data
-          nc_data(:, :, :, i) = temp_data(:, :, :)
-          close (10)
-        end do
-
-        if (trim(comm_middleware) == 'mct') then
-          debug_int = 0
-          do mem_i = 1, nc_mem
-            do iy = 1, num_lat
-              do ix = 1, num_lon
-                do iz = 1, dnn_max
-                  recv_ncdata(debug_int + 1) = nc_data(ix, iy, iz, mem_i)
-                  debug_int = debug_int + 1
-                end do
-              end do
-            end do
-          end do
-          call AttrVect_importRAttr(NC_AV, "val", recv_ncdata)
-        end if
-      end if
-    end if
-
-    ! NC -> LETKF data layout：按 comm_middleware 选择 MCT 或 GT 路径
-    if (trim(comm_middleware) == 'mct') then
-      call Rearranger_rearrange(NC_AV, DA_AV_NN, R_NC2DA)
-      call AttrVect_exportRAttr(DA_AV_NN, "val", nn_data, da_isize)
-      data_from_svr = reshape(nn_data_4dview(1:dnn_max, 1:local_nlon, 1:local_nlat, 1:mem_num), &
-                              shape=[mem_num, dnn_max, local_nlat, local_nlon], &
-                              order=[2, 4, 3, 1])
-    else if (trim(comm_middleware) == 'gt') then
-      call GPTLstart("grid_transfer_io_dist")
-      if (nc_mem > 0) then
-        if (online_perlin_enabled) then
+        ! TODO: fixed nc_mem=1
+        if (nc_mem > 0) then
           debug_int = 0
           do iz = 1, dnn_max
             do iy = 1, num_lat
               do ix = 1, num_lon
-                gt_io_send(ix, iy, iz, 1) = real(perlin_data(debug_int + 1), kind=kind(gt_io_send))
+                nc_data(ix, iy, iz, 1) = perlin_data(debug_int + 1)
                 debug_int = debug_int + 1
               end do
             end do
           end do
-        else
-          do mem_i = 1, nc_mem
-            do iz = 1, dnn_max
+
+          if (trim(comm_middleware) == 'mct') then
+            debug_int = 0
+            do mem_i = 1, nc_mem
               do iy = 1, num_lat
                 do ix = 1, num_lon
-                  gt_io_send(ix, iy, iz, mem_i) = real(nc_data(ix, iy, iz, mem_i), kind=kind(gt_io_send))
+                  do iz = 1, dnn_max
+                    recv_ncdata(debug_int + 1) = nc_data(ix, iy, iz, mem_i)
+                    debug_int = debug_int + 1
+                  end do
                 end do
               end do
             end do
+            call AttrVect_importRAttr(NC_AV, "val", recv_ncdata)
+          end if
+        end if
+      else
+        ! 2. offline version
+        call log_print_root("initial_members: using offline bin files")
+        if (nc_mem > 0) then
+          ens_id = 0 + (nc_memst - 1)*ens_step
+          do i = 1, nc_mem
+            init_data_paths(i) = init_root_path
+            write (s_id, "(i0)") ens_id
+            lens = len_trim(s_id)
+
+            init_data_paths(i) (lth - 4:lth - 4 + lens - 1) = s_id
+            init_data_paths(i) (lth - 4 + lens:lth - 4 + lens + 3) = '.bin'
+            ens_id = ens_id + ens_step
           end do
+
+          do i = 1, nc_mem
+            da_size = 4*num_grids
+            open (10, file=init_data_paths(i), access='direct', form='unformatted', status='old', recl=da_size)
+            read (10, rec=1) temp_data
+            nc_data(:, :, :, i) = temp_data(:, :, :)
+            close (10)
+          end do
+
+          if (trim(comm_middleware) == 'mct') then
+            debug_int = 0
+            do mem_i = 1, nc_mem
+              do iy = 1, num_lat
+                do ix = 1, num_lon
+                  do iz = 1, dnn_max
+                    recv_ncdata(debug_int + 1) = nc_data(ix, iy, iz, mem_i)
+                    debug_int = debug_int + 1
+                  end do
+                end do
+              end do
+            end do
+            call AttrVect_importRAttr(NC_AV, "val", recv_ncdata)
+          end if
         end if
       end if
-      call gt_io_da2nn%execute(MPI_COMM_WORLD, gt_io_send, 9001)
-      gt_io_recv = 0.0
-      call gt_nn2da_2stage%execute(MPI_COMM_WORLD, gt_io_recv, 9002)
-      do gt_im = 1, svr_ensemble
-        do gt_iz = 1, dnn_max
-          do gt_iy = 1, local_nlat
-            do gt_ix = 1, local_nlon
-              data_from_svr(gt_im, gt_iz, gt_iy, gt_ix) = real(gt_io_recv(gt_ix, gt_iy, gt_iz, gt_im), kind=kind(data_from_svr))
+
+      ! NC -> LETKF data layout：按 comm_middleware 选择 MCT 或 GT 路径
+      if (trim(comm_middleware) == 'mct') then
+        call Rearranger_rearrange(NC_AV, DA_AV_NN, R_NC2DA)
+        call AttrVect_exportRAttr(DA_AV_NN, "val", nn_data, da_isize)
+        data_from_svr = reshape(nn_data_4dview(1:dnn_max, 1:local_nlon, 1:local_nlat, 1:mem_num), &
+                                shape=[mem_num, dnn_max, local_nlat, local_nlon], &
+                                order=[2, 4, 3, 1])
+      else if (trim(comm_middleware) == 'gt') then
+        call GPTLstart("grid_transfer_io_dist")
+        if (nc_mem > 0) then
+          if (online_perlin_enabled) then
+            debug_int = 0
+            do iz = 1, dnn_max
+              do iy = 1, num_lat
+                do ix = 1, num_lon
+                  gt_io_send(ix, iy, iz, 1) = real(perlin_data(debug_int + 1), kind=kind(gt_io_send))
+                  debug_int = debug_int + 1
+                end do
+              end do
+            end do
+          else
+            do mem_i = 1, nc_mem
+              do iz = 1, dnn_max
+                do iy = 1, num_lat
+                  do ix = 1, num_lon
+                    gt_io_send(ix, iy, iz, mem_i) = real(nc_data(ix, iy, iz, mem_i), kind=kind(gt_io_send))
+                  end do
+                end do
+              end do
+            end do
+          end if
+        end if
+        call gt_io_da2nn%execute(MPI_COMM_WORLD, gt_io_send, 9001)
+        gt_io_recv = 0.0
+        call gt_nn2da_2stage%execute(MPI_COMM_WORLD, gt_io_recv, 9002)
+        do gt_im = 1, svr_ensemble
+          do gt_iz = 1, dnn_max
+            do gt_iy = 1, local_nlat
+              do gt_ix = 1, local_nlon
+                data_from_svr(gt_im, gt_iz, gt_iy, gt_ix) = real(gt_io_recv(gt_ix, gt_iy, gt_iz, gt_im), kind=kind(data_from_svr))
+              end do
             end do
           end do
         end do
-      end do
-      call GPTLstop("grid_transfer_io_dist")
+        call GPTLstop("grid_transfer_io_dist")
+      end if
     end if
 
     call log_notice("END: initial_members")

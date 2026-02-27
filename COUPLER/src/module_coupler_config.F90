@@ -63,6 +63,8 @@ module coupler_config
   character(30) :: atm_mpas_sceneid
   character(256) :: init_root_path
   logical :: online_perlin_enabled = .false.
+  ! 初值由 NN 侧提供：.true. 时 DA 不做 Perlin/离线读，只收 9002；NN 侧在线生成或离线读后发 9002
+  logical :: init_from_nn = .false.
   character(256) :: obs_root_path
   integer :: num_lon
   integer :: num_lat
@@ -124,6 +126,7 @@ module coupler_config
     atm_mpas_sceneid      , &
     init_root_path        , &
     online_perlin_enabled , &
+    init_from_nn          , &
     obs_root_path        , &
     checkpoint_enabled         , &
     checkpoint_freq       , &

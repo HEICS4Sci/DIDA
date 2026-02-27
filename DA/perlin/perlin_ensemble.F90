@@ -257,6 +257,75 @@ contains
   end subroutine generate_members_main
 
   !---------------------------------------------------------------------------
+  ! NN 侧单秩生成 local_nmem 个成员（供 module_nn_coupler 初值阶段调用）
+  ! 每秩读一个种子文件、扩展 std、调 C 生成，输出为 C 序 (member,lev,lat,lon) 的 1D 数组
+  !---------------------------------------------------------------------------
+  subroutine generate_members_nn_rank(init_root_path, mem_st, local_nmem, &
+                                     num_lon, num_lat, num_lev_vars, &
+                                     octaves, persistence, amplitude, stretch, &
+                                     perlin_std_profile, task_id, output_field)
+    character(len=256), intent(in) :: init_root_path
+    integer, intent(in) :: mem_st, local_nmem, num_lon, num_lat, num_lev_vars
+    integer, intent(in) :: octaves, task_id
+    real(c_float), intent(in) :: persistence, amplitude, stretch
+    real(c_float), intent(in) :: perlin_std_profile(num_lev_vars)
+    real(c_float), intent(out) :: output_field(local_nmem*num_lev_vars*num_lat*num_lon)
+
+    integer :: num_grids, grid_per_lev, lth, lens, file_unit, ierr
+    character(len=256) :: input_filename
+    character(len=10) :: s_id
+    real(c_float), allocatable :: input_field(:), std_field(:)
+    integer :: ix, iy, iz, im, idx
+    real(4), allocatable :: temp_data(:, :, :)
+
+    num_grids = num_lev_vars*num_lat*num_lon
+    grid_per_lev = num_lat*num_lon
+
+    allocate (input_field(num_grids))
+    allocate (std_field(num_grids))
+    allocate (temp_data(num_lon, num_lat, num_lev_vars))
+
+    ! 种子文件：与 DA 一致，用 member 0 的路径（占位为末 4 字符，替换为数字与 .bin）
+    input_filename = init_root_path
+    lth = len_trim(init_root_path)
+    write (s_id, "(i0)") 0
+    lens = len_trim(s_id)
+    if (lth >= 5) then
+      input_filename(lth - 4:lth - 4 + lens - 1) = s_id
+      input_filename(lth - 4 + lens:lth - 4 + lens + 3) = '.bin'
+    end if
+
+    open (newunit=file_unit, file=trim(input_filename), status='old', access='direct', &
+          form='unformatted', iostat=ierr, recl=4*num_grids)
+    if (ierr /= 0) then
+      call log_error("generate_members_nn_rank: cannot open "//trim(input_filename))
+    end if
+    read (file_unit, rec=1) temp_data
+    close (file_unit)
+
+    ! (lon,lat,lev) -> (lev,lat,lon) 的 C 序 1D
+    do iz = 1, num_lev_vars
+      do iy = 1, num_lat
+        do ix = 1, num_lon
+          idx = (iz - 1)*grid_per_lev + (iy - 1)*num_lon + ix
+          input_field(idx) = real(temp_data(ix, iy, iz), c_float)
+        end do
+      end do
+    end do
+    deallocate (temp_data)
+
+    call expand_perlin_std_profile(num_lon, num_lat, num_lev_vars, perlin_std_profile, std_field)
+
+    call generate_members(input_field, std_field, output_field, &
+                          int(local_nmem, c_int), int(num_lev_vars, c_int), &
+                          int(num_lon, c_int), int(num_lat, c_int), &
+                          int(octaves, c_int), persistence, amplitude, stretch, int(task_id, c_int))
+
+    deallocate (input_field)
+    deallocate (std_field)
+  end subroutine generate_members_nn_rank
+
+  !---------------------------------------------------------------------------
   ! 将 69 维标准差剖面扩展为完整的 3D 场
   ! 同一层的所有经纬度格点使用相同的标准差值
   !---------------------------------------------------------------------------
