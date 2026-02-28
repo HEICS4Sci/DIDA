@@ -1,0 +1,18 @@
+#,Python/C,init_from_nn,online/offline,mct/gt
+✅25km可做 1,python,false,offline,mct
+❌python不支持gt 2,python,false,offline,gt
+✅25km可做 3,python,false,online,mct
+❌python不支持gt 4,python,false,online,gt
+❌python不支持init_from_nn 5,python,true,offline,mct
+❌python不支持gt 6,python,true,offline,gt
+❌python不支持init_from_nn 7,python,true,online,mct
+❌python不支持gt 8,python,true,online,gt
+C版仅支持100km、offline（online需要100km 153集合数据）
+✅ 100km 9,c,false,offline,mct
+✅ 100km 10,c,false,offline,gt
+✅ 100km 11,c,false,online,mct
+✅ 100km 12,c,false,online,gt
+✅ 100km 13,c,true,offline,mct
+✅ 100km 14,c,true,offline,gt
+✅ 100km 15,c,true,online,mct
+✅ 100km 16,c,true,online,gt

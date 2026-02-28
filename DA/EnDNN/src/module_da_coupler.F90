@@ -118,7 +118,7 @@ subroutine init_da_coupler(MPI_DA_GROUP)
 
     ! ---------- MCT 专用：MCTWorld、DA/NC/NN/Bin 的 GlobalSegMap/Rearranger/AttrVect/Router ----------
     if (trim(comm_middleware) == 'mct') then
-      call log_notice("comm_middleware: DA coupler using MCT")
+      call log_print_root("comm_middleware: DA coupler using MCT")
       call MCTWorld_init(ncomps, MPI_COMM_WORLD, MPI_DA_GROUP, DA_Id)
 
       ylength_max = yed - yst + 1 + halo2
@@ -309,109 +309,7 @@ subroutine init_da_coupler(MPI_DA_GROUP)
 
   end subroutine
 
-  subroutine extract_da_vars_and_fill_halo_mct(mem_num, da_halo, da_nmax, da_nvar, dnn_max, &
-        local_nlat, local_nlon, lat_st, lat_ed, lon_st, lon_ed, da_var_lev, da_var_lev_start, &
-        d_var_name, data_from_svr, recvdata, recv_nooverlap, da_data)
-    integer, intent(in) :: mem_num, da_halo, da_nmax, da_nvar, dnn_max
-    integer, intent(in) :: local_nlat, local_nlon, lat_st, lat_ed, lon_st, lon_ed
-    integer, intent(in) :: da_var_lev(da_nvar), da_var_lev_start(da_nvar)
-    character(len=20), intent(in) :: d_var_name(da_nvar)
-    xb_type, intent(in) :: data_from_svr(mem_num, dnn_max, 1:local_nlat, 1:local_nlon)
-    axb_type, dimension(:), pointer, intent(inout) :: recvdata, recv_nooverlap
-    axb_type, intent(inout) :: da_data(mem_num, da_nmax, &
-                                        1 - da_halo:local_nlat + da_halo, 1 - da_halo:local_nlon + da_halo)
-    integer :: n_start, i, ix, iy, iz, debug_int
-    character(len=20) :: tname
-
-    n_start = 0
-    do i = 1, da_nvar
-      do iz = 1, da_var_lev(i)
-        do iy = 1, local_nlat
-          do ix = 1, local_nlon
-            da_data(1:svr_ensemble, n_start + iz, iy, ix) = data_from_svr(1:svr_ensemble, da_var_lev_start(i) + iz - 1, iy, ix)
-          end do
-        end do
-      end do
-      n_start = n_start + da_var_lev(i)
-    end do
-
-    call AttrVect_zero(DA_AV_N, .true., .true.)
-    n_start = 0
-    do i = 1, da_nvar
-      debug_int = 0
-      do iz = 1, da_var_lev(i)
-        do iy = 1, local_nlat
-          do ix = 1, local_nlon
-            recv_nooverlap(debug_int + 1:debug_int + mem_num) = da_data(1:mem_num, n_start + iz, iy, ix)
-            debug_int = debug_int + mem_num
-          end do
-        end do
-      end do
-      n_start = n_start + da_var_lev(i)
-      tname = trim(d_var_name(i))
-      call AttrVect_importRAttr(DA_AV_N, static_string(tname, len_trim(tname)), recv_nooverlap)
-    end do
-
-    call Rearranger_rearrange(DA_AV_N, DA_AV, DA_Re_back)
-    n_start = 0
-    do i = 1, da_nvar
-      tname = trim(d_var_name(i))
-      call AttrVect_exportRAttr(DA_AV, static_string(tname, len_trim(tname)), recvdata, avsize)
-      debug_int = 0
-      do iz = 1, da_var_lev(i)
-        do iy = lat_st, lat_ed
-          do ix = lon_st, lon_ed
-            da_data(1:mem_num, n_start + iz, iy, ix) = recvdata(debug_int + 1:debug_int + mem_num)
-            debug_int = debug_int + mem_num
-          end do
-        end do
-      end do
-      n_start = n_start + da_var_lev(i)
-    end do
-  end subroutine
-
-  subroutine extract_da_vars_and_fill_halo_gt(mem_num, da_halo, da_nmax, da_nvar, dnn_max, &
-        local_nlat, local_nlon, da_var_lev, da_var_lev_start, data_from_svr, da_data)
-    integer, intent(in) :: mem_num, da_halo, da_nmax, da_nvar, dnn_max, local_nlat, local_nlon
-    integer, intent(in) :: da_var_lev(da_nvar), da_var_lev_start(da_nvar)
-    xb_type, intent(in) :: data_from_svr(mem_num, dnn_max, 1:local_nlat, 1:local_nlon)
-    axb_type, intent(inout) :: da_data(mem_num, da_nmax, &
-                                       1 - da_halo:local_nlat + da_halo, 1 - da_halo:local_nlon + da_halo)
-    integer :: n_start, i, ix, iy, iz
-
-    n_start = 0
-    do i = 1, da_nvar
-      do iz = 1, da_var_lev(i)
-        do iy = 1, local_nlat
-          do ix = 1, local_nlon
-            da_data(1:svr_ensemble, n_start + iz, iy, ix) = data_from_svr(1:svr_ensemble, da_var_lev_start(i) + iz - 1, iy, ix)
-          end do
-        end do
-      end do
-      n_start = n_start + da_var_lev(i)
-    end do
-    do n_start = 1, da_nmax
-      do ix = 1, local_nlon
-        do iy = 1 - da_halo, 0
-          da_data(1:svr_ensemble, n_start, iy, ix) = da_data(1:svr_ensemble, n_start, 1, ix)
-        end do
-        do iy = local_nlat + 1, local_nlat + da_halo
-          da_data(1:svr_ensemble, n_start, iy, ix) = da_data(1:svr_ensemble, n_start, local_nlat, ix)
-        end do
-      end do
-      do iy = 1 - da_halo, local_nlat + da_halo
-        do ix = 1 - da_halo, 0
-          da_data(1:svr_ensemble, n_start, iy, ix) = da_data(1:svr_ensemble, n_start, iy, 1)
-        end do
-        do ix = local_nlon + 1, local_nlon + da_halo
-          da_data(1:svr_ensemble, n_start, iy, ix) = da_data(1:svr_ensemble, n_start, iy, local_nlon)
-        end do
-      end do
-    end do
-  end subroutine
-
   subroutine dafatm_coupling(MPI_DA_GROUP)
-
     use datetime
     use coupler_config, only: da_start_time_array => da_start_time, end_time_array => end_time, &
                               da_in_seconds
@@ -489,8 +387,8 @@ subroutine init_da_coupler(MPI_DA_GROUP)
 
     integer :: gt_tag, gt_ix, gt_iy, gt_iz, gt_im
 
-    call GPTLstart("initial_members")
-    call log_notice("BEGIN: initial_members")
+    call GPTLstart("dafatm_coupling_init")
+    call log_notice("BEGIN: dafatm_coupling_init")
     checkpoint_fid = 0
     local_nlon = xed - xst + 1
     local_nlat = yed - yst + 1
@@ -630,175 +528,21 @@ subroutine init_da_coupler(MPI_DA_GROUP)
 
     ens_step = 1
     lth = len_trim(init_root_path)
+    call log_notice("END: dafatm_coupling_init")
+    call GPTLstop("dafatm_coupling_init")
 
-    ! 初值由 NN 侧提供时：DA 仅接收 9002，不做 Perlin/离线读
-    if (init_from_nn) then
-      call log_print_root("initial_members: from NN (receive only)")
-      if (trim(comm_middleware) == 'gt') then
-        call GPTLstart("grid_transfer_io_dist")
-        gt_io_recv = 0.0
-        call gt_nn2da_2stage%execute(MPI_COMM_WORLD, gt_io_recv, 9002)
-        do gt_im = 1, svr_ensemble
-          do gt_iz = 1, dnn_max
-            do gt_iy = 1, local_nlat
-              do gt_ix = 1, local_nlon
-                data_from_svr(gt_im, gt_iz, gt_iy, gt_ix) = real(gt_io_recv(gt_ix, gt_iy, gt_iz, gt_im), kind=kind(data_from_svr))
-              end do
-            end do
-          end do
-        end do
-        call GPTLstop("grid_transfer_io_dist")
-      else if (trim(comm_middleware) == 'mct') then
-        call log_error("initial_members: init_from_nn with MCT not implemented yet")
-      end if
-    else
-      ! IO：DA 侧在线 Perlin 或离线读
-      ! era5-dataset-init-member: 69*721*1440
-      if (online_perlin_enabled) then
-        ! 1. perlin version (online)
-        call log_print_root("initial_members: using online Perlin (DA side)")
-        call GPTLstart("generate_members_main")
-        call generate_members_main(mem_num, num_members_files, init_root_path, &
-                                   octaves, persistence, amplitude, stretch, &
-                                   perlin_member_counts, perlin_std_profile, &
-                                   num_lon, num_lat, dnn_max, num_grids, &
-                                   MPI_DA_GROUP, perlin_data)
-        call GPTLstop("generate_members_main")
-
-        ! TODO: fixed nc_mem=1
-        if (nc_mem > 0) then
-          debug_int = 0
-          do iz = 1, dnn_max
-            do iy = 1, num_lat
-              do ix = 1, num_lon
-                nc_data(ix, iy, iz, 1) = perlin_data(debug_int + 1)
-                debug_int = debug_int + 1
-              end do
-            end do
-          end do
-
-          if (trim(comm_middleware) == 'mct') then
-            debug_int = 0
-            do mem_i = 1, nc_mem
-              do iy = 1, num_lat
-                do ix = 1, num_lon
-                  do iz = 1, dnn_max
-                    recv_ncdata(debug_int + 1) = nc_data(ix, iy, iz, mem_i)
-                    debug_int = debug_int + 1
-                  end do
-                end do
-              end do
-            end do
-            call AttrVect_importRAttr(NC_AV, "val", recv_ncdata)
-          end if
-        end if
-      else
-        ! 2. offline version
-        call log_print_root("initial_members: using offline bin files")
-        if (nc_mem > 0) then
-          ens_id = 0 + (nc_memst - 1)*ens_step
-          do i = 1, nc_mem
-            init_data_paths(i) = init_root_path
-            write (s_id, "(i0)") ens_id
-            lens = len_trim(s_id)
-
-            init_data_paths(i) (lth - 4:lth - 4 + lens - 1) = s_id
-            init_data_paths(i) (lth - 4 + lens:lth - 4 + lens + 3) = '.bin'
-            ens_id = ens_id + ens_step
-          end do
-
-          do i = 1, nc_mem
-            da_size = 4*num_grids
-            open (10, file=init_data_paths(i), access='direct', form='unformatted', status='old', recl=da_size)
-            read (10, rec=1) temp_data
-            nc_data(:, :, :, i) = temp_data(:, :, :)
-            close (10)
-          end do
-
-          if (trim(comm_middleware) == 'mct') then
-            debug_int = 0
-            do mem_i = 1, nc_mem
-              do iy = 1, num_lat
-                do ix = 1, num_lon
-                  do iz = 1, dnn_max
-                    recv_ncdata(debug_int + 1) = nc_data(ix, iy, iz, mem_i)
-                    debug_int = debug_int + 1
-                  end do
-                end do
-              end do
-            end do
-            call AttrVect_importRAttr(NC_AV, "val", recv_ncdata)
-          end if
-        end if
-      end if
-
-      ! NC -> LETKF data layout：按 comm_middleware 选择 MCT 或 GT 路径
-      if (trim(comm_middleware) == 'mct') then
-        call Rearranger_rearrange(NC_AV, DA_AV_NN, R_NC2DA)
-        call AttrVect_exportRAttr(DA_AV_NN, "val", nn_data, da_isize)
-        data_from_svr = reshape(nn_data_4dview(1:dnn_max, 1:local_nlon, 1:local_nlat, 1:mem_num), &
-                                shape=[mem_num, dnn_max, local_nlat, local_nlon], &
-                                order=[2, 4, 3, 1])
-      else if (trim(comm_middleware) == 'gt') then
-        call GPTLstart("grid_transfer_io_dist")
-        if (nc_mem > 0) then
-          if (online_perlin_enabled) then
-            debug_int = 0
-            do iz = 1, dnn_max
-              do iy = 1, num_lat
-                do ix = 1, num_lon
-                  gt_io_send(ix, iy, iz, 1) = real(perlin_data(debug_int + 1), kind=kind(gt_io_send))
-                  debug_int = debug_int + 1
-                end do
-              end do
-            end do
-          else
-            do mem_i = 1, nc_mem
-              do iz = 1, dnn_max
-                do iy = 1, num_lat
-                  do ix = 1, num_lon
-                    gt_io_send(ix, iy, iz, mem_i) = real(nc_data(ix, iy, iz, mem_i), kind=kind(gt_io_send))
-                  end do
-                end do
-              end do
-            end do
-          end if
-        end if
-        call gt_io_da2nn%execute(MPI_COMM_WORLD, gt_io_send, 9001)
-        gt_io_recv = 0.0
-        call gt_nn2da_2stage%execute(MPI_COMM_WORLD, gt_io_recv, 9002)
-        do gt_im = 1, svr_ensemble
-          do gt_iz = 1, dnn_max
-            do gt_iy = 1, local_nlat
-              do gt_ix = 1, local_nlon
-                data_from_svr(gt_im, gt_iz, gt_iy, gt_ix) = real(gt_io_recv(gt_ix, gt_iy, gt_iz, gt_im), kind=kind(data_from_svr))
-              end do
-            end do
-          end do
-        end do
-        call GPTLstop("grid_transfer_io_dist")
-      end if
-    end if
-
-    call log_notice("END: initial_members")
-    call GPTLstop("initial_members")
+    ! 初值逻辑：init_from_nn 为 true 时由 NN 提供，为 false 时由 LETKF 侧 Perlin/离线读后经组件交互发 NN 再收 9002
+    call GPTLstart("letkf_initial_members")
+    call letkf_initial_members()
+    call GPTLstop("letkf_initial_members")
 
     do ts = 1, da_time
       call GPTLstart("letkf_cycles")
       call log_notice("BEGIN: LETKF Cycle "//to_str(ts))
 
-      if (trim(comm_middleware) == 'mct') then
-        call GPTLstart("extract_da_vars_and_fill_halo_mct")
-        call extract_da_vars_and_fill_halo_mct(mem_num, da_halo, da_nmax, da_nvar, dnn_max, local_nlat, local_nlon, &
-          lat_st, lat_ed, lon_st, lon_ed, da_var_lev, da_var_lev_start, d_var_name, data_from_svr, &
-          recvdata, recv_nooverlap, da_data)
-        call GPTLstop("extract_da_vars_and_fill_halo_mct")
-      else if (trim(comm_middleware) == 'gt') then
-        call GPTLstart("extract_da_vars_and_fill_halo_gt")
-        call extract_da_vars_and_fill_halo_gt(mem_num, da_halo, da_nmax, da_nvar, dnn_max, &
-              local_nlat, local_nlon, da_var_lev, da_var_lev_start, data_from_svr, da_data)
-        call GPTLstop("extract_da_vars_and_fill_halo_gt")
-      end if
+      call GPTLstart("extract_da_vars_and_fill_halo")
+      call extract_da_vars_and_fill_halo()
+      call GPTLstop("extract_da_vars_and_fill_halo")
 
       call GPTLstart("run_da_parallel")
       call run_da_parallel(da_nmax, local_nlat, local_nlon, ts - 1, da_data, result_data, spread_b, spread_a)
@@ -810,8 +554,308 @@ subroutine init_da_coupler(MPI_DA_GROUP)
       ! call MPI_Abort(MPI_DA_GROUP, 1, ierr)
       
       ! LETKF checkpoint
+      call GPTLstart("letkf_save_checkpoint")
+      call letkf_save_checkpoint()
+      call GPTLstop("letkf_save_checkpoint")
+
+      call GPTLstart("letkf_fill_to_svr")
+      call letkf_fill_data_to_svr()
+      call GPTLstop("letkf_fill_to_svr")
+
+      call log_notice("BEGIN: LETKF->NN, Cycle "//to_str(ts))
+      call letkf_send_to_nn(6001 + ts)
+      call log_notice("END: LETKF->NN, Cycle "//to_str(ts))
+
+      call log_notice("BEGIN: LETKF<-NN, Cycle "//to_str(ts))
+      call letkf_recv_from_nn(8001 + ts)
+      call log_notice("END: LETKF<-NN, Cycle "//to_str(ts))
+
+      call GPTLstart("letkf_output")
+      call letkf_output_nc_or_bin()
+      call GPTLstop("letkf_output")
+
+      call log_notice("END: LETKF Cycle "//to_str(ts))
+      call GPTLstop("letkf_cycles")
+
+      call GPTLpr(myglobalrank)
+      call GPTLpr_summary_file(MPI_DA_GROUP, "letkf_cycle"//to_str(ts)//".summary")
+    end do
+
+    deallocate (da_data)
+    deallocate (result_data)
+    deallocate (da_data_mean)
+    deallocate (result_data_mean)
+    deallocate (var_name_ordered)
+    deallocate (var_lev)
+    deallocate (spread_b)
+    deallocate (spread_a)
+    deallocate (data_to_svr)
+    deallocate (data_from_svr)
+    deallocate (perlin_data)
+  contains
+    subroutine letkf_initial_members()
+      if (init_from_nn) then
+        call letkf_recv_from_nn(9002)
+      else
+        if (online_perlin_enabled) then
+          call log_print_root("letkf_initial_members: using online Perlin")
+          call GPTLstart("generate_members_main")
+          call generate_members_main(mem_num, num_members_files, init_root_path, &
+                                     octaves, persistence, amplitude, stretch, &
+                                     perlin_member_counts, perlin_std_profile, &
+                                     num_lon, num_lat, dnn_max, num_grids, &
+                                     MPI_DA_GROUP, perlin_data)
+          call GPTLstop("generate_members_main")
+          if (nc_mem > 0) then
+            debug_int = 0
+            do iz = 1, dnn_max
+              do iy = 1, num_lat
+                do ix = 1, num_lon
+                  nc_data(ix, iy, iz, 1) = perlin_data(debug_int + 1)
+                  debug_int = debug_int + 1
+                end do
+              end do
+            end do
+          end if
+        else
+          call log_print_root("letkf_initial_members: using offline bin files")
+          if (nc_mem > 0) then
+            ens_id = 0 + (nc_memst - 1)*ens_step
+            do i = 1, nc_mem
+              init_data_paths(i) = init_root_path
+              write (s_id, "(i0)") ens_id
+              lens = len_trim(s_id)
+              init_data_paths(i) (lth - 4:lth - 4 + lens - 1) = s_id
+              init_data_paths(i) (lth - 4 + lens:lth - 4 + lens + 3) = '.bin'
+              ens_id = ens_id + ens_step
+            end do
+            do i = 1, nc_mem
+              da_size = 4*num_grids
+              open (10, file=init_data_paths(i), access='direct', form='unformatted', status='old', recl=da_size)
+              read (10, rec=1) temp_data
+              nc_data(:, :, :, i) = temp_data(:, :, :)
+              close (10)
+            end do
+          end if
+        end if
+        if (trim(comm_middleware) == 'mct') then
+          if (nc_mem > 0) then
+            debug_int = 0
+            do mem_i = 1, nc_mem
+              do iy = 1, num_lat
+                do ix = 1, num_lon
+                  do iz = 1, dnn_max
+                    recv_ncdata(debug_int + 1) = nc_data(ix, iy, iz, mem_i)
+                    debug_int = debug_int + 1
+                  end do
+                end do
+              end do
+            end do
+            call AttrVect_importRAttr(NC_AV, "val", recv_ncdata)
+          end if
+          call Rearranger_rearrange(NC_AV, DA_AV_NN, R_NC2DA)
+          call AttrVect_exportRAttr(DA_AV_NN, "val", nn_data, da_isize)
+          data_from_svr = reshape(nn_data_4dview(1:dnn_max, 1:local_nlon, 1:local_nlat, 1:mem_num), &
+                                  shape=[mem_num, dnn_max, local_nlat, local_nlon], &
+                                  order=[2, 4, 3, 1])
+        else if (trim(comm_middleware) == 'gt') then
+          if (nc_mem > 0) then
+            if (online_perlin_enabled) then
+              debug_int = 0
+              do iz = 1, dnn_max
+                do iy = 1, num_lat
+                  do ix = 1, num_lon
+                    gt_io_send(ix, iy, iz, 1) = real(perlin_data(debug_int + 1), kind=kind(gt_io_send))
+                    debug_int = debug_int + 1
+                  end do
+                end do
+              end do
+            else
+              do mem_i = 1, nc_mem
+                do iz = 1, dnn_max
+                  do iy = 1, num_lat
+                    do ix = 1, num_lon
+                      gt_io_send(ix, iy, iz, mem_i) = real(nc_data(ix, iy, iz, mem_i), kind=kind(gt_io_send))
+                    end do
+                  end do
+                end do
+              end do
+            end if
+          end if
+          call gt_io_da2nn%execute(MPI_COMM_WORLD, gt_io_send, 9001)
+          gt_io_recv = 0.0
+          call gt_nn2da_2stage%execute(MPI_COMM_WORLD, gt_io_recv, 9002)
+          do gt_im = 1, svr_ensemble
+            do gt_iz = 1, dnn_max
+              do gt_iy = 1, local_nlat
+                do gt_ix = 1, local_nlon
+                  data_from_svr(gt_im, gt_iz, gt_iy, gt_ix) = real(gt_io_recv(gt_ix, gt_iy, gt_iz, gt_im), kind=kind(data_from_svr))
+                end do
+              end do
+            end do
+          end do
+        end if
+      end if
+    end subroutine letkf_initial_members
+
+    subroutine letkf_fill_data_to_svr()
+      data_to_svr(:, 1:da_var_lev_start(1) - 1, :, :) = data_from_svr(:, 1:da_var_lev_start(1) - 1, :, :)
+      n_start = 0
+      do i = 1, da_nvar
+        do iz = 1, da_var_lev(i)
+          do iy = 1, local_nlat
+            do ix = 1, local_nlon
+              data_to_svr(1:svr_ensemble, da_var_lev_start(i) + iz - 1, iy, ix) = result_data(1:svr_ensemble, n_start + iz, iy, ix)
+            end do
+          end do
+        end do
+        n_start = n_start + da_var_lev(i)
+      end do
+    end subroutine letkf_fill_data_to_svr
+
+    subroutine letkf_recv_from_nn(gt_tag)
+      integer, intent(in) :: gt_tag
+      if (trim(comm_middleware) == 'mct') then
+        call GPTLstart("letkf_mct_recv")
+        call MCT_Recv(DA_AV_NN, R_DA2NN)
+        call GPTLstop("letkf_mct_recv")
+        call GPTLstart("letkf_mct_recv_unpack")
+        call AttrVect_exportRAttr(DA_AV_NN, "val", nn_data, da_isize)
+        data_from_svr = reshape(nn_data_4dview(1:dnn_max, 1:local_nlon, 1:local_nlat, 1:mem_num), &
+                                shape=[mem_num, dnn_max, local_nlat, local_nlon], &
+                                order=[2, 4, 3, 1])
+        call GPTLstop("letkf_mct_recv_unpack")
+      else if (trim(comm_middleware) == 'gt') then
+        call GPTLstart("letkf_grid_transfer_reverse_recv")
+        gt_recv_data_reverse_2stage = 0.0
+        call gt_nn2da_2stage%execute(MPI_COMM_WORLD, gt_recv_data_reverse_2stage, gt_tag)
+        call GPTLstop("letkf_grid_transfer_reverse_recv")
+        do gt_im = 1, svr_ensemble
+          do gt_iz = 1, dnn_max
+            do gt_iy = 1, local_nlat
+              do gt_ix = 1, local_nlon
+                data_from_svr(gt_im, gt_iz, gt_iy, gt_ix) = real(gt_recv_data_reverse_2stage(gt_ix, gt_iy, gt_iz, gt_im), kind=kind(data_from_svr))
+              end do
+            end do
+          end do
+        end do
+      end if
+    end subroutine letkf_recv_from_nn
+
+    subroutine letkf_send_to_nn(gt_tag)
+      integer, intent(in) :: gt_tag
+      if (trim(comm_middleware) == 'mct') then
+        call GPTLstart("letkf_mct_send_pack")
+        nn_data_4dview = reshape(data_to_svr(1:svr_ensemble, 1:dnn_max, 1:local_nlat, 1:local_nlon), &
+                                 shape=[dnn_max, local_nlon, local_nlat, mem_num], &
+                                 order=[4, 1, 3, 2])
+        call AttrVect_importRAttr(DA_AV_NN, "val", nn_data, nn_size)
+        call GPTLstop("letkf_mct_send_pack")
+        call GPTLstart("letkf_barrier_before_mct_send")
+        call MPI_Barrier(MPI_DA_GROUP, ierr)
+        call GPTLstop("letkf_barrier_before_mct_send")
+        call GPTLstart("letkf_mct_send")
+        call MCT_Send(DA_AV_NN, R_DA2NN)
+        call GPTLstop("letkf_mct_send")
+      else if (trim(comm_middleware) == 'gt') then
+        call GPTLstart("letkf_grid_transfer_send")
+        gt_send_data = reshape(real(data_to_svr(1:svr_ensemble, 1:dnn_max, 1:local_nlat, 1:local_nlon), kind=kind(gt_send_data)), &
+                               shape=[local_nlon, local_nlat, dnn_max, svr_ensemble], &
+                               order=[4, 3, 2, 1])
+        call gt_da2nn_2stage%execute(MPI_COMM_WORLD, gt_send_data, gt_tag)
+        call GPTLstop("letkf_grid_transfer_send")
+      end if
+    end subroutine letkf_send_to_nn
+
+    subroutine letkf_output_nc_or_bin()
+      call log_notice("BEGIN: LETKF output, Cycle "//to_str(ts))
+      curr_time = da_start_time + create_timedelta(seconds=(ts - 1)*da_in_seconds)
+      ! (ens_num, n_2d + lev_num * n_3d, lat_num, lon_num)
+      curr_time_str = curr_time%format('%Y%m%d%H%M')
+      da_data_mean = sum(da_data(1:mem_num, 1:da_nmax, 1:local_nlat, 1:local_nlon), dim=1)/mem_num
+      result_data_mean = sum(result_data(1:mem_num, 1:da_nmax, 1:local_nlat, 1:local_nlon), dim=1)/mem_num
+      if (da_nc_enabled) then
+        call mpi_barrier(MPI_DA_GROUP, ierr)
+        call log_print_root("BEGIN: da_output_nc")
+        call da_output_nc(myrank, MPI_DA_GROUP, yst, yed, xst, xed, obs_num_2d, obs_num_3d, d_var_name, &
+                          curr_time_str, da_data_mean, result_data_mean, spread_b, spread_a)
+        call mpi_barrier(MPI_DA_GROUP, ierr)
+        call log_print_root("END: da_output_nc")
+      else
+        ! TODO: error if not use mct
+        call log_print_root("BEGIN: da_output_binary")
+        !output to binary file
+        debug_int = 0
+        do j = 1, local_nlat
+          do i = 1, local_nlon
+            do k = 1, dnn_max
+              debug_int = debug_int + 1
+              if (k > (dnn_max - da_nmax)) then
+                bin_data(debug_int) = da_data_mean(k - (dnn_max - da_nmax), j, i)
+              end if
+            end do
+          end do
+        end do
+        call AttrVect_importRAttr(Av_Bin, "val", bin_data)
+        call Rearranger_rearrange(Av_Bin, Av_Binout, R_Binout)
+        if (myrank == 0) then
+          call AttrVect_exportRAttr(Av_Binout, "val", binout_data, ssz)
+          debug_int = 0
+          do j = 1, num_lat
+            do i = 1, num_lon
+              do k = 1, dnn_max
+                debug_int = debug_int + 1
+                temp_data(i, j, k) = binout_data(debug_int)
+              end do
+            end do
+          end do
+          bin_path = "axb_"//curr_time_str//".bin"
+          da_size = 4*num_grids
+          open (10, file=bin_path, access='direct', form='unformatted', status='replace', recl=da_size)
+          write (10, rec=1) temp_data
+          close (10)
+        end if
+
+        debug_int = 0
+        do j = 1, local_nlat
+          do i = 1, local_nlon
+            do k = 1, dnn_max
+              debug_int = debug_int + 1
+              if (k > (dnn_max - da_nmax)) then
+                bin_data(debug_int) = result_data_mean(k - (dnn_max - da_nmax), j, i)
+              end if
+            end do
+          end do
+        end do
+        call AttrVect_importRAttr(Av_Bin, "val", bin_data)
+        call Rearranger_rearrange(Av_Bin, Av_Binout, R_Binout)
+        if (myrank == 0) then
+          call AttrVect_exportRAttr(Av_Binout, "val", binout_data, ssz)
+          debug_int = 0
+          do j = 1, num_lat
+            do i = 1, num_lon
+              do k = 1, dnn_max
+                debug_int = debug_int + 1
+                temp_data(i, j, k) = binout_data(debug_int)
+              end do
+            end do
+          end do
+          bin_path = "axa_"//curr_time_str//".bin"
+          da_size = 4*num_grids
+          open (10, file=bin_path, access='direct', form='unformatted', status='replace', recl=da_size)
+          write (10, rec=1) temp_data
+          close (10)
+        end if
+
+        !call da_output_redis(myrank, MPI_DA_GROUP, yst, yed, xst, xed, obs_num_2d, obs_num_3d, var_name_ordered, &
+        ! curr_time_str, da_data_mean, result_data_mean, spread_b, spread_a)
+        call log_print_root("END: da_output_binary")
+      end if
+      call log_notice("END: LETKF output, Cycle "//to_str(ts))
+    end subroutine letkf_output_nc_or_bin
+
+    subroutine letkf_save_checkpoint()
       if (checkpoint_enabled == 1 .and. mod(ts, checkpoint_freq) == 0) then
-        call GPTLstart("letkf_checkpoint")
         call log_notice("BEGIN: store checkpoint, Cycle "//to_str(ts))
         curr_time = da_start_time + create_timedelta(seconds=ts*da_in_seconds)
         curr_time_str = curr_time%format('%Y%m%d%H%M')
@@ -908,188 +952,92 @@ subroutine init_da_coupler(MPI_DA_GROUP)
         ! Flip checkpoint_fid
         checkpoint_fid = 1 - checkpoint_fid
 
-        call GPTLstop("letkf_checkpoint")
         call log_notice("END: store checkpoint, Cycle "//to_str(ts))
       end if
+    end subroutine letkf_save_checkpoint
 
-      call GPTLstart("letkf_fill_to_svr")
-      ! copy non-da variables
-      data_to_svr(:, 1:da_var_lev_start(1) - 1, :, :) = data_from_svr(:, 1:da_var_lev_start(1) - 1, :, :)
-      ! copy da variables
-      n_start = 0
-      do i = 1, da_nvar
-        do iz = 1, da_var_lev(i)
-          do iy = 1, local_nlat
-            do ix = 1, local_nlon
-              data_to_svr(1:svr_ensemble, da_var_lev_start(i) + iz - 1, iy, ix) = result_data(1:svr_ensemble, n_start + iz, iy, ix)
-            end do
-          end do
-        end do
-        n_start = n_start + da_var_lev(i)
-      end do
-      call GPTLstop("letkf_fill_to_svr")
+    subroutine extract_da_vars_and_fill_halo()
+      integer :: n_start, i, ix, iy, iz, debug_int
+      character(len=20) :: tname
 
       if (trim(comm_middleware) == 'mct') then
-        call log_notice("BEGIN: LETKF->NN, Cycle "//to_str(ts))
-        call GPTLstart("letkf_mct_send_pack")
-        nn_data_4dview = reshape(data_to_svr(1:svr_ensemble, 1:dnn_max, 1:local_nlat, 1:local_nlon), &
-                                 shape=[dnn_max, local_nlon, local_nlat, mem_num], &
-                                 order=[4, 1, 3, 2])
-        call AttrVect_importRAttr(DA_AV_NN, "val", nn_data, nn_size)
-        call GPTLstop("letkf_mct_send_pack")
-        call GPTLstart("letkf_barrier_before_mct_send")
-        call MPI_Barrier(MPI_DA_GROUP, ierr)
-        call GPTLstop("letkf_barrier_before_mct_send")
-        call GPTLstart("letkf_mct_send")
-        call MCT_Send(DA_AV_NN, R_DA2NN)
-        call GPTLstop("letkf_mct_send")
-        call log_notice("END: LETKF->NN, Cycle "//to_str(ts))
+        n_start = 0
+        do i = 1, da_nvar
+          do iz = 1, da_var_lev(i)
+            do iy = 1, local_nlat
+              do ix = 1, local_nlon
+                da_data(1:svr_ensemble, n_start + iz, iy, ix) = data_from_svr(1:svr_ensemble, da_var_lev_start(i) + iz - 1, iy, ix)
+              end do
+            end do
+          end do
+          n_start = n_start + da_var_lev(i)
+        end do
 
-        call log_notice("BEGIN: LETKF<-NN, Cycle "//to_str(ts))
-        call GPTLstart("letkf_mct_recv")
-        call MCT_Recv(DA_AV_NN, R_DA2NN)
-        call GPTLstop("letkf_mct_recv")
-        call GPTLstart("letkf_mct_recv_unpack")
-        call AttrVect_exportRAttr(DA_AV_NN, "val", nn_data, ls)
-        data_from_svr = reshape(nn_data_4dview(1:dnn_max, 1:local_nlon, 1:local_nlat, 1:mem_num), &
-                                shape=[mem_num, dnn_max, local_nlat, local_nlon], &
-                                order=[2, 4, 3, 1])
-        call GPTLstop("letkf_mct_recv_unpack")
-        call log_notice("END: LETKF<-NN, Cycle "//to_str(ts))
+        call AttrVect_zero(DA_AV_N, .true., .true.)
+        n_start = 0
+        do i = 1, da_nvar
+          debug_int = 0
+          do iz = 1, da_var_lev(i)
+            do iy = 1, local_nlat
+              do ix = 1, local_nlon
+                recv_nooverlap(debug_int + 1:debug_int + mem_num) = da_data(1:mem_num, n_start + iz, iy, ix)
+                debug_int = debug_int + mem_num
+              end do
+            end do
+          end do
+          n_start = n_start + da_var_lev(i)
+          tname = trim(d_var_name(i))
+          call AttrVect_importRAttr(DA_AV_N, static_string(tname, len_trim(tname)), recv_nooverlap)
+        end do
+
+        call Rearranger_rearrange(DA_AV_N, DA_AV, DA_Re_back)
+        n_start = 0
+        do i = 1, da_nvar
+          tname = trim(d_var_name(i))
+          call AttrVect_exportRAttr(DA_AV, static_string(tname, len_trim(tname)), recvdata, avsize)
+          debug_int = 0
+          do iz = 1, da_var_lev(i)
+            do iy = lat_st, lat_ed
+              do ix = lon_st, lon_ed
+                da_data(1:mem_num, n_start + iz, iy, ix) = recvdata(debug_int + 1:debug_int + mem_num)
+                debug_int = debug_int + mem_num
+              end do
+            end do
+          end do
+          n_start = n_start + da_var_lev(i)
+        end do
       else if (trim(comm_middleware) == 'gt') then
-        call log_notice("BEGIN: LETKF->NN, Cycle "//to_str(ts))
-        call GPTLstart("letkf_grid_transfer_send")
-        gt_send_data = reshape(real(data_to_svr(1:svr_ensemble, 1:dnn_max, 1:local_nlat, 1:local_nlon), kind=kind(gt_send_data)), &
-                               shape=[local_nlon, local_nlat, dnn_max, svr_ensemble], &
-                               order=[4, 3, 2, 1])
-        gt_tag = 6001 + ts
-        call gt_da2nn_2stage%execute(MPI_COMM_WORLD, gt_send_data, gt_tag)
-        call GPTLstop("letkf_grid_transfer_send")
-        call log_notice("END: LETKF->NN, Cycle "//to_str(ts))
-
-        call log_notice("BEGIN: LETKF<-NN, Cycle "//to_str(ts))
-        call GPTLstart("letkf_grid_transfer_reverse_recv")
-        gt_recv_data_reverse_2stage = 0.0
-        gt_tag = 8001 + ts
-        call gt_nn2da_2stage%execute(MPI_COMM_WORLD, gt_recv_data_reverse_2stage, gt_tag)
-        call GPTLstop("letkf_grid_transfer_reverse_recv")
-        do gt_im = 1, svr_ensemble
-          do gt_iz = 1, dnn_max
-            do gt_iy = 1, local_nlat
-              do gt_ix = 1, local_nlon
-                data_from_svr(gt_im, gt_iz, gt_iy, gt_ix) = real(gt_recv_data_reverse_2stage(gt_ix, gt_iy, gt_iz, gt_im), kind=kind(data_from_svr))
+        n_start = 0
+        do i = 1, da_nvar
+          do iz = 1, da_var_lev(i)
+            do iy = 1, local_nlat
+              do ix = 1, local_nlon
+                da_data(1:svr_ensemble, n_start + iz, iy, ix) = data_from_svr(1:svr_ensemble, da_var_lev_start(i) + iz - 1, iy, ix)
               end do
             end do
           end do
+          n_start = n_start + da_var_lev(i)
         end do
-        call log_notice("END: LETKF<-NN, Cycle "//to_str(ts))
+        do n_start = 1, da_nmax
+          do ix = 1, local_nlon
+            do iy = 1 - da_halo, 0
+              da_data(1:svr_ensemble, n_start, iy, ix) = da_data(1:svr_ensemble, n_start, 1, ix)
+            end do
+            do iy = local_nlat + 1, local_nlat + da_halo
+              da_data(1:svr_ensemble, n_start, iy, ix) = da_data(1:svr_ensemble, n_start, local_nlat, ix)
+            end do
+          end do
+          do iy = 1 - da_halo, local_nlat + da_halo
+            do ix = 1 - da_halo, 0
+              da_data(1:svr_ensemble, n_start, iy, ix) = da_data(1:svr_ensemble, n_start, iy, 1)
+            end do
+            do ix = local_nlon + 1, local_nlon + da_halo
+              da_data(1:svr_ensemble, n_start, iy, ix) = da_data(1:svr_ensemble, n_start, iy, local_nlon)
+            end do
+          end do
+        end do
       end if
-
-      call GPTLstart("letkf_output")
-      call log_notice("BEGIN: LETKF output, Cycle "//to_str(ts))
-      curr_time = da_start_time + create_timedelta(seconds=(ts - 1)*da_in_seconds)
-      ! (ens_num, n_2d + lev_num * n_3d, lat_num, lon_num)
-      curr_time_str = curr_time%format('%Y%m%d%H%M')
-      da_data_mean = sum(da_data(1:mem_num, 1:da_nmax, 1:local_nlat, 1:local_nlon), dim=1)/mem_num
-      result_data_mean = sum(result_data(1:mem_num, 1:da_nmax, 1:local_nlat, 1:local_nlon), dim=1)/mem_num
-      if (da_nc_enabled) then
-        call mpi_barrier(MPI_DA_GROUP, ierr)
-        call log_print_root("BEGIN: da_output_nc")
-        call da_output_nc(myrank, MPI_DA_GROUP, yst, yed, xst, xed, obs_num_2d, obs_num_3d, d_var_name, &
-                          curr_time_str, da_data_mean, result_data_mean, spread_b, spread_a)
-        call mpi_barrier(MPI_DA_GROUP, ierr)
-        call log_print_root("END: da_output_nc")
-      else
-        ! TODO: error if not use mct
-        call log_print_root("BEGIN: da_output_binary")
-        !output to binary file
-        debug_int = 0
-        do j = 1, local_nlat
-          do i = 1, local_nlon
-            do k = 1, dnn_max
-              debug_int = debug_int + 1
-              if (k > (dnn_max - da_nmax)) then
-                bin_data(debug_int) = da_data_mean(k - (dnn_max - da_nmax), j, i)
-              end if
-            end do
-          end do
-        end do
-        call AttrVect_importRAttr(Av_Bin, "val", bin_data)
-        call Rearranger_rearrange(Av_Bin, Av_Binout, R_Binout)
-        if (myrank == 0) then
-          call AttrVect_exportRAttr(Av_Binout, "val", binout_data, ssz)
-          debug_int = 0
-          do j = 1, num_lat
-            do i = 1, num_lon
-              do k = 1, dnn_max
-                debug_int = debug_int + 1
-                temp_data(i, j, k) = binout_data(debug_int)
-              end do
-            end do
-          end do
-          bin_path = "axb_"//curr_time_str//".bin"
-          da_size = 4*num_grids
-          open (10, file=bin_path, access='direct', form='unformatted', status='replace', recl=da_size)
-          write (10, rec=1) temp_data
-          close (10)
-        end if
-
-        debug_int = 0
-        do j = 1, local_nlat
-          do i = 1, local_nlon
-            do k = 1, dnn_max
-              debug_int = debug_int + 1
-              if (k > (dnn_max - da_nmax)) then
-                bin_data(debug_int) = result_data_mean(k - (dnn_max - da_nmax), j, i)
-              end if
-            end do
-          end do
-        end do
-        call AttrVect_importRAttr(Av_Bin, "val", bin_data)
-        call Rearranger_rearrange(Av_Bin, Av_Binout, R_Binout)
-        if (myrank == 0) then
-          call AttrVect_exportRAttr(Av_Binout, "val", binout_data, ssz)
-          debug_int = 0
-          do j = 1, num_lat
-            do i = 1, num_lon
-              do k = 1, dnn_max
-                debug_int = debug_int + 1
-                temp_data(i, j, k) = binout_data(debug_int)
-              end do
-            end do
-          end do
-          bin_path = "axa_"//curr_time_str//".bin"
-          da_size = 4*num_grids
-          open (10, file=bin_path, access='direct', form='unformatted', status='replace', recl=da_size)
-          write (10, rec=1) temp_data
-          close (10)
-        end if
-
-        !call da_output_redis(myrank, MPI_DA_GROUP, yst, yed, xst, xed, obs_num_2d, obs_num_3d, var_name_ordered, &
-        ! curr_time_str, da_data_mean, result_data_mean, spread_b, spread_a)
-        call log_print_root("END: da_output_binary")
-      end if
-      call GPTLstop("letkf_output")
-      call log_notice("END: LETKF output, Cycle "//to_str(ts))
-
-      call log_notice("END: LETKF Cycle "//to_str(ts))
-      call GPTLstop("letkf_cycles")
-
-      call GPTLpr(myglobalrank)
-      call GPTLpr_summary_file(MPI_DA_GROUP, "letkf_cycle"//to_str(ts)//".summary")
-    end do
-
-    deallocate (da_data)
-    deallocate (result_data)
-    deallocate (da_data_mean)
-    deallocate (result_data_mean)
-    deallocate (var_name_ordered)
-    deallocate (var_lev)
-    deallocate (spread_b)
-    deallocate (spread_a)
-    deallocate (data_to_svr)
-    deallocate (data_from_svr)
-    deallocate (perlin_data)
+    end subroutine extract_da_vars_and_fill_halo
   end subroutine
 
   subroutine clean_da_coupler()

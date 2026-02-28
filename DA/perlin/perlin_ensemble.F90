@@ -20,7 +20,7 @@ contains
                                    octaves, persistence, amplitude, stretch, &
                                    perlin_member_counts, perlin_std_profile, &
                                    num_lon, num_lat, num_lev_vars, num_grids, &
-                                   letkf_comm, &
+                                   comm, &
                                    output_field)
     !---------------------------------------------------------------------------
     ! 变量声明
@@ -35,14 +35,14 @@ contains
     ! 扰动
     integer, dimension(num_members_files), intent(in) :: perlin_member_counts
     real(c_float), dimension(num_lev_vars), intent(in) :: perlin_std_profile
-    ! LETKF通信子
-    integer, intent(in) :: letkf_comm
+    ! 调用方 MPI 通信子 (如 LETKF 或 NN 的通信子)
+    integer, intent(in) :: comm
     real(c_float), intent(out):: output_field(num_grids)   ! 输出场 [num_lev_vars * num_lat * num_lon]
 
     ! MPI 变量
     integer :: ierr
-    integer :: letkf_rank, letkf_size
-    integer :: letkf_group_comm, letkf_group_rank, letkf_group_size
+    integer :: rank, comm_size
+    integer :: group_comm, group_rank, group_size
     integer :: color, key
 
     ! 任务分配
@@ -70,8 +70,8 @@ contains
     !---------------------------------------------------------------------------
     ! 初始化 MPI
     !---------------------------------------------------------------------------
-    call MPI_Comm_rank(letkf_comm, letkf_rank, ierr)
-    call MPI_Comm_size(letkf_comm, letkf_size, ierr)
+    call MPI_Comm_rank(comm, rank, ierr)
+    call MPI_Comm_size(comm, comm_size, ierr)
 
     start_time = MPI_Wtime()
     !---------------------------------------------------------------------------
@@ -84,16 +84,16 @@ contains
     if (perlin_total_members /= required_num_members) then
       call log_error("perlin扰动后的集合成员数"//to_str(perlin_total_members)//"!="//to_str(required_num_members))
     end if
-    if (letkf_size < perlin_total_members) then
-      call log_error("LETKF进程数小于集合成员数!")
+    if (comm_size < perlin_total_members) then
+      call log_error("进程数小于集合成员数!")
     end if
-    call log_print_root('[提示] 空闲进程数: '//to_str(letkf_size - perlin_total_members))
+    call log_print_root('[提示] 空闲进程数: '//to_str(comm_size - perlin_total_members))
     ! 使用 // 拼接字符串，并用 new_line('A') 换行
     msg_buffer = new_line('A')// &
       '================================================'//new_line('A')// &
       ' Perlin 球面噪声集合成员生成程序'//new_line('A')// &
       '================================================'//new_line('A')// &
-      ' 总 MPI 进程数:     '//to_str(letkf_size)//new_line('A')// &
+      ' 总 MPI 进程数:     '//to_str(comm_size)//new_line('A')// &
       ' 需要成员总数:      '//to_str(perlin_total_members)//new_line('A')// &
       ' 初值文件数:        '//to_str(num_members_files)//new_line('A')// &
       ' 经度格点 (num_lon):  '//to_str(num_lon)//new_line('A')// &
@@ -114,8 +114,8 @@ contains
     ! Step 1: 确定当前进程负责的文件并根据文件分组
     !---------------------------------------------------------------------------
 
-    if (letkf_rank < perlin_total_members) then
-      file_idx = get_file_index(num_members_files, letkf_rank, perlin_member_counts)
+    if (rank < perlin_total_members) then
+      file_idx = get_file_index(num_members_files, rank, perlin_member_counts)
     else
       file_idx = -1
     end if
@@ -129,19 +129,19 @@ contains
       color = MPI_UNDEFINED
     end if
 
-    key = letkf_rank
-    call MPI_Comm_split(letkf_comm, color, key, letkf_group_comm, ierr)
+    key = rank
+    call MPI_Comm_split(comm, color, key, group_comm, ierr)
 
-    if (letkf_group_comm /= MPI_COMM_NULL) then
+    if (group_comm /= MPI_COMM_NULL) then
 
-      call MPI_Comm_rank(letkf_group_comm, letkf_group_rank, ierr)
-      call MPI_Comm_size(letkf_group_comm, letkf_group_size, ierr)
+      call MPI_Comm_rank(group_comm, group_rank, ierr)
+      call MPI_Comm_size(group_comm, group_size, ierr)
 
       ! 打印分组信息
-      if (letkf_group_rank == 0) then
-        call log_notice('[组长进程] letkf_rank='//to_str(letkf_rank)// &
-                        '  letkf_group_idx='//to_str(file_idx)// &
-                        '  letkf_group_size='//to_str(letkf_group_size))
+      if (group_rank == 0) then
+        call log_notice('[组长进程] rank='//to_str(rank)// &
+                        '  group_idx='//to_str(file_idx)// &
+                        '  group_size='//to_str(group_size))
       end if
       !---------------------------------------------------------------------------
       ! Step 3: 分配内存
@@ -153,7 +153,7 @@ contains
       !---------------------------------------------------------------------------
       ! Step 4: 获取初值场 (组长读取，组内广播)
       !---------------------------------------------------------------------------
-      if (letkf_group_rank == 0) then
+      if (group_rank == 0) then
         ! 组长：读取二进制文件
         call get_input_filename(input_base_path, file_idx, input_filename)
         call log_notice('[读取] 组长进程读取文件: '//trim(input_filename))
@@ -170,7 +170,7 @@ contains
 
       ! TODO: 单精度初值场
       ! 组内广播初值场
-      call MPI_Bcast(input_field, int(num_grids), MPI_REAL, 0, letkf_group_comm, ierr)
+      call MPI_Bcast(input_field, int(num_grids), MPI_REAL, 0, group_comm, ierr)
 
       !---------------------------------------------------------------------------
       ! Step 5: 准备标准差场 (从 69 维剖面扩展为 3D)
@@ -179,16 +179,16 @@ contains
 
       !---------------------------------------------------------------------------
       ! Step 6: 生成集合成员
-      !   - 组长 (letkf_group_rank=0): 直接使用原始初值场作为种子成员，不做扰动
-      !   - 组员 (letkf_group_rank>0): 调用 C 函数生成扰动成员
+      !   - 组长 (group_rank=0): 直接使用原始初值场作为种子成员，不做扰动
+      !   - 组员 (group_rank>0): 调用 C 函数生成扰动成员
       !---------------------------------------------------------------------------
-      if (letkf_group_rank == 0) then
+      if (group_rank == 0) then
         ! 组长：直接复制初值场作为种子成员（不做扰动）
-        !print '(A, I6, A)', '[种子] 进程 ', letkf_rank, ' 使用原始初值场 (无扰动)'
+        !print '(A, I6, A)', '[种子] 进程 ', rank, ' 使用原始初值场 (无扰动)'
         output_field(:) = input_field(:)
       else
         ! 组员：调用 C 函数生成扰动成员
-        !print '(A, I6, A)', '[计算] 进程 ', letkf_rank, ' 开始生成扰动成员...'
+        !print '(A, I6, A)', '[计算] 进程 ', rank, ' 开始生成扰动成员...'
         ! output_field(:) = input_field(:)
 
         call generate_members( &
@@ -203,7 +203,7 @@ contains
           persistence, & ! 持续性
           amplitude, &! 振幅
           stretch, &! 伸缩因子
-          letkf_rank &  ! 使用全局 rank 作为随机种子
+          rank &  ! 使用调用方通信子内的 rank 作为随机种子
           )
       end if
 
@@ -220,12 +220,12 @@ contains
       ! Step 8: (可选) 写入输出文件
       !---------------------------------------------------------------------------
       ! 取消注释以启用输出
-      ! call get_output_filename(output_base_path, letkf_rank, output_filename)
+      ! call get_output_filename(output_base_path, rank, output_filename)
       ! open(newunit=file_unit, file=trim(output_filename), &
       !      status='replace', access='stream', form='unformatted')
       ! write(file_unit) output_field
       ! close(file_unit)
-      ! print '(A, I6, A, A)', '[输出] 进程 ', letkf_rank, ' 写入文件: ', trim(output_filename)
+      ! print '(A, I6, A, A)', '[输出] 进程 ', rank, ' 写入文件: ', trim(output_filename)
 
       !---------------------------------------------------------------------------
       ! 清理资源
@@ -241,7 +241,7 @@ contains
     !---------------------------------------------------------------------------
     ! 统计时间
     !---------------------------------------------------------------------------
-    call MPI_Barrier(letkf_comm, ierr)
+    call MPI_Barrier(comm, ierr)
     end_time = MPI_Wtime()
 
     ! 拼接所有信息到缓冲区，使用 new_line('A') 实现换行
@@ -255,75 +255,6 @@ contains
     call log_print_root(trim(msg_buffer))
 
   end subroutine generate_members_main
-
-  !---------------------------------------------------------------------------
-  ! NN 侧单秩生成 local_nmem 个成员（供 module_nn_coupler 初值阶段调用）
-  ! 每秩读一个种子文件、扩展 std、调 C 生成，输出为 C 序 (member,lev,lat,lon) 的 1D 数组
-  !---------------------------------------------------------------------------
-  subroutine generate_members_nn_rank(init_root_path, mem_st, local_nmem, &
-                                     num_lon, num_lat, num_lev_vars, &
-                                     octaves, persistence, amplitude, stretch, &
-                                     perlin_std_profile, task_id, output_field)
-    character(len=256), intent(in) :: init_root_path
-    integer, intent(in) :: mem_st, local_nmem, num_lon, num_lat, num_lev_vars
-    integer, intent(in) :: octaves, task_id
-    real(c_float), intent(in) :: persistence, amplitude, stretch
-    real(c_float), intent(in) :: perlin_std_profile(num_lev_vars)
-    real(c_float), intent(out) :: output_field(local_nmem*num_lev_vars*num_lat*num_lon)
-
-    integer :: num_grids, grid_per_lev, lth, lens, file_unit, ierr
-    character(len=256) :: input_filename
-    character(len=10) :: s_id
-    real(c_float), allocatable :: input_field(:), std_field(:)
-    integer :: ix, iy, iz, im, idx
-    real(4), allocatable :: temp_data(:, :, :)
-
-    num_grids = num_lev_vars*num_lat*num_lon
-    grid_per_lev = num_lat*num_lon
-
-    allocate (input_field(num_grids))
-    allocate (std_field(num_grids))
-    allocate (temp_data(num_lon, num_lat, num_lev_vars))
-
-    ! 种子文件：与 DA 一致，用 member 0 的路径（占位为末 4 字符，替换为数字与 .bin）
-    input_filename = init_root_path
-    lth = len_trim(init_root_path)
-    write (s_id, "(i0)") 0
-    lens = len_trim(s_id)
-    if (lth >= 5) then
-      input_filename(lth - 4:lth - 4 + lens - 1) = s_id
-      input_filename(lth - 4 + lens:lth - 4 + lens + 3) = '.bin'
-    end if
-
-    open (newunit=file_unit, file=trim(input_filename), status='old', access='direct', &
-          form='unformatted', iostat=ierr, recl=4*num_grids)
-    if (ierr /= 0) then
-      call log_error("generate_members_nn_rank: cannot open "//trim(input_filename))
-    end if
-    read (file_unit, rec=1) temp_data
-    close (file_unit)
-
-    ! (lon,lat,lev) -> (lev,lat,lon) 的 C 序 1D
-    do iz = 1, num_lev_vars
-      do iy = 1, num_lat
-        do ix = 1, num_lon
-          idx = (iz - 1)*grid_per_lev + (iy - 1)*num_lon + ix
-          input_field(idx) = real(temp_data(ix, iy, iz), c_float)
-        end do
-      end do
-    end do
-    deallocate (temp_data)
-
-    call expand_perlin_std_profile(num_lon, num_lat, num_lev_vars, perlin_std_profile, std_field)
-
-    call generate_members(input_field, std_field, output_field, &
-                          int(local_nmem, c_int), int(num_lev_vars, c_int), &
-                          int(num_lon, c_int), int(num_lat, c_int), &
-                          int(octaves, c_int), persistence, amplitude, stretch, int(task_id, c_int))
-
-    deallocate (input_field)
-    deallocate (std_field)
-  end subroutine generate_members_nn_rank
 
   !---------------------------------------------------------------------------
   ! 将 69 维标准差剖面扩展为完整的 3D 场

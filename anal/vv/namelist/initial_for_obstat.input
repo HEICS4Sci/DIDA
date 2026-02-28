@@ -11,11 +11,11 @@ draw_single = 0
 draw_global = 0
 obs_open = 1
 numblock = 1
-path_nc = '/home/thdida_group/zhouyx/data/DIDA/test/20260227/'
+path_nc = '/home/thdida_group/zhouyx/data/DIDA/test/L1-100km-cfengwu-initnn/'
 mpas_or_gmcore = 0
 nc_or_redis = 0
-namelist_file = '/home/thdida_group/zhouyx/data/DIDA/test/20260227/namelists.input'
-std_path = '/home/thdida_group/thdida/data/share_data/jiaqilong/bin/'
+namelist_file = '/home/thdida_group/zhouyx/data/DIDA/test/L1-100km-cfengwu-initnn/namelists.input'
+std_path = '/home/thdida_group/thdida/data/share_data/jiaqilong/13level_lr/bin/'
 
 [case_ini]
 casename_plot = '153-32-0,153-0-153'

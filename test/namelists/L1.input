@@ -8,6 +8,7 @@
     ![offline version]
     init_root_path = '/online1/thdida_group/thdida/zzz/ec_member/25/1/exp1_0.bin'
     online_perlin_enabled = .false.
+    init_from_nn = .false.   ! 若为 .false.，则 LETKF 进程数须大于等于 NN 进程数
     obs_root_path = '/home/thdida_group/thdida/data/share_data/jiaqilong/bin/'
     checkpoint_path = '/online1/thdida_group/share/dida26_checkpoint'
     checkpoint_enabled = .false.
@@ -36,18 +37,18 @@
     da_mode = 0
     ai_use_python             = .true.
     ai_share_process          = .false.
-    fengwu_enabled            = .false.
+    cfengwu_enabled            = .false.
     fengwu_config_file       = "/online1/thdida_group/share/exptest/fengwu-lite/configs/model_1440x721.yaml"
     fengwu_checkpoint_path   = "/online1/thdida_group/share/exptest/fengwu-lite/configs/weights_128x256_22.bin"
     fengwu_mean_file         = "/online1/thdida_group/share/exptest/fengwu-lite/configs/fengwu_mean.npy"
     fengwu_std_file          = "/online1/thdida_group/share/exptest/fengwu-lite/configs/fengwu_std.npy"
     atm_group = 0
     atm_group_num = 0
-    atm_stride = 64
+    atm_stride = 32
     atm_root = 0
-    da_group = 64
+    da_group = 32
     da_group_num = 1
-    da_stride = 64
+    da_stride = 32
     da_root = 0
     da_nc_enabled = .true.
     da_nc_force_fp32 = .true.
