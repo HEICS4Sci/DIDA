@@ -90,6 +90,7 @@ module da_namelist_mod
   integer :: octaves
   real(c_float) :: persistence, amplitude, stretch
   integer :: num_members_files
+  logical :: perlin_seed_perturb = .false.
   ! TODO: fixed 153, 69
   integer, dimension(153) :: perlin_member_counts = 1
   real(c_float), dimension(69) :: perlin_std_profile
@@ -106,7 +107,7 @@ module da_namelist_mod
     if_sparse, if_aircar, if_aircft, if_satwnd, if_adpupa, if_gpsro, if_sfcshp, if_adpsfc, &
     polar_discard, adpupa_num_lev, gpsro_num_lev, obs_stat_interval_lon, obs_stat_interval_lat, obs_stat_interval_vertical, randn_filepath
 
-  namelist /namelist_perlin/ octaves, persistence, amplitude, stretch, num_members_files, perlin_member_counts, perlin_std_profile
+  namelist /namelist_perlin/ octaves, persistence, amplitude, stretch, num_members_files, perlin_seed_perturb, perlin_member_counts, perlin_std_profile
 contains
 
   subroutine parse_namelist(file_path)

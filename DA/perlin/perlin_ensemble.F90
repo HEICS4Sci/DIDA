@@ -21,6 +21,7 @@ contains
                                    perlin_member_counts, perlin_std_profile, &
                                    num_lon, num_lat, num_lev_vars, num_grids, &
                                    letkf_comm, &
+                                   seed_perturb, &
                                    output_field)
     !---------------------------------------------------------------------------
     ! 变量声明
@@ -37,6 +38,8 @@ contains
     real(c_float), dimension(num_lev_vars), intent(in) :: perlin_std_profile
     ! LETKF通信子
     integer, intent(in) :: letkf_comm
+    ! 种子成员是否扰动
+    logical, intent(in) :: seed_perturb
     real(c_float), intent(out):: output_field(num_grids)   ! 输出场 [num_lev_vars * num_lat * num_lon]
 
     ! MPI 变量
@@ -182,9 +185,9 @@ contains
       !   - 组长 (letkf_group_rank=0): 直接使用原始初值场作为种子成员，不做扰动
       !   - 组员 (letkf_group_rank>0): 调用 C 函数生成扰动成员
       !---------------------------------------------------------------------------
-      if (letkf_group_rank == 0) then
+      if (letkf_group_rank == 0 .and. .not. seed_perturb) then
         ! 组长：直接复制初值场作为种子成员（不做扰动）
-        !print '(A, I6, A)', '[种子] 进程 ', letkf_rank, ' 使用原始初值场 (无扰动)'
+        call log_notice('[种子] 进程 '//to_str(letkf_rank)//' 使用原始初值场 (无扰动)')
         output_field(:) = input_field(:)
       else
         ! 组员：调用 C 函数生成扰动成员

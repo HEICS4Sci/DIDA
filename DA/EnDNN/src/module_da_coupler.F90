@@ -642,7 +642,7 @@ subroutine init_da_coupler(MPI_DA_GROUP)
                                  octaves, persistence, amplitude, stretch, &
                                  perlin_member_counts, perlin_std_profile, &
                                  num_lon, num_lat, dnn_max, num_grids, &
-                                 MPI_DA_GROUP, perlin_data)
+                                 MPI_DA_GROUP, perlin_seed_perturb, perlin_data)
       call GPTLstop("generate_members_main")
 
       ! TODO: fixed nc_mem=1
