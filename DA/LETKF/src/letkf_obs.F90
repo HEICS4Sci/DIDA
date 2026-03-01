@@ -566,6 +566,7 @@ subroutine comm_obs_data(ntimes)
    end do
 
    obs_ordered%obs_num = 0
+   ! call log_notice("[letkf_obs] obs_ordered%obs_num init=0 ntimes=" // to_str(ntimes) // " rank=" // to_str(letkf_rk))
    do k = 1, obs_type_num
       do i = -north_n, south_n
          do j = -obs_lc(i)%west_n, obs_lc(i)%east_n
@@ -573,6 +574,7 @@ subroutine comm_obs_data(ntimes)
          end do
       end do
    end do
+   ! call log_notice("[letkf_obs] obs_ordered%obs_num final=" // to_str(obs_ordered%obs_num) // " ntimes=" // to_str(ntimes) // " rank=" // to_str(letkf_rk))
    if (ntimes == 0) then
       allocate(obs_ordered%lat(obs_ordered%obs_num))
       allocate(obs_ordered%lon(obs_ordered%obs_num))

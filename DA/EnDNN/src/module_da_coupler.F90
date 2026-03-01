@@ -798,24 +798,11 @@ subroutine init_da_coupler(MPI_DA_GROUP)
       integer :: r
       integer(4) :: xst_r, xed_r, yst_r, yed_r, lnlat_r, lnlon_r
       integer(4) :: send_bounds(4)
-      integer :: comm_size
       send_bounds(1) = xst
       send_bounds(2) = xed
       send_bounds(3) = yst
       send_bounds(4) = yed
-      ! 调试：每个进程打印自己发送的 send_bounds
-      call MPI_Comm_size(MPI_DA_GROUP, comm_size, ierr)
-      call log_notice("[bin_gather] myrank="//to_str(myrank)//" send_bounds=(xst,xed,yst,yed)=("// &
-        to_str(send_bounds(1))//","//to_str(send_bounds(2))//","//to_str(send_bounds(3))//","//to_str(send_bounds(4))//")")
-      if (myrank == 0) then
-        call log_print_root("[bin_gather] lsize_da="//to_str(lsize_da)//" MPI_Comm_size(MPI_DA_GROUP)="//to_str(comm_size))
-      end if
       call MPI_Gather(send_bounds, 4, MPI_INTEGER, bin_all_bounds, 4, MPI_INTEGER, 0, MPI_DA_GROUP, ierr)
-      if (myrank == 0) then
-        call log_print_root("[bin_gather] after Gather: bin_all_bounds(1:8)="//to_str(bin_all_bounds(1))//" "// &
-          to_str(bin_all_bounds(2))//" "//to_str(bin_all_bounds(3))//" "//to_str(bin_all_bounds(4))//" | "// &
-          to_str(bin_all_bounds(5))//" "//to_str(bin_all_bounds(6))//" "//to_str(bin_all_bounds(7))//" "//to_str(bin_all_bounds(8)))
-      end if
       if (myrank == 0) then
         do r = 0, lsize_da - 1
           xst_r = bin_all_bounds(4*r + 1)
@@ -834,17 +821,6 @@ subroutine init_da_coupler(MPI_DA_GROUP)
       end if
       call MPI_Bcast(bin_recvcounts, lsize_da, MPI_INTEGER, 0, MPI_DA_GROUP, ierr)
       call MPI_Bcast(bin_displs, lsize_da, MPI_INTEGER, 0, MPI_DA_GROUP, ierr)
-      if (myrank == 0) then
-        do r = 0, lsize_da - 1
-          xst_r = bin_all_bounds(4*r + 1)
-          xed_r = bin_all_bounds(4*r + 2)
-          yst_r = bin_all_bounds(4*r + 3)
-          yed_r = bin_all_bounds(4*r + 4)
-          call log_print_root("[bin_gather setup] r="//to_str(r)//" xst="//to_str(xst_r)//" xed="//to_str(xed_r)// &
-            " yst="//to_str(yst_r)//" yed="//to_str(yed_r)//" recvcounts="//to_str(bin_recvcounts(r+1))// &
-            " displs="//to_str(bin_displs(r+1)))
-        end do
-      end if
     end subroutine setup_bin_gather_bounds
 
     subroutine write_bin_gather(mean_field, file_prefix)

@@ -5,9 +5,9 @@ subroutine get_obs_in_local(sj, si, ej, ei, valid_count, valid_indices, valid_gc
    integer, intent(out) :: valid_indices(MAX_OBS)
    real(8), intent(out) :: valid_gc(MAX_OBS)
    
-   ! 临时数组：从letkf_run传入，避免栈上可变长数组
-   real(8), intent(inout) :: tmp_gc(MAX_OBS)
-   integer, intent(inout) :: tmp_flag(MAX_OBS)
+   ! 临时数组：从letkf_run传入，大小 >= current%obs_num
+   real(8), intent(inout) :: tmp_gc(:)
+   integer, intent(inout) :: tmp_flag(:)
 
    real(8) :: center_lat, center_lon
    real(8) :: obs_dist, gc

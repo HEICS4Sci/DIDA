@@ -445,22 +445,25 @@ contains
        deallocate(tmp_lat_list)
     end if
 
-    ! 人为验证：统一打印 obs_lat_indices（原逻辑与新逻辑均由此输出）
+    if (logic_type == "VARIABLE") then
+       obsinfo%obs_num = obs_num_count
+    else
+       obsinfo%obs_num = obs_lon_num*obs_lat_num
+    end if
+
+    ! 各进程打印 obsinfo%obs_num 与 obs_lat_indices（便于验证观测间隔等变化时 obs 数量）
     if (obs_lat_num > 0) then
        call log_notice("[read_obs_mod] Obs lat indices (" // trim(logic_type) // "): lats=" // to_str(lats) // " late=" // to_str(late) // &
-          " obs_lat_num=" // to_str(obs_lat_num) // " vertex_id(3)=" // to_str(obs_vertex_id(3)) // " vertex_id(4)=" // to_str(obs_vertex_id(4)))
+          " obs_lat_num=" // to_str(obs_lat_num) // " obs_num=" // to_str(obsinfo%obs_num) // &
+          " vertex_id(3)=" // to_str(obs_vertex_id(3)) // " vertex_id(4)=" // to_str(obs_vertex_id(4)))
        msg = ""
        do k = 1, obs_lat_num
           if (k > 1) msg = trim(msg) // ","
           msg = trim(msg) // to_str(obs_lat_indices(k))
        end do
        call log_notice("[read_obs_mod]   all " // to_str(obs_lat_num) // " indices: " // trim(msg))
-    end if
-
-    if (logic_type == "VARIABLE") then
-       obsinfo%obs_num = obs_num_count
     else
-       obsinfo%obs_num = obs_lon_num*obs_lat_num
+       call log_notice("[read_obs_mod] obs_num=" // to_str(obsinfo%obs_num))
     end if
 #elif (SINGLE_POINT == 1)
     obs_vertex_id(1) = onepoint_x

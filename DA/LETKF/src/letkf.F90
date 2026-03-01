@@ -200,9 +200,10 @@ contains
     yb_type  :: rloc_no_vertical(MAX_OBS)
     ayb_type :: obs_lnp(MAX_OBS)
     
-    ! Phase 1 临时数组：用于get_obs_in_local的OpenMP并行计算
-    real(8) :: tmp_gc(MAX_OBS)
-    integer :: tmp_flag(MAX_OBS)
+    ! Phase 1 临时数组：用于get_obs_in_local的OpenMP并行计算，按 obs_num 按需分配
+    real(8), allocatable :: tmp_gc(:)
+    integer, allocatable :: tmp_flag(:)
+    integer :: n_obs
 
     call log_notice("BEGIN: letkf_run")
     call GPTLstart("letkf_run")
@@ -220,6 +221,13 @@ contains
     call comm_obs_data(ntimes)
     call GPTLstop("comm_obs_data")
     call log_notice("END: gen_obs_struct+comm_obs_data")
+
+    ! 按 current%obs_num 分配 tmp_gc/tmp_flag，仅在容量不足时重新分配
+    n_obs = obs_ordered%obs_num
+    if (.not. allocated(tmp_gc) .or. size(tmp_gc) < n_obs) then
+       if (allocated(tmp_gc)) deallocate(tmp_gc, tmp_flag)
+       allocate(tmp_gc(n_obs), tmp_flag(n_obs))
+    end if
 
     if (overlap == 0) then
       if (vert_dist <= 0d0) then

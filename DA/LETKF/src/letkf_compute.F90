@@ -32,9 +32,9 @@ subroutine letkf_compute_nooverlap(xb, axb, xa, axa, ntimes, &
    yb_type, intent(inout), target :: rdiaginv(MAX_OBS)
    yb_type, intent(inout), target :: rloc(MAX_OBS)
 
-   ! Phase 1 临时数组：从letkf_run传入
-   real(8), intent(inout) :: tmp_gc(MAX_OBS)
-   integer, intent(inout) :: tmp_flag(MAX_OBS)
+   ! Phase 1 临时数组：从letkf_run传入，大小 >= obs_ordered%obs_num
+   real(8), intent(inout) :: tmp_gc(:)
+   integer, intent(inout) :: tmp_flag(:)
    ! yb       : objected observation variation
    ! ayb      : average objected observation
    ! dis      : y_o - ayb
@@ -450,9 +450,9 @@ subroutine letkf_compute_nooverlap_vertical(xb, axb, xa, axa, ntimes, &
    yb_type, intent(inout), target :: rloc_no_vertical(MAX_OBS)
    ayb_type, intent(inout), target :: obs_lnp(MAX_OBS)
 
-   ! Phase 1 临时数组：从letkf_run传入
-   real(8), intent(inout) :: tmp_gc(MAX_OBS)
-   integer, intent(inout) :: tmp_flag(MAX_OBS)
+   ! Phase 1 临时数组：从letkf_run传入，大小 >= obs_ordered%obs_num
+   real(8), intent(inout) :: tmp_gc(:)
+   integer, intent(inout) :: tmp_flag(:)
 
    ! yb       : objected observation variation
    ! ayb      : average objected observation
