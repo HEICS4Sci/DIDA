@@ -209,9 +209,9 @@ contains
 
     ! 初值阶段：init_from_nn 为 true 时 NN 提供初值（在线 Perlin 或离线读），不做 rearrange，经 GT/MCT 发 9002 后进入同化循环
     ! init_from_nn 为 false 时由 LETKF 提供初值，NN 仅收 9001 再发 9002（仅 GT），然后进入循环等待 LETKF
-    call GPTLstart("nn_initial_members")
-    call nn_initial_members()
-    call GPTLstop("nn_initial_members")
+    call GPTLstart("nn_init_members")
+    call nn_init_members()
+    call GPTLstop("nn_init_members")
 
     ! 进入同化循环：等待 LETKF 消息 (MCT_Recv / gt 6001+ts)，推理后发回 (MCT_Send / gt 8001+ts)
     do ts = 1, da_time
@@ -231,10 +231,10 @@ contains
       call GPTLpr_summary_file(MPI_NN_GROUP, "nn_cycle"//to_str(ts)//".summary")
     end do
   contains
-    subroutine nn_initial_members()
+    subroutine nn_init_members()
       if (init_from_nn) then
         if (online_perlin_enabled) then
-          call log_notice_root("nn_initial_members: NN side online Perlin, then send to LETKF")
+          call log_notice_root("nn_init_members: NN side online Perlin, then send to LETKF")
           num_grids = dnn_max*num_lon*num_lat
           allocate (perlin_out_1d(num_grids))
           block
@@ -261,7 +261,7 @@ contains
           end do
           deallocate (perlin_out_1d)
         else
-          call log_notice_root("nn_initial_members: NN side offline read, then send to LETKF")
+          call log_notice_root("nn_init_members: NN side offline read, then send to LETKF")
           allocate (temp_data(num_lon, num_lat, dnn_max))
           lth = len_trim(init_root_path)
           do im = 1, local_nmem
@@ -307,7 +307,7 @@ contains
           call nn_send_to_letkf(9002, .true.)
         end if
       end if
-    end subroutine nn_initial_members
+    end subroutine nn_init_members
 
     subroutine nn_predict()
       call log_notice("BEGIN: nn_predict")

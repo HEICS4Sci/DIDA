@@ -51,14 +51,13 @@ module da_coupler
 
   ! ==================== MCT 专用 (comm_middleware == 'mct') ====================
   type(GlobalSegMap)   :: DA_GSMap, DA_N_GSMap, DA_NN_MAP
-  type(GlobalSegMap)   :: NC_MAP, DA_IMAP, Bin_Map, Binout_Map
-  type(Rearranger)     :: DA_Re_back, R_NC2DA, R_DA2NC, R_Binout
-  type(AttrVect)       :: DA_AV, DA_AV_N, DA_AV_NN, NC_AV, Av_Bin, Av_Binout
+  type(GlobalSegMap)   :: NC_MAP, DA_IMAP
+  type(Rearranger)     :: DA_Re_back, R_NC2DA, R_DA2NC
+  type(AttrVect)       :: DA_AV, DA_AV_N, DA_AV_NN, NC_AV
   type(Router)         :: R_DA2NN
   type(Router), allocatable, dimension(:) :: R_DA2ATM  ! ATM_COUPLING only
   integer              :: nc_size, da_isize, avsize, av_nsize, nn_size, size_nooverlap
   integer, allocatable, dimension(:) :: length, length_t, length_n
-  integer, allocatable, dimension(:) :: bin_length, bin_sum_ln, bin_start, bin_sum_st
   integer*8, allocatable, dimension(:) :: nn_start, start, start_t, start_n
   axb_type, dimension(:), pointer :: avdata
 
@@ -266,30 +265,6 @@ subroutine init_da_coupler(MPI_DA_GROUP)
       if (.not. ai_share_process) then
         call Router_init_py(NN_Id, DA_NN_MAP, MPI_DA_GROUP, R_DA2NN)
       end if
-
-      allocate (bin_start(yed - yst + 1))
-      allocate (bin_length(yed - yst + 1))
-      ij = 0
-      do i = yst, yed
-        ij = ij + 1
-        bin_start(ij) = (i - 1)*num_lon*n_max + (xst - 1)*n_max + 1
-        bin_length(ij) = (xed - xst + 1)*n_max
-      end do
-      call GlobalSegMap_init(Bin_Map, bin_start, bin_length, 0, MPI_DA_GROUP, DA_Id, gsize=num_lat*num_lon*n_max)
-      allocate (bin_sum_st(1))
-      allocate (bin_sum_ln(1))
-      bin_sum_st(1) = 1
-      if (myid == 0) then
-        bin_sum_ln(1) = num_lon*num_lat*n_max
-      else
-        bin_sum_ln(1) = 0
-      end if
-      call GlobalSegMap_init(Binout_Map, bin_sum_st, bin_sum_ln, 0, MPI_DA_GROUP, DA_Id, gsize=num_lat*num_lon*n_max)
-      call Rearranger_init(Bin_Map, Binout_Map, MPI_DA_GROUP, R_Binout)
-      call AttrVect_init(Av_Bin, rList="val", lsize=n_max*(yed - yst + 1)*(xed - xst + 1))
-      call AttrVect_init(Av_Binout, rList="val", lsize=bin_sum_ln(1))
-      deallocate (bin_start)
-      deallocate (bin_length)
     end if
 
     ! ---------- GT 专用：grid_transfer 网格与传输器 ----------
@@ -329,7 +304,7 @@ subroutine init_da_coupler(MPI_DA_GROUP)
     integer :: ix, iy, iz, debug_int, niz
     integer :: mem_i, mem_st, mem_ed, mem_n
 
-    axb_type, dimension(:), pointer :: recvdata, recv_nooverlap, nn_data, recv_ncdata, bin_data, binout_data
+    axb_type, dimension(:), pointer :: recvdata, recv_nooverlap, nn_data, recv_ncdata, bin_data
     axb_type, pointer :: nn_data_4dview(:, :, :, :)
 
     ! N = num of vars
@@ -367,6 +342,11 @@ subroutine init_da_coupler(MPI_DA_GROUP)
     integer :: data_info(10)
     integer :: send_data_sz, recv_data_sz, da_size
     integer :: istat(mpi_status_size)
+    integer :: lsize_da
+    ! bin_gather 用 integer(4)，与 MPI_INTEGER 的 4 字节一致，避免默认 8 字节时 Gather 按 8 字节步长写导致错位
+    integer(4), allocatable :: bin_recvcounts(:), bin_displs(:)
+    integer(4), allocatable :: bin_all_bounds(:)
+    axb_type, allocatable :: bin_gather_buf(:)
     integer :: t_send_data_sz, t_recv_data_sz
     type(datetime_type) da_start_time
     type(datetime_type) end_time
@@ -497,14 +477,26 @@ subroutine init_da_coupler(MPI_DA_GROUP)
       allocate (temp_data(num_lon, num_lat, dnn_max))
     end if
 
+    call MPI_Comm_rank(MPI_DA_GROUP, myrank, ierr)
+    call MPI_Comm_rank(MPI_COMM_WORLD, myglobalrank, ierr)
+    call MPI_Comm_size(MPI_DA_GROUP, lsize_da, ierr)
+
     if (trim(comm_middleware) == 'mct') then
       allocate (recvdata(1:avsize))
       allocate (recv_nooverlap(1:av_nsize))
       allocate (nn_data(1:nn_size))
       nn_data_4dview(1:dnn_max, 1:local_nlon, 1:local_nlat, 1:mem_num) => nn_data
       allocate (recv_ncdata(1:nc_size))
+    end if
+
+    if (.not. da_nc_enabled) then
       allocate (bin_data(1:dnn_max*local_nlat*local_nlon))
-      allocate (binout_data(1:num_grids))
+      allocate (bin_recvcounts(lsize_da), bin_displs(lsize_da), bin_all_bounds(4*lsize_da))
+      if (myrank == 0) then
+        allocate (bin_gather_buf(1:num_grids))
+      else
+        allocate (bin_gather_buf(1))
+      end if
     end if
 
     halo2 = 2*da_halo
@@ -524,18 +516,15 @@ subroutine init_da_coupler(MPI_DA_GROUP)
     delta_time = end_time - da_start_time
     da_time = ceiling((delta_time%days*86400 + delta_time%hours*3600 + delta_time%minutes*60 + delta_time%seconds)/da_in_seconds)
 
-    call MPI_COMM_RANK(MPI_DA_GROUP, myrank, ierr)
-    call MPI_COMM_RANK(MPI_COMM_WORLD, myglobalrank, ierr)
-
     ens_step = 1
     lth = len_trim(init_root_path)
     call log_notice("END: dafatm_coupling_init")
     call GPTLstop("dafatm_coupling_init")
 
     ! 初值逻辑：init_from_nn 为 true 时由 NN 提供，为 false 时由 LETKF 侧 Perlin/离线读后经组件交互发 NN 再收 9002
-    call GPTLstart("letkf_initial_members")
-    call letkf_initial_members()
-    call GPTLstop("letkf_initial_members")
+    call GPTLstart("letkf_init_members")
+    call letkf_init_members()
+    call GPTLstop("letkf_init_members")
 
     do ts = 1, da_time
       call GPTLstart("letkf_cycles")
@@ -554,11 +543,6 @@ subroutine init_da_coupler(MPI_DA_GROUP)
       ! call MPI_Barrier(MPI_DA_GROUP, ierr)
       ! call MPI_Abort(MPI_DA_GROUP, 1, ierr)
       
-      ! LETKF checkpoint
-      call GPTLstart("letkf_save_checkpoint")
-      call letkf_save_checkpoint()
-      call GPTLstop("letkf_save_checkpoint")
-
       call GPTLstart("letkf_fill_to_svr")
       call letkf_fill_data_to_svr()
       call GPTLstop("letkf_fill_to_svr")
@@ -567,13 +551,18 @@ subroutine init_da_coupler(MPI_DA_GROUP)
       call letkf_send_to_nn(6001 + ts)
       call log_notice("END: LETKF->NN, Cycle "//to_str(ts))
 
-      call log_notice("BEGIN: LETKF<-NN, Cycle "//to_str(ts))
-      call letkf_recv_from_nn(8001 + ts)
-      call log_notice("END: LETKF<-NN, Cycle "//to_str(ts))
+      ! LETKF checkpoint (overlap with nn predict, then receive from nn)
+      call GPTLstart("letkf_save_checkpoint")
+      call letkf_save_checkpoint()
+      call GPTLstop("letkf_save_checkpoint")
 
       call GPTLstart("letkf_output")
       call letkf_output_nc_or_bin()
       call GPTLstop("letkf_output")
+
+      call log_notice("BEGIN: LETKF<-NN, Cycle "//to_str(ts))
+      call letkf_recv_from_nn(8001 + ts)
+      call log_notice("END: LETKF<-NN, Cycle "//to_str(ts))
 
       call log_notice("END: LETKF Cycle "//to_str(ts))
       call GPTLstop("letkf_cycles")
@@ -593,13 +582,20 @@ subroutine init_da_coupler(MPI_DA_GROUP)
     deallocate (data_to_svr)
     deallocate (data_from_svr)
     deallocate (perlin_data)
+    if (.not. da_nc_enabled) then
+      if (allocated(bin_recvcounts)) deallocate (bin_recvcounts)
+      if (allocated(bin_displs)) deallocate (bin_displs)
+      if (allocated(bin_all_bounds)) deallocate (bin_all_bounds)
+      if (allocated(bin_gather_buf)) deallocate (bin_gather_buf)
+      if (associated(bin_data)) deallocate (bin_data)
+    end if
   contains
-    subroutine letkf_initial_members()
+    subroutine letkf_init_members()
       if (init_from_nn) then
         call letkf_recv_from_nn(9002)
       else
         if (online_perlin_enabled) then
-          call log_print_root("letkf_initial_members: using online Perlin")
+          call log_print_root("letkf_init_members: using online Perlin")
           block
             character(len=1024) :: perlin_init_path
             perlin_init_path = trim(init_root_path)
@@ -623,7 +619,7 @@ subroutine init_da_coupler(MPI_DA_GROUP)
             end do
           end if
         else
-          call log_print_root("letkf_initial_members: using offline bin files")
+          call log_print_root("letkf_init_members: using offline bin files")
           if (nc_mem > 0) then
             ens_id = 0 + (nc_memst - 1)*ens_step
             do i = 1, nc_mem
@@ -701,7 +697,7 @@ subroutine init_da_coupler(MPI_DA_GROUP)
           end do
         end if
       end if
-    end subroutine letkf_initial_members
+    end subroutine letkf_init_members
 
     subroutine letkf_fill_data_to_svr()
       data_to_svr(:, 1:da_var_lev_start(1) - 1, :, :) = data_from_svr(:, 1:da_var_lev_start(1) - 1, :, :)
@@ -787,77 +783,121 @@ subroutine init_da_coupler(MPI_DA_GROUP)
         call mpi_barrier(MPI_DA_GROUP, ierr)
         call log_print_root("END: da_output_nc")
       else
-        ! TODO: error if not use mct
+        ! 使用 MPI_Gatherv：各 rank 打包本地块，gather 到 rank0 后写 bin；复用 write_bin_gather
         call log_print_root("BEGIN: da_output_binary")
-        !output to binary file
-        debug_int = 0
-        do j = 1, local_nlat
-          do i = 1, local_nlon
-            do k = 1, dnn_max
-              debug_int = debug_int + 1
-              if (k > (dnn_max - da_nmax)) then
-                bin_data(debug_int) = da_data_mean(k - (dnn_max - da_nmax), j, i)
-              end if
-            end do
-          end do
-        end do
-        call AttrVect_importRAttr(Av_Bin, "val", bin_data)
-        call Rearranger_rearrange(Av_Bin, Av_Binout, R_Binout)
-        if (myrank == 0) then
-          call AttrVect_exportRAttr(Av_Binout, "val", binout_data, ssz)
-          debug_int = 0
-          do j = 1, num_lat
-            do i = 1, num_lon
-              do k = 1, dnn_max
-                debug_int = debug_int + 1
-                temp_data(i, j, k) = binout_data(debug_int)
-              end do
-            end do
-          end do
-          bin_path = "axb_"//curr_time_str//".bin"
-          da_size = 4*num_grids
-          open (10, file=bin_path, access='direct', form='unformatted', status='replace', recl=da_size)
-          write (10, rec=1) temp_data
-          close (10)
-        end if
-
-        debug_int = 0
-        do j = 1, local_nlat
-          do i = 1, local_nlon
-            do k = 1, dnn_max
-              debug_int = debug_int + 1
-              if (k > (dnn_max - da_nmax)) then
-                bin_data(debug_int) = result_data_mean(k - (dnn_max - da_nmax), j, i)
-              end if
-            end do
-          end do
-        end do
-        call AttrVect_importRAttr(Av_Bin, "val", bin_data)
-        call Rearranger_rearrange(Av_Bin, Av_Binout, R_Binout)
-        if (myrank == 0) then
-          call AttrVect_exportRAttr(Av_Binout, "val", binout_data, ssz)
-          debug_int = 0
-          do j = 1, num_lat
-            do i = 1, num_lon
-              do k = 1, dnn_max
-                debug_int = debug_int + 1
-                temp_data(i, j, k) = binout_data(debug_int)
-              end do
-            end do
-          end do
-          bin_path = "axa_"//curr_time_str//".bin"
-          da_size = 4*num_grids
-          open (10, file=bin_path, access='direct', form='unformatted', status='replace', recl=da_size)
-          write (10, rec=1) temp_data
-          close (10)
-        end if
-
-        !call da_output_redis(myrank, MPI_DA_GROUP, yst, yed, xst, xed, obs_num_2d, obs_num_3d, var_name_ordered, &
-        ! curr_time_str, da_data_mean, result_data_mean, spread_b, spread_a)
+        if (.not. allocated(temp_data)) allocate (temp_data(num_lon, num_lat, dnn_max))
+        call setup_bin_gather_bounds()
+        call write_bin_gather(da_data_mean, "axb")
+        call write_bin_gather(result_data_mean, "axa")
         call log_print_root("END: da_output_binary")
       end if
       call log_notice("END: LETKF output, Cycle "//to_str(ts))
     end subroutine letkf_output_nc_or_bin
+
+    subroutine setup_bin_gather_bounds()
+      integer :: r
+      integer(4) :: xst_r, xed_r, yst_r, yed_r, lnlat_r, lnlon_r
+      integer(4) :: send_bounds(4)
+      integer :: comm_size
+      send_bounds(1) = xst
+      send_bounds(2) = xed
+      send_bounds(3) = yst
+      send_bounds(4) = yed
+      ! 调试：每个进程打印自己发送的 send_bounds
+      call MPI_Comm_size(MPI_DA_GROUP, comm_size, ierr)
+      call log_notice("[bin_gather] myrank="//to_str(myrank)//" send_bounds=(xst,xed,yst,yed)=("// &
+        to_str(send_bounds(1))//","//to_str(send_bounds(2))//","//to_str(send_bounds(3))//","//to_str(send_bounds(4))//")")
+      if (myrank == 0) then
+        call log_print_root("[bin_gather] lsize_da="//to_str(lsize_da)//" MPI_Comm_size(MPI_DA_GROUP)="//to_str(comm_size))
+      end if
+      call MPI_Gather(send_bounds, 4, MPI_INTEGER, bin_all_bounds, 4, MPI_INTEGER, 0, MPI_DA_GROUP, ierr)
+      if (myrank == 0) then
+        call log_print_root("[bin_gather] after Gather: bin_all_bounds(1:8)="//to_str(bin_all_bounds(1))//" "// &
+          to_str(bin_all_bounds(2))//" "//to_str(bin_all_bounds(3))//" "//to_str(bin_all_bounds(4))//" | "// &
+          to_str(bin_all_bounds(5))//" "//to_str(bin_all_bounds(6))//" "//to_str(bin_all_bounds(7))//" "//to_str(bin_all_bounds(8)))
+      end if
+      if (myrank == 0) then
+        do r = 0, lsize_da - 1
+          xst_r = bin_all_bounds(4*r + 1)
+          xed_r = bin_all_bounds(4*r + 2)
+          yst_r = bin_all_bounds(4*r + 3)
+          yed_r = bin_all_bounds(4*r + 4)
+          lnlat_r = yed_r - yst_r + 1
+          lnlon_r = xed_r - xst_r + 1
+          bin_recvcounts(r + 1) = lnlat_r*lnlon_r*dnn_max
+          if (r == 0) then
+            bin_displs(r + 1) = 0
+          else
+            bin_displs(r + 1) = bin_displs(r) + bin_recvcounts(r)
+          end if
+        end do
+      end if
+      call MPI_Bcast(bin_recvcounts, lsize_da, MPI_INTEGER, 0, MPI_DA_GROUP, ierr)
+      call MPI_Bcast(bin_displs, lsize_da, MPI_INTEGER, 0, MPI_DA_GROUP, ierr)
+      if (myrank == 0) then
+        do r = 0, lsize_da - 1
+          xst_r = bin_all_bounds(4*r + 1)
+          xed_r = bin_all_bounds(4*r + 2)
+          yst_r = bin_all_bounds(4*r + 3)
+          yed_r = bin_all_bounds(4*r + 4)
+          call log_print_root("[bin_gather setup] r="//to_str(r)//" xst="//to_str(xst_r)//" xed="//to_str(xed_r)// &
+            " yst="//to_str(yst_r)//" yed="//to_str(yed_r)//" recvcounts="//to_str(bin_recvcounts(r+1))// &
+            " displs="//to_str(bin_displs(r+1)))
+        end do
+      end if
+    end subroutine setup_bin_gather_bounds
+
+    subroutine write_bin_gather(mean_field, file_prefix)
+      axb_type, intent(in) :: mean_field(da_nmax, 1:local_nlat, 1:local_nlon)
+      character(*), intent(in) :: file_prefix
+      integer :: r, jj, ii, kk
+      integer(4) :: xst_r, xed_r, yst_r, yed_r, lnlat_r, lnlon_r, off
+      integer(4) :: sendcount
+#if yb_size == 4
+      integer, parameter :: BIN_MPI_REAL = MPI_REAL
+#else
+      integer, parameter :: BIN_MPI_REAL = MPI_DOUBLE_PRECISION
+#endif
+      debug_int = 0
+      do jj = 1, local_nlat
+        do ii = 1, local_nlon
+          do kk = 1, dnn_max
+            debug_int = debug_int + 1
+            if (kk > (dnn_max - da_nmax)) then
+              bin_data(debug_int) = mean_field(kk - (dnn_max - da_nmax), jj, ii)
+            else
+              bin_data(debug_int) = 0.0
+            end if
+          end do
+        end do
+      end do
+      sendcount = dnn_max*local_nlat*local_nlon
+      call MPI_Gatherv(bin_data, sendcount, BIN_MPI_REAL, &
+                       bin_gather_buf, bin_recvcounts, bin_displs, BIN_MPI_REAL, 0, MPI_DA_GROUP, ierr)
+      if (myrank == 0) then
+        do r = 0, lsize_da - 1
+          xst_r = bin_all_bounds(4*r + 1)
+          xed_r = bin_all_bounds(4*r + 2)
+          yst_r = bin_all_bounds(4*r + 3)
+          yed_r = bin_all_bounds(4*r + 4)
+          lnlat_r = yed_r - yst_r + 1
+          lnlon_r = xed_r - xst_r + 1
+          off = bin_displs(r + 1)
+          do jj = 1, lnlat_r
+            do ii = 1, lnlon_r
+              do kk = 1, dnn_max
+                temp_data(xst_r + ii - 1, yst_r + jj - 1, kk) = bin_gather_buf(off + (jj - 1)*lnlon_r*dnn_max + (ii - 1)*dnn_max + kk)
+              end do
+            end do
+          end do
+        end do
+        bin_path = trim(file_prefix)//"_"//curr_time_str//".bin"
+        da_size = 4*num_grids
+        open (10, file=bin_path, access='direct', form='unformatted', status='replace', recl=da_size)
+        write (10, rec=1) temp_data
+        close (10)
+      end if
+    end subroutine write_bin_gather
 
     subroutine letkf_save_checkpoint()
       if (checkpoint_enabled == 1 .and. mod(ts, checkpoint_freq) == 0) then
@@ -1071,11 +1111,6 @@ subroutine init_da_coupler(MPI_DA_GROUP)
       call AttrVect_clean(NC_AV)
       call GlobalSegMap_clean(DA_NN_MAP)
       call GlobalSegMap_clean(NC_MAP)
-      call Rearranger_clean(R_Binout)
-      call AttrVect_clean(Av_Bin)
-      call AttrVect_clean(Av_Binout)
-      call GlobalSegMap_clean(Bin_Map)
-      call GlobalSegMap_clean(Binout_Map)
       call MCTWorld_clean()
     end if
 

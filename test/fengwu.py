@@ -22,8 +22,8 @@ import gc
 import time
 
 
-# 静态控制：改为 True 可开启所有 tprint 打印，不读 namelist
-PYTHON_VERBOSE = False
+# 静态控制：改为 True 可开启所有 tprint 打印
+PYTHON_VERBOSE = True
 _python_verbose = PYTHON_VERBOSE
 
 

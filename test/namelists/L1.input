@@ -44,11 +44,11 @@
     fengwu_std_file          = "/online1/thdida_group/share/exptest/fengwu-lite/configs/fengwu_std.npy"
     atm_group = 0
     atm_group_num = 0
-    atm_stride = 32
+    atm_stride = 16
     atm_root = 0
-    da_group = 32
+    da_group = 16
     da_group_num = 1
-    da_stride = 32
+    da_stride = 16
     da_root = 0
     da_nc_enabled = .true.
     da_nc_force_fp32 = .true.
@@ -88,7 +88,7 @@
 
 &namelist_da
     da_loc_distance = 200.0
-    da_vert_distance = 0.3
+    da_vert_distance = -1
     da_inflation_factor = 1.4
     da_polar_letkf_lat = 90.0
     da_gc_enable = .true.
