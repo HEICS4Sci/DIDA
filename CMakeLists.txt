@@ -1,6 +1,9 @@
 cmake_minimum_required(VERSION 3.8.0)
 project(dida.exe C Fortran)
 
+# 静态库被链接进 libperlin.so 时需 -fPIC
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+
 if(NOT DIDA_PLATFORM)
   set(DIDA_PLATFORM "x86" CACHE STRING "Build platform: x86, kp, sw")
 endif()
@@ -290,18 +293,18 @@ else()
 endif()
 
 ####################################################################################
-# 8. Subdirectories
+# 8. Subdirectories（perlin 依赖 flogger/string，故 MCT/container/string/coupler/flogger 先于 DA/perlin）
 ####################################################################################
-add_subdirectory(LIB/perlin)
 add_subdirectory(LIB/MCT)
-add_subdirectory(LIB/flogger/)
 add_subdirectory(LIB/container)
 add_subdirectory(LIB/string)
+add_subdirectory(COUPLER)
+add_subdirectory(LIB/flogger/)
+add_subdirectory(DA/perlin)
 add_subdirectory(LIB/flogging/)
 add_subdirectory(LIB/fortran-datetime/)
 add_subdirectory(LIB/fiona/)
 add_subdirectory(LIB/unit-test/)
-add_subdirectory(COUPLER)
 add_subdirectory(ATM)
 add_subdirectory(DA/utils)
 

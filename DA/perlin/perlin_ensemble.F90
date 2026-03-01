@@ -20,14 +20,12 @@ contains
                                    octaves, persistence, amplitude, stretch, &
                                    perlin_member_counts, perlin_std_profile, &
                                    num_lon, num_lat, num_lev_vars, num_grids, &
-                                   letkf_comm, &
-                                   seed_perturb, &
-                                   output_field)
+                                   comm, seed_perturb, output_field, log_verbose)
     !---------------------------------------------------------------------------
     ! 变量声明
     !---------------------------------------------------------------------------
     integer, intent(in) :: required_num_members, num_members_files
-    character(len=256), intent(in) :: input_base_path
+    character(len=1024), intent(in) :: input_base_path
     ! perlin参数
     integer, intent(in) :: octaves
     real(c_float), intent(in) :: persistence, amplitude, stretch
@@ -36,16 +34,17 @@ contains
     ! 扰动
     integer, dimension(num_members_files), intent(in) :: perlin_member_counts
     real(c_float), dimension(num_lev_vars), intent(in) :: perlin_std_profile
-    ! LETKF通信子
-    integer, intent(in) :: letkf_comm
-    ! 种子成员是否扰动
+    ! 调用方 MPI 通信子 (如 LETKF 或 NN 的通信子)
+    integer, intent(in) :: comm
     logical, intent(in) :: seed_perturb
     real(c_float), intent(out):: output_field(num_grids)   ! 输出场 [num_lev_vars * num_lat * num_lon]
+    ! 是否打印日志，默认 .true.；Python 调用时传 .false. 关闭
+    logical, intent(in), optional :: log_verbose
 
     ! MPI 变量
     integer :: ierr
-    integer :: letkf_rank, letkf_size
-    integer :: letkf_group_comm, letkf_group_rank, letkf_group_size
+    integer :: rank, comm_size
+    integer :: group_comm, group_rank, group_size
     integer :: color, key
 
     ! 任务分配
@@ -56,8 +55,8 @@ contains
     real(c_float), allocatable :: input_field(:)    ! 初值场 [num_lev_vars * num_lat * num_lon]
     real(c_float), allocatable :: std_field(:)      ! 标准差场 [num_lev_vars * num_lat * num_lon]
 
-    ! 文件操作
-    character(len=256) :: input_filename, output_filename
+    ! 文件操作（路径缓冲 1024，与 C 传入一致）
+    character(len=1024) :: input_filename, output_filename
     ! character(len=256) :: output_base_path
     integer :: file_unit
 
@@ -70,11 +69,17 @@ contains
     integer :: verify_idx
     real(c_float) :: verify_value
 
+    ! 是否打印（默认 true，Python 调用时传 false）
+    logical :: verbose
+
     !---------------------------------------------------------------------------
     ! 初始化 MPI
     !---------------------------------------------------------------------------
-    call MPI_Comm_rank(letkf_comm, letkf_rank, ierr)
-    call MPI_Comm_size(letkf_comm, letkf_size, ierr)
+    call MPI_Comm_rank(comm, rank, ierr)
+    call MPI_Comm_size(comm, comm_size, ierr)
+
+    verbose = .true.
+    if (present(log_verbose)) verbose = log_verbose
 
     start_time = MPI_Wtime()
     !---------------------------------------------------------------------------
@@ -84,28 +89,31 @@ contains
     !---------------------------------------------------------------------------
     ! 检查进程数是否足够
     !---------------------------------------------------------------------------
-    if (perlin_total_members /= required_num_members) then
-      call log_error("perlin扰动后的集合成员数"//to_str(perlin_total_members)//"!="//to_str(required_num_members))
+    if (verbose) then
+      if (perlin_total_members /= required_num_members) then
+        call log_error("perlin扰动后的集合成员数"//to_str(perlin_total_members)//"!="//to_str(required_num_members))
+      end if
+      if (comm_size < perlin_total_members) then
+        call log_error("进程数小于集合成员数!")
+      end if
+      call log_print_root('[提示] 空闲进程数: '//to_str(comm_size - perlin_total_members))
     end if
-    if (letkf_size < perlin_total_members) then
-      call log_error("LETKF进程数小于集合成员数!")
-    end if
-    call log_print_root('[提示] 空闲进程数: '//to_str(letkf_size - perlin_total_members))
     ! 使用 // 拼接字符串，并用 new_line('A') 换行
-    msg_buffer = new_line('A')// &
-      '================================================'//new_line('A')// &
-      ' Perlin 球面噪声集合成员生成程序'//new_line('A')// &
-      '================================================'//new_line('A')// &
-      ' 总 MPI 进程数:     '//to_str(letkf_size)//new_line('A')// &
-      ' 需要成员总数:      '//to_str(perlin_total_members)//new_line('A')// &
-      ' 初值文件数:        '//to_str(num_members_files)//new_line('A')// &
-      ' 经度格点 (num_lon):  '//to_str(num_lon)//new_line('A')// &
-      ' 纬度格点 (num_lat):  '//to_str(num_lat)//new_line('A')// &
-      ' 总变量数 (num_lev_vars):  '//to_str(num_lev_vars)//new_line('A')// &
-      ' 单场大小 (格点):   '//to_str(num_grids)//new_line('A')// &
-      '------------------------------------------------'
-    ! 只调用一次打印函数
-    call log_print_root(trim(msg_buffer))
+    if (verbose) then
+      msg_buffer = new_line('A')// &
+        '================================================'//new_line('A')// &
+        ' Perlin 球面噪声集合成员生成程序'//new_line('A')// &
+        '================================================'//new_line('A')// &
+        ' 总 MPI 进程数:     '//to_str(comm_size)//new_line('A')// &
+        ' 需要成员总数:      '//to_str(perlin_total_members)//new_line('A')// &
+        ' 初值文件数:        '//to_str(num_members_files)//new_line('A')// &
+        ' 经度格点 (num_lon):  '//to_str(num_lon)//new_line('A')// &
+        ' 纬度格点 (num_lat):  '//to_str(num_lat)//new_line('A')// &
+        ' 总变量数 (num_lev_vars):  '//to_str(num_lev_vars)//new_line('A')// &
+        ' 单场大小 (格点):   '//to_str(num_grids)//new_line('A')// &
+        '------------------------------------------------'
+      call log_print_root(trim(msg_buffer))
+    end if
 
     !---------------------------------------------------------------------------
     ! 设置文件路径
@@ -117,8 +125,8 @@ contains
     ! Step 1: 确定当前进程负责的文件并根据文件分组
     !---------------------------------------------------------------------------
 
-    if (letkf_rank < perlin_total_members) then
-      file_idx = get_file_index(num_members_files, letkf_rank, perlin_member_counts)
+    if (rank < perlin_total_members) then
+      file_idx = get_file_index(num_members_files, rank, perlin_member_counts)
     else
       file_idx = -1
     end if
@@ -132,19 +140,19 @@ contains
       color = MPI_UNDEFINED
     end if
 
-    key = letkf_rank
-    call MPI_Comm_split(letkf_comm, color, key, letkf_group_comm, ierr)
+    key = rank
+    call MPI_Comm_split(comm, color, key, group_comm, ierr)
 
-    if (letkf_group_comm /= MPI_COMM_NULL) then
+    if (group_comm /= MPI_COMM_NULL) then
 
-      call MPI_Comm_rank(letkf_group_comm, letkf_group_rank, ierr)
-      call MPI_Comm_size(letkf_group_comm, letkf_group_size, ierr)
+      call MPI_Comm_rank(group_comm, group_rank, ierr)
+      call MPI_Comm_size(group_comm, group_size, ierr)
 
       ! 打印分组信息
-      if (letkf_group_rank == 0) then
-        call log_notice('[组长进程] letkf_rank='//to_str(letkf_rank)// &
-                        '  letkf_group_idx='//to_str(file_idx)// &
-                        '  letkf_group_size='//to_str(letkf_group_size))
+      if (verbose .and. group_rank == 0) then
+        call log_notice('[组长进程] rank='//to_str(rank)// &
+                        '  group_idx='//to_str(file_idx)// &
+                        '  group_size='//to_str(group_size))
       end if
       !---------------------------------------------------------------------------
       ! Step 3: 分配内存
@@ -156,15 +164,15 @@ contains
       !---------------------------------------------------------------------------
       ! Step 4: 获取初值场 (组长读取，组内广播)
       !---------------------------------------------------------------------------
-      if (letkf_group_rank == 0) then
+      if (group_rank == 0) then
         ! 组长：读取二进制文件
         call get_input_filename(input_base_path, file_idx, input_filename)
-        call log_notice('[读取] 组长进程读取文件: '//trim(input_filename))
+        if (verbose) call log_notice('[读取] 组长进程读取文件: '//trim(input_filename))
         ! TODO: 单精度初值场
         open (newunit=file_unit, file=trim(input_filename), &
               status='old', access='direct', form='unformatted', iostat=ierr, recl=4*num_grids)
         if (ierr /= 0) then
-          call log_error('[错误] 无法打开文件: '//trim(input_filename))
+          if (verbose) call log_error('[错误] 无法打开文件: '//trim(input_filename))
         end if
 
         read (file_unit, rec=1) input_field
@@ -173,7 +181,7 @@ contains
 
       ! TODO: 单精度初值场
       ! 组内广播初值场
-      call MPI_Bcast(input_field, int(num_grids), MPI_REAL, 0, letkf_group_comm, ierr)
+      call MPI_Bcast(input_field, int(num_grids), MPI_REAL, 0, group_comm, ierr)
 
       !---------------------------------------------------------------------------
       ! Step 5: 准备标准差场 (从 69 维剖面扩展为 3D)
@@ -182,17 +190,16 @@ contains
 
       !---------------------------------------------------------------------------
       ! Step 6: 生成集合成员
-      !   - 组长 (letkf_group_rank=0): 直接使用原始初值场作为种子成员，不做扰动
-      !   - 组员 (letkf_group_rank>0): 调用 C 函数生成扰动成员
+      !   - 组长 (group_rank=0): 直接使用原始初值场作为种子成员，不做扰动
+      !   - 组员 (group_rank>0): 调用 C 函数生成扰动成员
       !---------------------------------------------------------------------------
-      if (letkf_group_rank == 0 .and. .not. seed_perturb) then
+      if (group_rank == 0 .and. .not. seed_perturb) then
         ! 组长：直接复制初值场作为种子成员（不做扰动）
-        call log_notice('[种子] 进程 '//to_str(letkf_rank)//' 使用原始初值场 (无扰动)')
+        call log_notice('[种子] 进程 '//to_str(rank)//' 使用原始初值场 (无扰动)')
         output_field(:) = input_field(:)
       else
-        ! 组员：调用 C 函数生成扰动成员
-        !print '(A, I6, A)', '[计算] 进程 ', letkf_rank, ' 开始生成扰动成员...'
-        ! output_field(:) = input_field(:)
+        ! 组员/带perturb组长：调用 C 函数生成扰动成员
+        call log_notice('[种子] 进程 '//to_str(rank)//' 开始生成扰动成员..')
 
         call generate_members( &
           input_field, &  ! 初值场
@@ -206,7 +213,7 @@ contains
           persistence, & ! 持续性
           amplitude, &! 振幅
           stretch, &! 伸缩因子
-          letkf_rank &  ! 使用全局 rank 作为随机种子
+          rank &  ! 使用调用方通信子内的 rank 作为随机种子
           )
       end if
 
@@ -216,19 +223,19 @@ contains
       verify_idx = 999  ! 验证第999个格点的值
       verify_value = output_field(verify_idx)
 
-      call log_notice('[验证] output['//to_str(verify_idx)//'] = '// &
+      if (verbose) call log_notice('[验证] output['//to_str(verify_idx)//'] = '// &
                       to_str(verify_value, 8))
 
       !---------------------------------------------------------------------------
       ! Step 8: (可选) 写入输出文件
       !---------------------------------------------------------------------------
       ! 取消注释以启用输出
-      ! call get_output_filename(output_base_path, letkf_rank, output_filename)
+      ! call get_output_filename(output_base_path, rank, output_filename)
       ! open(newunit=file_unit, file=trim(output_filename), &
       !      status='replace', access='stream', form='unformatted')
       ! write(file_unit) output_field
       ! close(file_unit)
-      ! print '(A, I6, A, A)', '[输出] 进程 ', letkf_rank, ' 写入文件: ', trim(output_filename)
+      ! print '(A, I6, A, A)', '[输出] 进程 ', rank, ' 写入文件: ', trim(output_filename)
 
       !---------------------------------------------------------------------------
       ! 清理资源
@@ -238,24 +245,23 @@ contains
       ! deallocate(output_field)
     else
       ! 空闲进程
-      call log_notice('[空闲] 等待结束...')
+      if (verbose) call log_notice('[空闲] 等待结束...')
     end if
 
     !---------------------------------------------------------------------------
     ! 统计时间
     !---------------------------------------------------------------------------
-    call MPI_Barrier(letkf_comm, ierr)
+    call MPI_Barrier(comm, ierr)
     end_time = MPI_Wtime()
 
-    ! 拼接所有信息到缓冲区，使用 new_line('A') 实现换行
-    msg_buffer = &
-      '================================================'//new_line('A')// &
-      ' 总运行时间: '//to_str(end_time - start_time, 8)//' 秒'//new_line('A')// &
-      ' 在线生成完成!'//new_line('A')// &
-      '================================================'
-
-    ! 一次性打印
-    call log_print_root(trim(msg_buffer))
+    if (verbose) then
+      msg_buffer = &
+        '================================================'//new_line('A')// &
+        ' 总运行时间: '//to_str(end_time - start_time, 8)//' 秒'//new_line('A')// &
+        ' 在线生成完成!'//new_line('A')// &
+        '================================================'
+      call log_print_root(trim(msg_buffer))
+    end if
 
   end subroutine generate_members_main
 
@@ -311,13 +317,28 @@ contains
   !---------------------------------------------------------------------------
   ! 生成初值文件路径
   ! 格式: base_path/20171217_336_{file_idx}.bin
+  ! base_path 可能含 C 传入的 null/乱码，只取到第一个 null 或非可打印字符为止
   !---------------------------------------------------------------------------
   subroutine get_input_filename(base_path, file_idx, filename)
     character(len=*), intent(in)  :: base_path
     integer, intent(in)           :: file_idx  ! 0-based
-    character(len=256), intent(out) :: filename
+    character(len=1024), intent(out) :: filename
+    integer :: max_base, j, path_end  ! 预留 "/20171217_336_" + I0(3位) + ".bin" = 24
 
-    write (filename, '(A, "/20171217_336_", I0, ".bin")') trim(base_path), file_idx
+    path_end = 0
+    do j = 1, min(len(base_path), 1024 - 24)
+      if (ichar(base_path(j:j)) < 32 .or. ichar(base_path(j:j)) > 126) exit  ! null 或非可打印
+      path_end = j
+    end do
+    ! 去掉尾部空格，避免调用方 1024 字符变量右侧 padding 导致路径错误
+    max_base = path_end
+    do j = path_end, 1, -1
+      if (base_path(j:j) /= ' ') then
+        max_base = j
+        exit
+      end if
+    end do
+    write (filename, '(A, "/20171217_336_", I0, ".bin")') base_path(1:max_base), file_idx
   end subroutine get_input_filename
 
   !---------------------------------------------------------------------------
@@ -327,9 +348,75 @@ contains
   subroutine get_output_filename(base_path, global_rank, filename)
     character(len=*), intent(in)  :: base_path
     integer, intent(in)           :: global_rank
-    character(len=256), intent(out) :: filename
+    character(len=1024), intent(out) :: filename
+    integer :: max_base, j, path_end  ! 预留 "/member_" + I0(6位) + ".bin" = 18
 
-    write (filename, '(A, "/member_", I0, ".bin")') trim(base_path), global_rank
+    path_end = 0
+    do j = 1, min(len(base_path), 1024 - 18)
+      if (ichar(base_path(j:j)) < 32 .or. ichar(base_path(j:j)) > 126) exit
+      path_end = j
+    end do
+    max_base = path_end
+    do j = path_end, 1, -1
+      if (base_path(j:j) /= ' ') then
+        max_base = j
+        exit
+      end if
+    end do
+    write (filename, '(A, "/member_", I0, ".bin")') base_path(1:max_base), global_rank
   end subroutine get_output_filename
+
+  !---------------------------------------------------------------------------
+  ! BIND(C) 包装：供 Python (ctypes) 直接调用 Fortran generate_members_main
+  ! 与 generate_members_main 参数一致，数组用 C 指针传入
+  !---------------------------------------------------------------------------
+  subroutine generate_members_main_c( &
+      required_num_members, num_members_files, input_base_path_c, path_len, &
+      octaves, persistence, amplitude, stretch, &
+      perlin_member_counts_c, num_members_files_dim, &
+      perlin_std_profile_c, num_lev_vars_dim, &
+      num_lon, num_lat, num_lev_vars, num_grids, &
+      comm_f, seed_perturb_c, output_field_c, log_verbose_c) bind(C, name="generate_members_main_c")
+    use, intrinsic :: iso_c_binding
+    integer(c_int), value :: required_num_members, num_members_files
+    character(kind=c_char), intent(in) :: input_base_path_c(*)
+    integer(c_int), value :: path_len
+    integer(c_int), value :: octaves
+    real(c_float), value :: persistence, amplitude, stretch
+    type(c_ptr), value :: perlin_member_counts_c
+    integer(c_int), value :: num_members_files_dim
+    type(c_ptr), value :: perlin_std_profile_c
+    integer(c_int), value :: num_lev_vars_dim
+    integer(c_int), value :: num_lon, num_lat, num_lev_vars, num_grids
+    integer(c_int), value :: comm_f
+    integer(c_int), value :: seed_perturb_c  ! 1=启用 seed 扰动, 0=不启用（Python 用）
+    type(c_ptr), value :: output_field_c
+    integer(c_int), value :: log_verbose_c  ! 1=打印, 0=不打印（Python 用）
+
+    character(len=1024) :: input_base_path
+    integer(c_int), pointer :: perlin_member_counts_f(:)
+    real(c_float), pointer :: perlin_std_profile_f(:)
+    real(c_float), pointer :: output_field_f(:)
+    integer :: i, ncopy
+
+    ! C 字符串 -> Fortran 字符串：遇 null 或 path_len 即停，避免路径中混入乱码
+    input_base_path = ' '
+    ncopy = min(max(0, path_len), 1024)
+    do i = 1, ncopy
+      if (input_base_path_c(i) == c_null_char) exit
+      input_base_path(i:i) = input_base_path_c(i)
+    end do
+    if (i <= 1024) input_base_path(i:1024) = ' '
+
+    call c_f_pointer(perlin_member_counts_c, perlin_member_counts_f, [num_members_files_dim])
+    call c_f_pointer(perlin_std_profile_c, perlin_std_profile_f, [num_lev_vars_dim])
+    call c_f_pointer(output_field_c, output_field_f, [num_grids])
+
+    call generate_members_main(required_num_members, num_members_files, trim(input_base_path), &
+                               octaves, persistence, amplitude, stretch, &
+                               perlin_member_counts_f, perlin_std_profile_f, &
+                               num_lon, num_lat, num_lev_vars, num_grids, &
+                               comm_f, (seed_perturb_c /= 0), output_field_f, log_verbose=(log_verbose_c /= 0))
+  end subroutine generate_members_main_c
 
 end module perlin_ensemble
