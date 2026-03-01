@@ -3,11 +3,11 @@
     redis_address = '172.16.149.1:6401,172.16.149.1:6402'
     atm_mpas_sceneid = 'e1801'
     ![online version]
-    !init_root_path = '/online1/thdida_group/share/ec153/member_test'
-    !online_perlin_enabled = .true.
+    init_root_path = '/online1/thdida_group/share/ec153/member_test'
+    online_perlin_enabled = .true.
     ![offline version]
-    init_root_path = '/online1/thdida_group/thdida/zzz/ec_member/25/1/exp1_0.bin'
-    online_perlin_enabled = .false.
+    !init_root_path = '/online1/thdida_group/thdida/zzz/ec_member/25/1/exp1_0.bin'
+    !online_perlin_enabled = .false.
     init_from_nn = .true.   ! 若为 .false.，则 LETKF 进程数须大于等于 NN 进程数
     obs_root_path = '/home/thdida_group/thdida/data/share_data/jiaqilong/bin/'
     checkpoint_path = '/online1/thdida_group/share/dida26_checkpoint'
@@ -147,6 +147,8 @@
     persistence = 0.5
     amplitude = 0.2
     stretch = 1.0
+    ! 种子场(组长)是否需要扰动
+    perlin_seed_perturb = .false.
     ! 待扰动的集合成员文件数(暂时只支持153)
     num_members_files = 153
     ! perlin扰动成员数量(长度等于num_members_files)

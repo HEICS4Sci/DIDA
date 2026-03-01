@@ -32,7 +32,7 @@ module nn_coupler
   use coupler_config
   use pro_info
   use da_namelist_mod, only: octaves, persistence, amplitude, stretch, perlin_std_profile, &
-                            num_members_files, perlin_member_counts, parse_namelist
+                            num_members_files, perlin_member_counts, perlin_seed_perturb, parse_namelist
   use perlin_ensemble
   !use redis_mod
   use string
@@ -244,7 +244,7 @@ contains
                                        octaves, persistence, amplitude, stretch, &
                                        perlin_member_counts, perlin_std_profile, &
                                        num_lon, num_lat, dnn_max, num_grids, &
-                                       MPI_NN_GROUP, perlin_out_1d, .true.)
+                                       MPI_NN_GROUP, perlin_seed_perturb, perlin_out_1d, .true.)
           end block
           ! 每进程只负责一个场，直接将 perlin_out_1d 拷入本进程的 4D 缓冲 (im=1)
           do iz = 1, dnn_max

@@ -17,8 +17,13 @@ from typing import Optional
 
 import numpy as np
 
+# 由 initial_members(..., python_verbose=...) 传入，与 fengwu.PYTHON_VERBOSE 一致；False 时 _tprint 不输出
+_python_verbose = True
+
 
 def _tprint(msg: str, *, flush: bool = True) -> None:
+    if not _python_verbose:
+        return
     ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S.%f")
     print(f"[{ts}] [nn_init_members] {msg}", flush=flush)
 
@@ -94,6 +99,7 @@ def _initial_members_online_perlin(env, lib_path: Optional[str] = None) -> np.nd
         ctypes.c_int,
         ctypes.c_int,
         ctypes.c_int,
+        ctypes.c_int,  # seed_perturb: 0=不扰动, 1=启用 seed 扰动
         np.ctypeslib.ndpointer(dtype=np.float32, ndim=1, flags="C_CONTIGUOUS"),
         ctypes.c_int,  # log_verbose: 0=不打印(Python用), 1=打印
     ]
@@ -116,8 +122,9 @@ def _initial_members_online_perlin(env, lib_path: Optional[str] = None) -> np.nd
         env.lev_num,
         num_grids,
         env.new_comm.py2f(),
+        1 if getattr(env, "perlin_seed_perturb", False) else 0,  # seed_perturb
         output,
-        1,  # log_verbose=0 不打印
+        0,  # log_verbose=0 不打印
     )
     return output.astype(np.float64).reshape(1, env.lev_num, env.lat_num, env.lon_num)
 
@@ -151,16 +158,21 @@ def _initial_members_offline(env) -> np.ndarray:
     return data.astype(np.float64)
 
 
-def initial_members(env, send_router, send_vec, lib_path: Optional[str] = None) -> None:
+def initial_members(
+    env, send_router, send_vec, lib_path: Optional[str] = None, python_verbose: bool = True
+) -> None:
     """
     初值阶段：init_from_nn 为 True 时由本进程提供初值（在线 Perlin 或离线读），
     填充 send_vec 并发送（对应 Fortran 的 nn_send_to_letkf(9002)）。
     仅在有成员的 rank 上执行（group_rank % gather_cyc == 0 且 inf_mem > 0）。
+    python_verbose：是否打印，由调用方传入（如 fengwu.PYTHON_VERBOSE），不读 namelist。
     报错时调用 MPI_Abort 终止所有进程。
     """
     import mpi4py.MPI as MPI
     from python_mct.PyTransfer import PyMCTSend
 
+    global _python_verbose
+    _python_verbose = python_verbose
     if not env.init_from_nn:
         return
     if env.group_rank % env.gather_cyc != 0 or env.inf_mem <= 0:

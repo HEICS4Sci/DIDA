@@ -20,8 +20,7 @@ contains
                                    octaves, persistence, amplitude, stretch, &
                                    perlin_member_counts, perlin_std_profile, &
                                    num_lon, num_lat, num_lev_vars, num_grids, &
-                                   comm, &
-                                   output_field, log_verbose)
+                                   comm, seed_perturb, output_field, log_verbose)
     !---------------------------------------------------------------------------
     ! 变量声明
     !---------------------------------------------------------------------------
@@ -37,6 +36,7 @@ contains
     real(c_float), dimension(num_lev_vars), intent(in) :: perlin_std_profile
     ! 调用方 MPI 通信子 (如 LETKF 或 NN 的通信子)
     integer, intent(in) :: comm
+    logical, intent(in) :: seed_perturb
     real(c_float), intent(out):: output_field(num_grids)   ! 输出场 [num_lev_vars * num_lat * num_lon]
     ! 是否打印日志，默认 .true.；Python 调用时传 .false. 关闭
     logical, intent(in), optional :: log_verbose
@@ -193,14 +193,13 @@ contains
       !   - 组长 (group_rank=0): 直接使用原始初值场作为种子成员，不做扰动
       !   - 组员 (group_rank>0): 调用 C 函数生成扰动成员
       !---------------------------------------------------------------------------
-      if (group_rank == 0) then
+      if (group_rank == 0 .and. .not. seed_perturb) then
         ! 组长：直接复制初值场作为种子成员（不做扰动）
-        !print '(A, I6, A)', '[种子] 进程 ', rank, ' 使用原始初值场 (无扰动)'
+        call log_notice('[种子] 进程 '//to_str(rank)//' 使用原始初值场 (无扰动)')
         output_field(:) = input_field(:)
       else
-        ! 组员：调用 C 函数生成扰动成员
-        !print '(A, I6, A)', '[计算] 进程 ', rank, ' 开始生成扰动成员...'
-        ! output_field(:) = input_field(:)
+        ! 组员/带perturb组长：调用 C 函数生成扰动成员
+        call log_notice('[种子] 进程 '//to_str(rank)//' 开始生成扰动成员..')
 
         call generate_members( &
           input_field, &  ! 初值场
@@ -377,7 +376,7 @@ contains
       perlin_member_counts_c, num_members_files_dim, &
       perlin_std_profile_c, num_lev_vars_dim, &
       num_lon, num_lat, num_lev_vars, num_grids, &
-      comm_f, output_field_c, log_verbose_c) bind(C, name="generate_members_main_c")
+      comm_f, seed_perturb_c, output_field_c, log_verbose_c) bind(C, name="generate_members_main_c")
     use, intrinsic :: iso_c_binding
     integer(c_int), value :: required_num_members, num_members_files
     character(kind=c_char), intent(in) :: input_base_path_c(*)
@@ -390,6 +389,7 @@ contains
     integer(c_int), value :: num_lev_vars_dim
     integer(c_int), value :: num_lon, num_lat, num_lev_vars, num_grids
     integer(c_int), value :: comm_f
+    integer(c_int), value :: seed_perturb_c  ! 1=启用 seed 扰动, 0=不启用（Python 用）
     type(c_ptr), value :: output_field_c
     integer(c_int), value :: log_verbose_c  ! 1=打印, 0=不打印（Python 用）
 
@@ -416,7 +416,7 @@ contains
                                octaves, persistence, amplitude, stretch, &
                                perlin_member_counts_f, perlin_std_profile_f, &
                                num_lon, num_lat, num_lev_vars, num_grids, &
-                               comm_f, output_field_f, log_verbose=(log_verbose_c /= 0))
+                               comm_f, (seed_perturb_c /= 0), output_field_f, log_verbose=(log_verbose_c /= 0))
   end subroutine generate_members_main_c
 
 end module perlin_ensemble

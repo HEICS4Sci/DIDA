@@ -143,6 +143,8 @@
     persistence = 0.5
     amplitude = 0.2
     stretch = 1.0
+    ! 种子场(组长)是否需要扰动
+    perlin_seed_perturb = .false.
     ! 待扰动的集合成员文件数(暂时只支持153)
     num_members_files = 153
     ! perlin扰动成员数量(长度等于num_members_files)

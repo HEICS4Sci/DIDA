@@ -36,7 +36,8 @@ module da_coupler
   !use redis_mod
   use da_output_mod
   use da_namelist_mod, only: obs_stat_interval_lon, obs_stat_interval_lat, &
-                             obs_stat_interval_vertical, da_halo, onepoint_x, onepoint_y, onepoint_z
+                             obs_stat_interval_vertical, da_halo, onepoint_x, onepoint_y, onepoint_z, &
+                             perlin_seed_perturb
   use string
   use splitchar
   use var_info_mod
@@ -607,7 +608,7 @@ subroutine init_da_coupler(MPI_DA_GROUP)
                                        octaves, persistence, amplitude, stretch, &
                                        perlin_member_counts, perlin_std_profile, &
                                        num_lon, num_lat, dnn_max, num_grids, &
-                                       MPI_DA_GROUP, perlin_data, .true.)
+                                       MPI_DA_GROUP, perlin_seed_perturb, perlin_data, .true.)
             call GPTLstop("generate_members_main")
           end block
           if (nc_mem > 0) then

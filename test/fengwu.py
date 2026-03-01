@@ -22,7 +22,14 @@ import gc
 import time
 
 
+# 静态控制：改为 True 可开启所有 tprint 打印，不读 namelist
+PYTHON_VERBOSE = False
+_python_verbose = PYTHON_VERBOSE
+
+
 def tprint(msg, *, flush=True):
+    if not _python_verbose:
+        return
     ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S.%f")
     print(f"[{ts}] {msg}", flush=flush)
 
@@ -136,6 +143,7 @@ def load_namelist_params(namelist_path: str):
     amplitude = float(np_.get("amplitude", 0.2))
     stretch = float(np_.get("stretch", 1.0))
     num_members_files = int(np_.get("num_members_files", 153))
+    perlin_seed_perturb = bool(np_.get("perlin_seed_perturb", False))
     perlin_member_counts = _expand_perlin_member_counts(
         np_.get("perlin_member_counts"), num_members_files
     )
@@ -172,6 +180,7 @@ def load_namelist_params(namelist_path: str):
         "amplitude": amplitude,
         "stretch": stretch,
         "num_members_files": num_members_files,
+        "perlin_seed_perturb": perlin_seed_perturb,
         "perlin_member_counts": perlin_member_counts,
         "perlin_std_profile": perlin_std_profile,
     }
@@ -265,6 +274,7 @@ def init_env():
         amplitude=nlp["amplitude"],
         stretch=nlp["stretch"],
         num_members_files=nlp["num_members_files"],
+        perlin_seed_perturb=nlp["perlin_seed_perturb"],
         perlin_member_counts=nlp["perlin_member_counts"],
         perlin_std_profile=nlp["perlin_std_profile"],
     )
@@ -491,7 +501,7 @@ def main():
             if os.path.isfile(_lib):
                 perlin_lib_path = os.path.abspath(_lib)
                 break
-    initial_members(env, send_router, send_vec, lib_path=perlin_lib_path)
+    initial_members(env, send_router, send_vec, lib_path=perlin_lib_path, python_verbose=PYTHON_VERBOSE)
     for x in range(env.num_cycles):
         run(
             env,
