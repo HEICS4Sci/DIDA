@@ -599,13 +599,17 @@ subroutine init_da_coupler(MPI_DA_GROUP)
       else
         if (online_perlin_enabled) then
           call log_print_root("letkf_initial_members: using online Perlin")
-          call GPTLstart("generate_members_main")
-          call generate_members_main(mem_num, num_members_files, init_root_path, &
-                                     octaves, persistence, amplitude, stretch, &
-                                     perlin_member_counts, perlin_std_profile, &
-                                     num_lon, num_lat, dnn_max, num_grids, &
-                                     MPI_DA_GROUP, perlin_data)
-          call GPTLstop("generate_members_main")
+          block
+            character(len=1024) :: perlin_init_path
+            perlin_init_path = trim(init_root_path)
+            call GPTLstart("generate_members_main")
+            call generate_members_main(mem_num, num_members_files, perlin_init_path, &
+                                       octaves, persistence, amplitude, stretch, &
+                                       perlin_member_counts, perlin_std_profile, &
+                                       num_lon, num_lat, dnn_max, num_grids, &
+                                       MPI_DA_GROUP, perlin_data, .true.)
+            call GPTLstop("generate_members_main")
+          end block
           if (nc_mem > 0) then
             debug_int = 0
             do iz = 1, dnn_max

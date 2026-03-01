@@ -31,7 +31,7 @@ if __name__ == "__main__":
     base_root = "/home/share/zhouyongxiao/DIDA/test/"
     base_root = "/home/thdida_group/zhouyx/data/DIDA/test/"
     cases = ["20260227"]
-    cases = ["L1-100km-cfengwu-initnn"]
+    cases = ["1"]
     for case in cases:
         obsstat_end_time = "2018,01,01,06,00"
         use_nc = 0  # binary files

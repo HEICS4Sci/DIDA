@@ -237,11 +237,15 @@ contains
           call log_notice_root("nn_initial_members: NN side online Perlin, then send to LETKF")
           num_grids = dnn_max*num_lon*num_lat
           allocate (perlin_out_1d(num_grids))
-          call generate_members_main(svr_ensemble, num_members_files, init_root_path, &
-                                     octaves, persistence, amplitude, stretch, &
-                                     perlin_member_counts, perlin_std_profile, &
-                                     num_lon, num_lat, dnn_max, num_grids, &
-                                     MPI_NN_GROUP, perlin_out_1d)
+          block
+            character(len=1024) :: perlin_init_path
+            perlin_init_path = trim(init_root_path)
+            call generate_members_main(svr_ensemble, num_members_files, perlin_init_path, &
+                                       octaves, persistence, amplitude, stretch, &
+                                       perlin_member_counts, perlin_std_profile, &
+                                       num_lon, num_lat, dnn_max, num_grids, &
+                                       MPI_NN_GROUP, perlin_out_1d, .true.)
+          end block
           ! 每进程只负责一个场，直接将 perlin_out_1d 拷入本进程的 4D 缓冲 (im=1)
           do iz = 1, dnn_max
             do iy = 1, local_nlat

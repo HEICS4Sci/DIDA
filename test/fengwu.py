@@ -17,6 +17,7 @@ from python_mct.PySegmentMap import MapInit
 from python_mct.PyRouter import RouterInit
 from python_mct.PyAttrVect import AttrVectInit
 from python_mct.PyTransfer import PyMCTRecv, PyMCTSend
+from init_members import initial_members
 import gc
 import time
 
@@ -88,21 +89,61 @@ def _parse_f90_date(v):
     return datetime(y, mo, d, h, mi)
 
 
+def _parse_f90_bool(v, default=False):
+    """解析 Fortran .true./.false. 或布尔。"""
+    if v is None:
+        return default
+    if isinstance(v, bool):
+        return v
+    if isinstance(v, str):
+        return v.lower().strip() in (".true.", "true", "1")
+    return bool(v)
+
+
+def _expand_perlin_member_counts(raw, num_members_files=153):
+    """将 perlin_member_counts 转为长度为 num_members_files 的列表。f90nml 可能已展开。"""
+    if raw is None:
+        return [1] * num_members_files
+    if hasattr(raw, "__iter__") and not isinstance(raw, str):
+        arr = list(raw)[:num_members_files]
+        while len(arr) < num_members_files:
+            arr.append(0)
+        return arr
+    return [int(raw)] * num_members_files
+
+
 def load_namelist_params(namelist_path: str):
-    """用 f90nml 读取 namelist，提取 Python 侧所需参数。"""
+    """用 f90nml 读取 namelist，提取 Python 侧所需参数（含 namelist_total 与 namelist_perlin）。"""
     nml = f90nml.read(namelist_path)
     nt = nml.get("namelist_total", {})
     total_num = int(nt.get("atm_ensemble_total", 16))
+    svr_ensemble = int(nt.get("svr_ensemble", total_num))
     da_stride = int(nt.get("da_stride", 16))
     bias_rank = da_stride  # AI 进程从 DA 进程数之后开始
     num_lat = int(nt.get("num_lat", 721))
     num_lon = int(nt.get("num_lon", 1440))
-    online_perlin_enabled = nt.get("online_perlin_enabled", False)
-    if isinstance(online_perlin_enabled, str):
-        online_perlin_enabled = online_perlin_enabled.lower() in (".true.", "true", "1")
+    num_lev = int(nt.get("num_lev", 69))
+    online_perlin_enabled = _parse_f90_bool(nt.get("online_perlin_enabled"), False)
+    init_from_nn = _parse_f90_bool(nt.get("init_from_nn"), False)
     init_root_path = nt.get("init_root_path", "") or ""
     if isinstance(init_root_path, str):
         init_root_path = init_root_path.strip().strip("'\"")
+
+    # namelist_perlin
+    np_ = nml.get("namelist_perlin", {})
+    octaves = int(np_.get("octaves", 3))
+    persistence = float(np_.get("persistence", 0.5))
+    amplitude = float(np_.get("amplitude", 0.2))
+    stretch = float(np_.get("stretch", 1.0))
+    num_members_files = int(np_.get("num_members_files", 153))
+    perlin_member_counts = _expand_perlin_member_counts(
+        np_.get("perlin_member_counts"), num_members_files
+    )
+    _std = np_.get("perlin_std_profile")
+    if _std is not None and hasattr(_std, "__iter__") and not isinstance(_std, str):
+        perlin_std_profile = np.array(list(_std), dtype=np.float32)
+    else:
+        perlin_std_profile = np.zeros(69, dtype=np.float32)  # 默认 69 层
 
     # 同化周期数：每 6 小时一周期
     da_start = nt.get("da_start_time")
@@ -117,12 +158,22 @@ def load_namelist_params(namelist_path: str):
 
     return {
         "total_num": total_num,
+        "svr_ensemble": svr_ensemble,
         "bias_rank": bias_rank,
         "num_cycles": num_cycles,
         "num_lat": num_lat,
         "num_lon": num_lon,
+        "num_lev": num_lev,
         "online_perlin_enabled": online_perlin_enabled,
+        "init_from_nn": init_from_nn,
         "init_root_path": init_root_path,
+        "octaves": octaves,
+        "persistence": persistence,
+        "amplitude": amplitude,
+        "stretch": stretch,
+        "num_members_files": num_members_files,
+        "perlin_member_counts": perlin_member_counts,
+        "perlin_std_profile": perlin_std_profile,
     }
 
 
@@ -147,7 +198,8 @@ def init_env():
     tprint(
         f"[Fengwu] namelist loaded: path={args.namelist}, resolution={resolution_name}, "
         f"total_num={nlp['total_num']}, num_cycles={nlp['num_cycles']}, bias_rank={nlp['bias_rank']}, "
-        f"grid={nlp['num_lat']}x{nlp['num_lon']}",
+        f"grid={nlp['num_lat']}x{nlp['num_lon']}, init_from_nn={nlp['init_from_nn']}, "
+        f"online_perlin_enabled={nlp['online_perlin_enabled']}",
         flush=True,
     )
     if resolution_name == "25km":
@@ -203,6 +255,18 @@ def init_env():
         group_rank=group_rank,
         gather_cyc=gather_cyc,
         inf_mem=inf_mem,
+        init_from_nn=nlp["init_from_nn"],
+        online_perlin_enabled=nlp["online_perlin_enabled"],
+        init_root_path=nlp["init_root_path"],
+        svr_ensemble=nlp["svr_ensemble"],
+        num_lev=nlp["num_lev"],
+        octaves=nlp["octaves"],
+        persistence=nlp["persistence"],
+        amplitude=nlp["amplitude"],
+        stretch=nlp["stretch"],
+        num_members_files=nlp["num_members_files"],
+        perlin_member_counts=nlp["perlin_member_counts"],
+        perlin_std_profile=nlp["perlin_std_profile"],
     )
 
 
@@ -410,6 +474,24 @@ def main():
     )
     recv_router, recv_vec, send_router, send_vec = mct_init(env)
     model, mean, std = model_init(env)
+    # 初值阶段：init_from_nn 时由本侧提供初值（在线 Perlin 或离线读），发送 9002
+    # 从 test/ 或 test/xx/ 向上查找 build/DA/perlin/libperlin.so 或 build/libperlin.so，传入供 init_members 加载
+    _script_dir = os.path.dirname(os.path.abspath(__file__))
+    perlin_lib_path = None
+    for _up in ["", "..", "../..", "../../.."]:
+        _root = os.path.normpath(os.path.join(_script_dir, _up))
+        _lib = os.path.join(_root, "build", "DA", "perlin", "libperlin.so")
+        if os.path.isfile(_lib):
+            perlin_lib_path = os.path.abspath(_lib)
+            break
+    if perlin_lib_path is None:
+        for _up in ["", "..", "../..", "../../.."]:
+            _root = os.path.normpath(os.path.join(_script_dir, _up))
+            _lib = os.path.join(_root, "build", "libperlin.so")
+            if os.path.isfile(_lib):
+                perlin_lib_path = os.path.abspath(_lib)
+                break
+    initial_members(env, send_router, send_vec, lib_path=perlin_lib_path)
     for x in range(env.num_cycles):
         run(
             env,

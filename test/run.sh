@@ -63,6 +63,7 @@ if (( $# == 2)); then
   py_script=fengwu.py
   submit_script=./submit/$DIDA_PLATFORM.sh
   cp $py_script $work_dir/
+  cp init_members.py $work_dir/
   cp $submit_script $work_dir/
   cd $work_dir
 
