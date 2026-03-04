@@ -60,7 +60,7 @@ if (( $# == 2)); then
   echo "[INFO] num_proc_ai = $num_proc_ai, num_proc_da = $num_proc_da, num_proc = $num_proc"
   echo "[INFO] ai_use_python = $ai_use_python, ai_share_process = $ai_share_process"
 
-  py_script=fengwu.py
+  py_script=ai_models.py
   submit_script=./submit/$DIDA_PLATFORM.sh
   cp $py_script $work_dir/
   cp init_members.py $work_dir/

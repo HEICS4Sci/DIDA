@@ -66,6 +66,7 @@ module coupler_config
   ! 初值由 NN 侧提供：.true. 时 DA 不做 Perlin/离线读，只收 9002；NN 侧在线生成或离线读后发 9002
   ! 若为 .false.，则 LETKF 进程数须大于等于 NN 进程数
   logical :: init_from_nn = .false.
+  character(256) :: forcing_path
   character(256) :: obs_root_path
   integer :: num_lon
   integer :: num_lat
@@ -99,6 +100,8 @@ module coupler_config
   integer :: da_mode
   logical :: ai_use_python
   logical :: ai_share_process
+  integer :: ai_num_lev
+  character(256) :: ai_model_name
   ! FengWu: enable/disable all FengWu API calls (init/run/normalization/finalize)
   logical :: cfengwu_enabled = .false.
   ! FengWu: config/checkpoint/mean/std (EXPTEST_ROOT=/online1/thdida_group/share/exptest; 25km=1440x721, 100km=128x256)
@@ -128,6 +131,7 @@ module coupler_config
     init_root_path        , &
     online_perlin_enabled , &
     init_from_nn          , &
+    forcing_path         , &
     obs_root_path        , &
     checkpoint_enabled         , &
     checkpoint_freq       , &
@@ -160,6 +164,8 @@ module coupler_config
     da_mode               , &
     ai_use_python         , &
     ai_share_process      , &
+    ai_model_name         , &
+    ai_num_lev            , &
     cfengwu_enabled        , &
     fengwu_config_file    , &
     fengwu_checkpoint_path, &

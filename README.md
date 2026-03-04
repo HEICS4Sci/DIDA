@@ -18,6 +18,11 @@
 1. x86平台模型参数：运行python版前，请将~/share/exptest/路径软链接到test/exptest
 ln -s ~/share/exptest test/exptest
 
+### Python Fuxi
+1. x86平台模型参数：运行python版前，请将路径软链接到test/fuxi_bell
+ln -s /home/thdida_group/xw_wangcy/data/wcy/fuxi_bell test/fuxi_bell
+sh run.sh fuxi namelists/namelist_online_fuxi.input
+
 ### Run
 1. 加载环境变量 source xx.souceme
 2. 进入执行目录 cd test
