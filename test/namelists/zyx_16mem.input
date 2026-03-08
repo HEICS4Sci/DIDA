@@ -6,6 +6,7 @@
     online_perlin_enabled = .true.
     init_from_nn = .true.   ! 若为 .false.，则 LETKF 进程数须大于等于 NN 进程数
     obs_root_path = '/home/thdida_group/thdida/data/share_data/jiaqilong/bin/'
+    forcing_path  = '/online1/thdida_group/share/fuxi_bell/test_data/forcing/d2m/'  ! Fuxi 需要海温强迫，不参与同化
     checkpoint_path = '/online1/thdida_group/share/dida26_checkpoint'
     checkpoint_enabled = .false.
     checkpoint_freq = 2
@@ -33,6 +34,8 @@
     da_mode = 0
     ai_use_python             = .true.
     ai_share_process          = .false.
+    ai_model_name             = "Fengwu" ! 支持 "Fuxi" or "Fengwu"
+    ai_num_lev                = 69 ! Fuxi 70 ;  Fengwu 69
     cfengwu_enabled            = .false.
     fengwu_config_file       = "/online1/thdida_group/share/exptest/fengwu-lite/configs/model_1440x721.yaml"
     fengwu_checkpoint_path   = "/online1/thdida_group/share/exptest/fengwu-lite/configs/weights_128x256_22.bin"

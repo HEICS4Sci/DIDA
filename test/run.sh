@@ -72,7 +72,7 @@ if (( $# == 2)); then
   export namelist_path="namelists.input"
 
   if [[ "$DIDA_PLATFORM" == "x86" ]]; then
-    export OMP_NUM_THREADS=4
+    export OMP_NUM_THREADS=8
     ntasks_per_node=`expr 64 / $OMP_NUM_THREADS`
     mo_num=`expr $num_proc % $ntasks_per_node`
     if [ $mo_num -gt "0" ]; then

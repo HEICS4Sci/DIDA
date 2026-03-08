@@ -166,7 +166,7 @@ module coupler_config
     ai_share_process      , &
     ai_model_name         , &
     ai_num_lev            , &
-    cfengwu_enabled        , &
+    cfengwu_enabled       , &
     fengwu_config_file    , &
     fengwu_checkpoint_path, &
     fengwu_mean_file      , &
