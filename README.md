@@ -17,6 +17,7 @@
 ### Python Fengwu
 1. x86平台模型参数：运行python版前，请将~/share/exptest/路径软链接到test/exptest
 ln -s ~/share/exptest test/exptest
+ln -s ~/share/fuxi_bell test/fuxi_bell
 
 ### Python Fuxi
 1. x86平台模型参数：运行python版前，请将路径软链接到test/fuxi_bell

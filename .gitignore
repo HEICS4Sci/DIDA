@@ -11,4 +11,4 @@ test/*
 !test/*.py
 !test/*.input
 !test/*.sh
-!test/fengwu_test
+!test/ai_models_test

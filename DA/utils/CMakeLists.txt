@@ -54,8 +54,8 @@ else()
   set(letkf_core_file
     ../LETKF/src/check_nan_mod.F90
     ../LETKF/src/letkf_core.F90
-    ../LETKF/src/letkf_core_batch.F90
-    ../LETKF/src/letkf_core_mpal.F90
+    #../LETKF/src/letkf_core_batch.F90
+    #../LETKF/src/letkf_core_mpal.F90
   )
   set(letkf_files
     ../LETKF/src/check_nan_mod.F90

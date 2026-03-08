@@ -1,0 +1,398 @@
+[0] MPI startup(): Intel(R) MPI Library, Version 2021.13  Build 20240515 (id: df72937)
+[0] MPI startup(): Copyright (C) 2003-2024 Intel Corporation.  All rights reserved.
+[0] MPI startup(): library kind: release
+[0] MPI startup(): libfabric version: 1.20.1-impi
+[0] MPI startup(): libfabric provider: mlx
+[0] MPI startup(): File "/apps/support/intel_spr_rocky8.9/oneapi/2024.2.0/mpi/2021.13/opt/mpi/etc/tuning_spr_shm-ofi_mlx_100_x1.dat" not found
+[0] MPI startup(): File "/apps/support/intel_spr_rocky8.9/oneapi/2024.2.0/mpi/2021.13/opt/mpi/etc/tuning_spr_shm-ofi_mlx_100.dat" not found
+[0] MPI startup(): File "/apps/support/intel_spr_rocky8.9/oneapi/2024.2.0/mpi/2021.13/opt/mpi/etc/tuning_spr_shm-ofi_mlx.dat" not found
+[0] MPI startup(): Load tuning file: "/apps/support/intel_spr_rocky8.9/oneapi/2024.2.0/mpi/2021.13/opt/mpi/etc/tuning_spr_shm-ofi.dat"
+[0] MPI startup(): Number of NICs:  1 
+[0] MPI startup(): ===== NIC pinning on qhcn066 =====
+[0] MPI startup(): Rank    Thread id  Pin nic
+[0] MPI startup(): 0       0          mlx
+[0] MPI startup(): 1       0          mlx
+[0] MPI startup(): 2       0          mlx
+[0] MPI startup(): 3       0          mlx
+[0] MPI startup(): 4       0          mlx
+[0] MPI startup(): 5       0          mlx
+[0] MPI startup(): 6       0          mlx
+[0] MPI startup(): 7       0          mlx
+[0] MPI startup(): 8       0          mlx
+[0] MPI startup(): 9       0          mlx
+[0] MPI startup(): 10      0          mlx
+[0] MPI startup(): 11      0          mlx
+[0] MPI startup(): 12      0          mlx
+[0] MPI startup(): 13      0          mlx
+[0] MPI startup(): 14      0          mlx
+[0] MPI startup(): 15      0          mlx
+[0] MPI startup(): ===== CPU pinning =====
+[0] MPI startup(): Rank    Pid      Node name  Pin cpu
+[0] MPI startup(): 0       878521   qhcn066    {16,17,18,19}
+[0] MPI startup(): 1       878522   qhcn066    {20,21,22,23}
+[0] MPI startup(): 2       878523   qhcn066    {0,1,2,3}
+[0] MPI startup(): 3       878524   qhcn066    {4,5,6,7}
+[0] MPI startup(): 4       878525   qhcn066    {8,9,10,11}
+[0] MPI startup(): 5       878526   qhcn066    {12,13,14,15}
+[0] MPI startup(): 6       878527   qhcn066    {24,25,26,27}
+[0] MPI startup(): 7       878528   qhcn066    {28,29,30,31}
+[0] MPI startup(): 8       878529   qhcn066    {32,33,34,35}
+[0] MPI startup(): 9       878530   qhcn066    {36,37,38,39}
+[0] MPI startup(): 10      878531   qhcn066    {40,41,42,43}
+[0] MPI startup(): 11      878532   qhcn066    {44,45,46,47}
+[0] MPI startup(): 12      878533   qhcn066    {48,49,50,51}
+[0] MPI startup(): 13      878534   qhcn066    {52,53,54,55}
+[0] MPI startup(): 14      878535   qhcn066    {56,57,58,59}
+[0] MPI startup(): 15      878536   qhcn066    {60,61,62,63}
+[0] MPI startup(): I_MPI_ROOT=/apps/support/intel_spr_rocky8.9/oneapi/2024.2.0/mpi/2021.13
+[0] MPI startup(): I_MPI_MPIRUN=mpirun
+[0] MPI startup(): I_MPI_BIND_WIN_ALLOCATE=localalloc
+[0] MPI startup(): I_MPI_HYDRA_TOPOLIB=hwloc
+[0] MPI startup(): I_MPI_HYDRA_BOOTSTRAP=slurm
+[0] MPI startup(): I_MPI_RETURN_WIN_MEM_NUMA=2
+[0] MPI startup(): I_MPI_PIN_DOMAIN=omp:compact
+[0] MPI startup(): I_MPI_INTERNAL_MEM_POLICY=default
+[0] MPI startup(): I_MPI_DEBUG=5
+[2026-03-08 22:25:43.704695] torch_version=2.9.0+cu128
+[2026-03-08 22:25:43.704775] torch_threads=4
+[2026-03-08 22:25:43.704785] model=fuxi, resolution=9km, grid=1801x3600
+[2026-03-08 22:25:43.704792] use_mpi=True
+[2026-03-08 22:26:01.172307] loading Fuxi model...
+[2026-03-08 22:26:01.172263] loading Fuxi model...
+[2026-03-08 22:26:01.172372] loading Fuxi model...
+[2026-03-08 22:26:01.172360] loading Fuxi model...
+[2026-03-08 22:26:01.172356] loading Fuxi model...
+[2026-03-08 22:26:01.172366] loading Fuxi model...
+[2026-03-08 22:26:01.172355] loading Fuxi model...
+[2026-03-08 22:26:01.172359] loading Fuxi model...
+[2026-03-08 22:26:01.172356] loading Fuxi model...
+[2026-03-08 22:26:01.172366] loading Fuxi model...
+[2026-03-08 22:26:01.172364] loading Fuxi model...
+[2026-03-08 22:26:01.172368] loading Fuxi model...
+[2026-03-08 22:26:01.172357] loading Fuxi model...
+[2026-03-08 22:26:01.172370] loading Fuxi model...
+[2026-03-08 22:26:01.172367] loading Fuxi model...
+[2026-03-08 22:26:01.172368] loading Fuxi model...
+[info] Loaded checkpoint: /online1/thdida_group/zhouyx/DIDA/test/fuxi_bell/model/bell_ft.pt
+[info] Loaded checkpoint: /online1/thdida_group/zhouyx/DIDA/test/fuxi_bell/model/bell_ft.pt
+[2026-03-08 22:26:09.374045] model loaded.
+[info] Loaded checkpoint: /online1/thdida_group/zhouyx/DIDA/test/fuxi_bell/model/bell_ft.pt
+[info] Loaded checkpoint: /online1/thdida_group/zhouyx/DIDA/test/fuxi_bell/model/bell_ft.pt
+[2026-03-08 22:26:09.376036] model loaded.
+[2026-03-08 22:26:09.378472] model loaded.
+[2026-03-08 22:26:09.379861] model loaded.
+[info] Loaded checkpoint: /online1/thdida_group/zhouyx/DIDA/test/fuxi_bell/model/bell_ft.pt
+[info] Loaded checkpoint: /online1/thdida_group/zhouyx/DIDA/test/fuxi_bell/model/bell_ft.pt
+[2026-03-08 22:26:09.384017] model loaded.
+[info] Loaded checkpoint: /online1/thdida_group/zhouyx/DIDA/test/fuxi_bell/model/bell_ft.pt
+[info] Loaded checkpoint: /online1/thdida_group/zhouyx/DIDA/test/fuxi_bell/model/bell_ft.pt
+[2026-03-08 22:26:09.385271] model loaded.
+[2026-03-08 22:26:09.387941] model loaded.
+[2026-03-08 22:26:09.388658] model loaded.
+[info] Loaded checkpoint: /online1/thdida_group/zhouyx/DIDA/test/fuxi_bell/model/bell_ft.pt
+[info] Loaded checkpoint: /online1/thdida_group/zhouyx/DIDA/test/fuxi_bell/model/bell_ft.pt
+[2026-03-08 22:26:09.641486] model loaded.
+[2026-03-08 22:26:09.642536] model loaded.
+[info] Loaded checkpoint: /online1/thdida_group/zhouyx/DIDA/test/fuxi_bell/model/bell_ft.pt
+[2026-03-08 22:26:09.666445] model loaded.
+[info] Loaded checkpoint: /online1/thdida_group/zhouyx/DIDA/test/fuxi_bell/model/bell_ft.pt
+[2026-03-08 22:26:09.712057] model loaded.
+[info] Loaded checkpoint: /online1/thdida_group/zhouyx/DIDA/test/fuxi_bell/model/bell_ft.pt
+[info] Loaded checkpoint: /online1/thdida_group/zhouyx/DIDA/test/fuxi_bell/model/bell_ft.pt
+[2026-03-08 22:26:09.925496] model loaded.
+[2026-03-08 22:26:09.929253] model loaded.
+[info] Loaded checkpoint: /online1/thdida_group/zhouyx/DIDA/test/fuxi_bell/model/bell_ft.pt
+[2026-03-08 22:26:10.404393] model loaded.
+[info] Loaded checkpoint: /online1/thdida_group/zhouyx/DIDA/test/fuxi_bell/model/bell_ft.pt
+[2026-03-08 22:26:10.451229] model loaded.
+[info] inputs=torch.Size([1, 85, 1801, 3600]) torch.float32 -5.882648468017578 ~ 5.996163845062256 
+[info] inputs=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -14656.0 ~ 13824.0 
+[info] times=DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None)
+0, DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None): [info] currinput=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -33.5 ~ -33.5 
+[info] inputs=torch.Size([1, 85, 1801, 3600]) torch.float32 -5.882648468017578 ~ 5.996163845062256 
+[info] inputs=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -14656.0 ~ 13824.0 
+[info] times=DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None)
+0, DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None): [info] currinput=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -33.5 ~ -33.5 
+[info] inputs=torch.Size([1, 85, 1801, 3600]) torch.float32 -5.882648468017578 ~ 5.996163845062256 
+[info] inputs=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -14656.0 ~ 13824.0 
+[info] times=DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None)
+0, DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None): [info] currinput=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -33.5 ~ -33.5 
+[info] inputs=torch.Size([1, 85, 1801, 3600]) torch.float32 -5.882648468017578 ~ 5.996163845062256 
+[info] inputs=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -14656.0 ~ 13824.0 
+[info] times=DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None)
+0, DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None): [info] currinput=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -33.5 ~ -33.5 
+[info] inputs=torch.Size([1, 85, 1801, 3600]) torch.float32 -5.882648468017578 ~ 5.996163845062256 
+[info] inputs=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -14656.0 ~ 13824.0 
+[info] times=DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None)
+0, DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None): [info] currinput=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -33.5 ~ -33.5 
+[info] inputs=torch.Size([1, 85, 1801, 3600]) torch.float32 -5.882648468017578 ~ 5.996163845062256 
+[info] inputs=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -14656.0 ~ 13824.0 
+[info] times=DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None)
+0, DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None): [info] currinput=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -33.5 ~ -33.5 
+[info] inputs=torch.Size([1, 85, 1801, 3600]) torch.float32 -5.882648468017578 ~ 5.996163845062256 
+[info] inputs=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -14656.0 ~ 13824.0 
+[info] times=DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None)
+0, DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None): [info] currinput=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -33.5 ~ -33.5 
+[info] inputs=torch.Size([1, 85, 1801, 3600]) torch.float32 -5.882648468017578 ~ 5.996163845062256 
+[info] inputs=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -14656.0 ~ 13824.0 
+[info] times=DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None)
+0, DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None): [info] currinput=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -33.5 ~ -33.5 
+[info] inputs=torch.Size([1, 85, 1801, 3600]) torch.float32 -5.882648468017578 ~ 5.996163845062256 
+[info] inputs=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -14656.0 ~ 13824.0 
+[info] times=DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None)
+0, DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None): [info] currinput=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -33.5 ~ -33.5 
+[info] inputs=torch.Size([1, 85, 1801, 3600]) torch.float32 -5.882648468017578 ~ 5.996163845062256 
+[info] inputs=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -14656.0 ~ 13824.0 
+[info] times=DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None)
+0, DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None): [info] currinput=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -33.5 ~ -33.5 
+[info] inputs=torch.Size([1, 85, 1801, 3600]) torch.float32 -5.882648468017578 ~ 5.996163845062256 
+[info] inputs=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -14656.0 ~ 13824.0 
+[info] times=DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None)
+0, DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None): [info] currinput=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -33.5 ~ -33.5 
+[info] inputs=torch.Size([1, 85, 1801, 3600]) torch.float32 -5.882648468017578 ~ 5.996163845062256 
+[info] inputs=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -14656.0 ~ 13824.0 
+[info] times=DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None)
+0, DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None): [info] currinput=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -33.5 ~ -33.5 
+[info] inputs=torch.Size([1, 85, 1801, 3600]) torch.float32 -5.882648468017578 ~ 5.996163845062256 
+[info] inputs=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -14656.0 ~ 13824.0 
+[info] times=DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None)
+0, DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None): [info] currinput=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -33.5 ~ -33.5 
+[info] inputs=torch.Size([1, 85, 1801, 3600]) torch.float32 -5.882648468017578 ~ 5.996163845062256 
+[info] inputs=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -14656.0 ~ 13824.0 
+[info] times=DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None)
+0, DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None): [info] currinput=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -33.5 ~ -33.5 
+[info] inputs=torch.Size([1, 85, 1801, 3600]) torch.float32 -5.882648468017578 ~ 5.996163845062256 
+[info] inputs=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -14656.0 ~ 13824.0 
+[info] times=DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None)
+0, DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None): [info] currinput=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -33.5 ~ -33.5 
+[info] inputs=torch.Size([1, 85, 1801, 3600]) torch.float32 -5.882648468017578 ~ 5.996163845062256 
+[info] inputs=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -14656.0 ~ 13824.0 
+[info] times=DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None)
+0, DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None): [info] currinput=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -33.5 ~ -33.5 
+0, DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None): [info] output=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -1.09375 ~ -0.3203125 ~ 0.396484375 
+0, DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None): [info] output=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -1.09375 ~ -0.3203125 ~ 0.396484375 
+0, DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None): [info] output=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -1.09375 ~ -0.3203125 ~ 0.396484375 
+0, DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None): [info] output=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -1.09375 ~ -0.3203125 ~ 0.396484375 
+0, DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None): [info] output=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -1.09375 ~ -0.3203125 ~ 0.396484375 
+0, DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None): [info] output=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -1.09375 ~ -0.3203125 ~ 0.396484375 
+0, DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None): [info] output=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -1.09375 ~ -0.3203125 ~ 0.396484375 
+0, DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None): [info] output=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -1.09375 ~ -0.3203125 ~ 0.396484375 
+0, DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None): [info] output=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -1.09375 ~ -0.3203125 ~ 0.396484375 
+0, DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None): [info] output=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -1.09375 ~ -0.3203125 ~ 0.396484375 
+0, DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None): [info] output=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -1.09375 ~ -0.3203125 ~ 0.37890625 
+0, DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None): [info] output=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -1.09375 ~ -0.3203125 ~ 0.396484375 
+0, DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None): [info] output=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -1.09375 ~ -0.3203125 ~ 0.396484375 
+0, DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None): [info] output=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -1.09375 ~ -0.3203125 ~ 0.396484375 
+0, DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None): [info] output=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -1.09375 ~ -0.3203125 ~ 0.396484375 
+0, DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None): [info] output=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -1.09375 ~ -0.3203125 ~ 0.396484375 
+tensor(50513.0781) tensor(55598.4961)
+[info] inputs=torch.Size([1, 85, 1801, 3600]) torch.float32 -5.882648468017578 ~ 5.996163845062256 
+[info] inputs=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -14656.0 ~ 13824.0 
+[info] times=DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None)
+0, DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None): [info] currinput=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -33.5 ~ -33.5 
+tensor(50513.0781) tensor(55598.4961)
+[info] inputs=torch.Size([1, 85, 1801, 3600]) torch.float32 -5.882648468017578 ~ 5.996163845062256 
+[info] inputs=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -14656.0 ~ 13824.0 
+[info] times=DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None)
+0, DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None): [info] currinput=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -33.5 ~ -33.5 
+tensor(50513.0781) tensor(55598.4961)
+[info] inputs=torch.Size([1, 85, 1801, 3600]) torch.float32 -5.882648468017578 ~ 5.996163845062256 
+[info] inputs=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -14656.0 ~ 13824.0 
+[info] times=DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None)
+0, DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None): [info] currinput=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -33.5 ~ -33.5 
+tensor(50513.0781) tensor(55598.4961)
+[info] inputs=torch.Size([1, 85, 1801, 3600]) torch.float32 -5.882648468017578 ~ 5.996163845062256 
+[info] inputs=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -14656.0 ~ 13824.0 
+[info] times=DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None)
+0, DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None): [info] currinput=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -33.5 ~ -33.5 
+tensor(50513.0781) tensor(55598.4961)
+[info] inputs=torch.Size([1, 85, 1801, 3600]) torch.float32 -5.882648468017578 ~ 5.996163845062256 
+[info] inputs=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -14656.0 ~ 13824.0 
+[info] times=DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None)
+0, DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None): [info] currinput=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -33.5 ~ -33.5 
+tensor(50513.0781) tensor(55598.4961)
+[info] inputs=torch.Size([1, 85, 1801, 3600]) torch.float32 -5.882648468017578 ~ 5.996163845062256 
+[info] inputs=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -14656.0 ~ 13824.0 
+[info] times=DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None)
+0, DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None): [info] currinput=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -33.5 ~ -33.5 
+tensor(50513.0781) tensor(55598.4961)
+[info] inputs=torch.Size([1, 85, 1801, 3600]) torch.float32 -5.882648468017578 ~ 5.996163845062256 
+[info] inputs=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -14656.0 ~ 13824.0 
+[info] times=DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None)
+0, DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None): [info] currinput=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -33.5 ~ -33.5 
+tensor(50513.0781) tensor(55598.4961)
+[info] inputs=torch.Size([1, 85, 1801, 3600]) torch.float32 -5.882648468017578 ~ 5.996163845062256 
+[info] inputs=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -14656.0 ~ 13824.0 
+[info] times=DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None)
+0, DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None): [info] currinput=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -33.5 ~ -33.5 
+tensor(50513.0781) tensor(55598.4961)
+[info] inputs=torch.Size([1, 85, 1801, 3600]) torch.float32 -5.882648468017578 ~ 5.996163845062256 
+[info] inputs=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -14656.0 ~ 13824.0 
+[info] times=DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None)
+0, DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None): [info] currinput=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -33.5 ~ -33.5 
+tensor(50513.0781) tensor(55598.4961)
+[info] inputs=torch.Size([1, 85, 1801, 3600]) torch.float32 -5.882648468017578 ~ 5.996163845062256 
+[info] inputs=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -14656.0 ~ 13824.0 
+[info] times=DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None)
+0, DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None): [info] currinput=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -33.5 ~ -33.5 
+tensor(50513.0781) tensor(55598.4961)
+[info] inputs=torch.Size([1, 85, 1801, 3600]) torch.float32 -5.882648468017578 ~ 5.996163845062256 
+[info] inputs=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -14656.0 ~ 13824.0 
+[info] times=DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None)
+0, DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None): [info] currinput=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -33.5 ~ -33.5 
+tensor(50513.0781) tensor(55598.4961)
+[info] inputs=torch.Size([1, 85, 1801, 3600]) torch.float32 -5.882648468017578 ~ 5.996163845062256 
+[info] inputs=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -14656.0 ~ 13824.0 
+[info] times=DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None)
+0, DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None): [info] currinput=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -33.5 ~ -33.5 
+tensor(50513.0781) tensor(55538.5117)
+[info] inputs=torch.Size([1, 85, 1801, 3600]) torch.float32 -5.882648468017578 ~ 5.996163845062256 
+[info] inputs=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -14656.0 ~ 13824.0 
+[info] times=DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None)
+0, DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None): [info] currinput=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -33.5 ~ -33.5 
+tensor(50513.0781) tensor(55598.4961)
+[info] inputs=torch.Size([1, 85, 1801, 3600]) torch.float32 -5.882648468017578 ~ 5.996163845062256 
+[info] inputs=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -14656.0 ~ 13824.0 
+[info] times=DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None)
+0, DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None): [info] currinput=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -33.5 ~ -33.5 
+tensor(50513.0781) tensor(55598.4961)
+[info] inputs=torch.Size([1, 85, 1801, 3600]) torch.float32 -5.882648468017578 ~ 5.996163845062256 
+[info] inputs=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -14656.0 ~ 13824.0 
+[info] times=DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None)
+0, DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None): [info] currinput=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -33.5 ~ -33.5 
+tensor(50513.0781) tensor(55598.4961)
+[info] inputs=torch.Size([1, 85, 1801, 3600]) torch.float32 -5.882648468017578 ~ 5.996163845062256 
+[info] inputs=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -14656.0 ~ 13824.0 
+[info] times=DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None)
+0, DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None): [info] currinput=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -33.5 ~ -33.5 
+0, DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None): [info] output=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -1.09375 ~ -0.3203125 ~ 0.42578125 
+0, DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None): [info] output=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -1.09375 ~ -0.3203125 ~ 0.42578125 
+0, DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None): [info] output=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -1.09375 ~ -0.3203125 ~ 0.42578125 
+0, DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None): [info] output=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -1.09375 ~ -0.3203125 ~ 0.42578125 
+0, DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None): [info] output=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -1.09375 ~ -0.3203125 ~ 0.42578125 
+0, DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None): [info] output=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -1.09375 ~ -0.3203125 ~ 0.42578125 
+0, DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None): [info] output=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -1.09375 ~ -0.3203125 ~ 0.42578125 
+0, DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None): [info] output=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -1.09375 ~ -0.3203125 ~ 0.42578125 
+0, DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None): [info] output=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -1.09375 ~ -0.3203125 ~ 0.42578125 
+0, DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None): [info] output=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -1.09375 ~ -0.3203125 ~ 0.42578125 
+0, DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None): [info] output=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -1.09375 ~ -0.3203125 ~ 0.42578125 
+0, DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None): [info] output=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -1.09375 ~ -0.3203125 ~ 0.42578125 
+0, DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None): [info] output=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -1.09375 ~ -0.3203125 ~ 0.38671875 
+0, DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None): [info] output=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -1.09375 ~ -0.3203125 ~ 0.42578125 
+0, DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None): [info] output=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -1.09375 ~ -0.3203125 ~ 0.42578125 
+0, DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None): [info] output=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -1.09375 ~ -0.3203125 ~ 0.42578125 
+tensor(50513.0781) tensor(55698.4727)
+[info] inputs=torch.Size([1, 85, 1801, 3600]) torch.float32 -5.882648468017578 ~ 5.996163845062256 
+[info] inputs=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -14656.0 ~ 13824.0 
+[info] times=DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None)
+0, DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None): [info] currinput=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -33.5 ~ -33.5 
+tensor(50513.0781) tensor(55698.4727)
+[info] inputs=torch.Size([1, 85, 1801, 3600]) torch.float32 -5.882648468017578 ~ 5.996163845062256 
+[info] inputs=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -14656.0 ~ 13824.0 
+[info] times=DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None)
+0, DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None): [info] currinput=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -33.5 ~ -33.5 
+tensor(50513.0781) tensor(55698.4727)
+[info] inputs=torch.Size([1, 85, 1801, 3600]) torch.float32 -5.882648468017578 ~ 5.996163845062256 
+[info] inputs=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -14656.0 ~ 13824.0 
+[info] times=DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None)
+0, DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None): [info] currinput=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -33.5 ~ -33.5 
+tensor(50513.0781) tensor(55698.4727)
+[info] inputs=torch.Size([1, 85, 1801, 3600]) torch.float32 -5.882648468017578 ~ 5.996163845062256 
+[info] inputs=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -14656.0 ~ 13824.0 
+[info] times=DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None)
+0, DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None): [info] currinput=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -33.5 ~ -33.5 
+tensor(50513.0781) tensor(55698.4727)
+[info] inputs=torch.Size([1, 85, 1801, 3600]) torch.float32 -5.882648468017578 ~ 5.996163845062256 
+[info] inputs=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -14656.0 ~ 13824.0 
+[info] times=DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None)
+0, DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None): [info] currinput=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -33.5 ~ -33.5 
+tensor(50513.0781) tensor(55698.4727)
+[info] inputs=torch.Size([1, 85, 1801, 3600]) torch.float32 -5.882648468017578 ~ 5.996163845062256 
+[info] inputs=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -14656.0 ~ 13824.0 
+[info] times=DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None)
+0, DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None): [info] currinput=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -33.5 ~ -33.5 
+tensor(50513.0781) tensor(55698.4727)
+[info] inputs=torch.Size([1, 85, 1801, 3600]) torch.float32 -5.882648468017578 ~ 5.996163845062256 
+[info] inputs=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -14656.0 ~ 13824.0 
+[info] times=DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None)
+0, DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None): [info] currinput=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -33.5 ~ -33.5 
+tensor(50513.0781) tensor(55698.4727)
+[info] inputs=torch.Size([1, 85, 1801, 3600]) torch.float32 -5.882648468017578 ~ 5.996163845062256 
+[info] inputs=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -14656.0 ~ 13824.0 
+[info] times=DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None)
+0, DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None): [info] currinput=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -33.5 ~ -33.5 
+tensor(50513.0781) tensor(55698.4727)
+[info] inputs=torch.Size([1, 85, 1801, 3600]) torch.float32 -5.882648468017578 ~ 5.996163845062256 
+[info] inputs=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -14656.0 ~ 13824.0 
+[info] times=DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None)
+0, DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None): [info] currinput=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -33.5 ~ -33.5 
+tensor(50513.0781) tensor(55698.4727)
+[info] inputs=torch.Size([1, 85, 1801, 3600]) torch.float32 -5.882648468017578 ~ 5.996163845062256 
+[info] inputs=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -14656.0 ~ 13824.0 
+[info] times=DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None)
+0, DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None): [info] currinput=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -33.5 ~ -33.5 
+tensor(50513.0781) tensor(55565.1719)
+[info] inputs=torch.Size([1, 85, 1801, 3600]) torch.float32 -5.882648468017578 ~ 5.996163845062256 
+[info] inputs=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -14656.0 ~ 13824.0 
+[info] times=DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None)
+0, DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None): [info] currinput=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -33.5 ~ -33.5 
+tensor(50513.0781) tensor(55698.4727)
+[info] inputs=torch.Size([1, 85, 1801, 3600]) torch.float32 -5.882648468017578 ~ 5.996163845062256 
+[info] inputs=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -14656.0 ~ 13824.0 
+[info] times=DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None)
+0, DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None): [info] currinput=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -33.5 ~ -33.5 
+tensor(50513.0781) tensor(55698.4727)
+[info] inputs=torch.Size([1, 85, 1801, 3600]) torch.float32 -5.882648468017578 ~ 5.996163845062256 
+[info] inputs=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -14656.0 ~ 13824.0 
+[info] times=DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None)
+0, DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None): [info] currinput=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -33.5 ~ -33.5 
+tensor(50513.0781) tensor(55698.4727)
+[info] inputs=torch.Size([1, 85, 1801, 3600]) torch.float32 -5.882648468017578 ~ 5.996163845062256 
+[info] inputs=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -14656.0 ~ 13824.0 
+[info] times=DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None)
+0, DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None): [info] currinput=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -33.5 ~ -33.5 
+tensor(50513.0781) tensor(55698.4727)
+[info] inputs=torch.Size([1, 85, 1801, 3600]) torch.float32 -5.882648468017578 ~ 5.996163845062256 
+[info] inputs=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -14656.0 ~ 13824.0 
+[info] times=DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None)
+0, DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None): [info] currinput=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -33.5 ~ -33.5 
+tensor(50513.0781) tensor(55698.4727)
+[info] inputs=torch.Size([1, 85, 1801, 3600]) torch.float32 -5.882648468017578 ~ 5.996163845062256 
+[info] inputs=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -14656.0 ~ 13824.0 
+[info] times=DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None)
+0, DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None): [info] currinput=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -33.5 ~ -33.5 
+0, DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None): [info] output=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -1.109375 ~ -0.3203125 ~ 0.361328125 
+0, DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None): [info] output=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -1.109375 ~ -0.3203125 ~ 0.361328125 
+0, DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None): [info] output=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -1.109375 ~ -0.3203125 ~ 0.361328125 
+0, DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None): [info] output=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -1.109375 ~ -0.3203125 ~ 0.361328125 
+0, DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None): [info] output=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -1.109375 ~ -0.3203125 ~ 0.361328125 
+0, DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None): [info] output=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -1.109375 ~ -0.3203125 ~ 0.361328125 
+0, DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None): [info] output=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -1.109375 ~ -0.3203125 ~ 0.361328125 
+0, DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None): [info] output=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -1.109375 ~ -0.3203125 ~ 0.361328125 
+0, DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None): [info] output=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -1.109375 ~ -0.3203125 ~ 0.361328125 
+0, DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None): [info] output=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -1.109375 ~ -0.3203125 ~ 0.361328125 
+0, DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None): [info] output=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -1.109375 ~ -0.3203125 ~ 0.361328125 
+0, DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None): [info] output=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -1.109375 ~ -0.3203125 ~ 0.361328125 
+0, DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None): [info] output=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -1.109375 ~ -0.3203125 ~ 0.41015625 
+0, DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None): [info] output=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -1.109375 ~ -0.3203125 ~ 0.361328125 
+0, DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None): [info] output=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -1.109375 ~ -0.3203125 ~ 0.361328125 
+0, DatetimeIndex(['2024-09-12'], dtype='datetime64[ns]', freq=None): [info] output=torch.Size([1, 85, 1801, 3600]) torch.bfloat16 -1.109375 ~ -0.3203125 ~ 0.361328125 
+tensor(50459.7578) tensor(55645.1523)
+[2026-03-08 22:46:21.192447] [fuxi] run 1/3: times(s)=[322.8854867890477, 327.89916278608143, 314.9188722074032, 305.8679952863604, 404.55780720710754, 404.05260639451444, 334.9787083528936, 333.4901368841529, 322.6405317839235, 311.8925557024777, 315.34902762807906, 306.97356598079205, 322.4449938237667, 318.76422956585884, 322.78119068965316, 304.63747229613364], mean=329.633396, std=29.525303
+[2026-03-08 22:46:21.192620] [fuxi] run 2/3: times(s)=[353.6569121815264, 361.503636918962, 318.8862209562212, 313.9555701967329, 404.70716798864305, 399.03340838477015, 325.85043573379517, 332.1578931827098, 328.0006799083203, 315.83200111985207, 316.0862467419356, 320.93544825166464, 329.35456496849656, 333.4086767639965, 337.0320383515209, 320.74697861261666], mean=338.196743, std=27.219389
+[2026-03-08 22:46:21.192669] [fuxi] run 3/3: times(s)=[337.2756266463548, 339.88224939629436, 319.74117466434836, 318.92171758040786, 401.12045132368803, 400.6907983664423, 336.57095474004745, 335.8868490308523, 325.81513314321637, 323.43163130804896, 318.11471263691783, 314.2065929286182, 327.4468944836408, 325.60356322303414, 334.9730149768293, 322.4275643527508], mean=336.381808, std=25.518785
+tensor(50459.7578) tensor(55478.5273)
+tensor(50459.7578) tensor(55478.5273)
+tensor(50459.7578) tensor(55478.5273)
+tensor(50459.7578) tensor(55478.5273)
+tensor(50459.7578) tensor(55478.5273)
+tensor(50459.7578) tensor(55478.5273)
+tensor(50459.7578) tensor(55478.5273)
+tensor(50459.7578) tensor(55478.5273)
+tensor(50459.7578) tensor(55478.5273)
+tensor(50459.7578) tensor(55478.5273)
+tensor(50459.7578) tensor(55478.5273)
+tensor(50459.7578) tensor(55478.5273)
+tensor(50459.7578) tensor(55478.5273)
+tensor(50459.7578) tensor(55478.5273)
+tensor(50459.7578) tensor(55478.5273)

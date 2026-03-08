@@ -162,6 +162,17 @@ pattern = re.compile('obs_root_path *= (.*)')
 result=pattern.findall(t)
 std_path = eval(cf.get("obstat_ini", "std_path"))
 
+# bin 真实场层数：Fuxi 70 / Fengwu 69，由 run.py 从 namelist 写入 ini
+try:
+    bin_num_lev = int(cf.get("obstat_ini", "bin_num_lev", fallback="69"))
+except (TypeError, ValueError):
+    bin_num_lev = 69
+# bin 中 DA 变量起始槽位：Fuxi 5 / Fengwu 4
+try:
+    bin_da_start = int(cf.get("obstat_ini", "bin_da_start", fallback="4"))
+except (TypeError, ValueError):
+    bin_da_start = 5 if bin_num_lev == 70 else 4
+
 vari_all = eval(cf.get("obstat_ini", "obsstat_var_name")).split(',')
 
 prob_vari_surf = ['ps']
@@ -383,12 +394,12 @@ for time_in in range(0,Numtime):
 
     curr_tr_bin = std_path + '/' + time_check_nc.strftime('%Y-%m-%d-%H_%M') + '_00.bin'
     tr_from_bin = np.fromfile(curr_tr_bin, dtype='float32')
-    tr_from_bin = tr_from_bin.reshape(69,NumYGrid,NumXGrid)
+    tr_from_bin = tr_from_bin.reshape(bin_num_lev,NumYGrid,NumXGrid)
 
 
     res_path = path_nc + 'axa_' + time_check_nc.strftime('%Y%m%d%H%M') + '.bin'
     res = np.fromfile(res_path, dtype='float32')
-    res = res.reshape(69,NumYGrid,NumXGrid)
+    res = res.reshape(bin_num_lev,NumYGrid,NumXGrid)
     
     for proc_in in range(0, Numproc):
         proc_for_norm = Numlevel*(len(vari_norm))*Numblock
@@ -408,8 +419,8 @@ for time_in in range(0,Numtime):
         variable_in_key = vari[vari_in]
        
         #print(proc_in, level_in_key, variable_in_key)
-        ans_z = res[4+13*vari_in+level_in_key-1]
-        std_z = tr_from_bin[4+13*vari_in+level_in_key-1]
+        ans_z = res[bin_da_start+13*vari_in+level_in_key-1]
+        std_z = tr_from_bin[bin_da_start+13*vari_in+level_in_key-1]
         std_z = std_z * lat_theta
 
         ans_z = ans_z * lat_theta

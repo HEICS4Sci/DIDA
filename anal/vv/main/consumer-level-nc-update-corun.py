@@ -164,6 +164,17 @@ result=pattern.findall(t)
 std_path = result[0].strip()
 std_path = std_path[1:-1]
 
+# bin 真实场层数：Fuxi 70 / Fengwu 69，由 run.py 从 namelist 写入 ini
+try:
+    bin_num_lev = int(cf.get("obstat_ini", "bin_num_lev", fallback="69"))
+except (TypeError, ValueError):
+    bin_num_lev = 69
+# bin 中 DA 变量起始槽位：Fuxi 5（10u,10v,T2m,msl,d2m 后为 phi,q,u,v,pt），Fengwu 4
+try:
+    bin_da_start = int(cf.get("obstat_ini", "bin_da_start", fallback="4"))
+except (TypeError, ValueError):
+    bin_da_start = 5 if bin_num_lev == 70 else 4
+
 #delta_lev_id = int(conn.hget(casename,'obs_stat_interval_vertical')) #4
 pattern=re.compile('obs_stat_interval_vertical *= (.*)')
 result=pattern.findall(t)
@@ -386,7 +397,7 @@ for time_in in range(0,Numtime):
     curr_tr_bin = std_path + '/' + time_check_nc.strftime('%Y-%m-%d-%H_%M') + '_00.bin'
     print (curr_tr_bin)
     tr_from_bin = np.fromfile(curr_tr_bin, dtype='float32')
-    tr_from_bin = tr_from_bin.reshape(69,NumYGrid,NumXGrid)
+    tr_from_bin = tr_from_bin.reshape(bin_num_lev,NumYGrid,NumXGrid)
 
     find_job = 0
 
@@ -546,7 +557,7 @@ for time_in in range(0,Numtime):
                    amb = ((np.array(amb_block_gather)).flatten()).reshape(NumXGrid_sparse,NumYGrid_sparse).T
 
                    print("truth ", vari_in, level_in)
-                   tr = tr_from_bin[4+13*vari_in+int(level_in_key)-1]
+                   tr = tr_from_bin[bin_da_start+13*vari_in+int(level_in_key)-1]
                    
                    tr = np.flip(tr, axis=0)
                    bg = np.flip(bg, axis=0)

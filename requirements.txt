@@ -1,13 +1,25 @@
-einops==0.6.1
+# DIDA 统一依赖（FUXI 推理 + Fengwu + test/ai_models.py）
+# 环境名：dida26new | PyTorch：2.9 | Python 建议：3.10 或 3.11
+#
+# === 安装方式（conda + pip）===
+# 1. 创建并激活环境
+#    conda create -n dida26new python=3.10 -y
+#    conda activate dida26new
+#
+# 2. pip安装
+#    pip install -r requirements.txt
+
+torch==2.9.0
+torchvision==0.24.0
+einops==0.8.2
 fairscale==0.4.13
-numpy==2.2.6  #1.23.5
-opencv_python==4.6.0.66
-pandas==2.2.2 #1.5.2
-PyYAML==6.0.1
-timm==0.6.11
-torch==2.5.1  #1.11.0
-torchvision==0.20.1 #0.12.0
-tqdm==4.64.1
-xarray==2024.3.0 #2022.12.0
-mpi4py==3.1.5 # other versions might work
-f90nml  # test/fengwu.py 读取 namelist
+numpy==2.2.6
+opencv-python==4.13.0.92
+pandas==2.3.3
+PyYAML==6.0.3
+timm==1.0.25
+tqdm==4.67.3
+xarray==2025.6.1
+netCDF4==1.7.4
+mpi4py==4.1.1
+f90nml==1.5.0

@@ -1,0 +1,164 @@
+salloc: Pending job allocation 4615458
+salloc: job 4615458 queued and waiting for resources
+salloc: job 4615458 has been allocated resources
+salloc: Granted job allocation 4615458
+salloc: Nodes qhcn816 are ready for job
+[0] MPI startup(): Intel(R) MPI Library, Version 2021.13  Build 20240515 (id: df72937)
+[0] MPI startup(): Copyright (C) 2003-2024 Intel Corporation.  All rights reserved.
+[0] MPI startup(): library kind: release
+[0] MPI startup(): libfabric version: 1.20.1-impi
+[0] MPI startup(): libfabric provider: mlx
+[0] MPI startup(): File "/apps/support/intel_spr_rocky8.9/oneapi/2024.2.0/mpi/2021.13/opt/mpi/etc/tuning_spr_shm-ofi_mlx_100_x1.dat" not found
+[0] MPI startup(): File "/apps/support/intel_spr_rocky8.9/oneapi/2024.2.0/mpi/2021.13/opt/mpi/etc/tuning_spr_shm-ofi_mlx_100.dat" not found
+[0] MPI startup(): File "/apps/support/intel_spr_rocky8.9/oneapi/2024.2.0/mpi/2021.13/opt/mpi/etc/tuning_spr_shm-ofi_mlx.dat" not found
+[0] MPI startup(): Load tuning file: "/apps/support/intel_spr_rocky8.9/oneapi/2024.2.0/mpi/2021.13/opt/mpi/etc/tuning_spr_shm-ofi.dat"
+[0] MPI startup(): Number of NICs:  1 
+[0] MPI startup(): ===== NIC pinning on qhcn816 =====
+[0] MPI startup(): Rank    Thread id  Pin nic
+[0] MPI startup(): 0       0          mlx
+[0] MPI startup(): 1       0          mlx
+[0] MPI startup(): 2       0          mlx
+[0] MPI startup(): 3       0          mlx
+[0] MPI startup(): 4       0          mlx
+[0] MPI startup(): 5       0          mlx
+[0] MPI startup(): 6       0          mlx
+[0] MPI startup(): 7       0          mlx
+[0] MPI startup(): 8       0          mlx
+[0] MPI startup(): 9       0          mlx
+[0] MPI startup(): 10      0          mlx
+[0] MPI startup(): 11      0          mlx
+[0] MPI startup(): 12      0          mlx
+[0] MPI startup(): 13      0          mlx
+[0] MPI startup(): 14      0          mlx
+[0] MPI startup(): 15      0          mlx
+[0] MPI startup(): ===== CPU pinning =====
+[0] MPI startup(): Rank    Pid      Node name  Pin cpu
+[0] MPI startup(): 0       2238807  qhcn816    {16,17,18,19}
+[0] MPI startup(): 1       2238808  qhcn816    {20,21,22,23}
+[0] MPI startup(): 2       2238809  qhcn816    {0,1,2,3}
+[0] MPI startup(): 3       2238810  qhcn816    {4,5,6,7}
+[0] MPI startup(): 4       2238811  qhcn816    {8,9,10,11}
+[0] MPI startup(): 5       2238812  qhcn816    {12,13,14,15}
+[0] MPI startup(): 6       2238813  qhcn816    {24,25,26,27}
+[0] MPI startup(): 7       2238814  qhcn816    {28,29,30,31}
+[0] MPI startup(): 8       2238815  qhcn816    {32,33,34,35}
+[0] MPI startup(): 9       2238816  qhcn816    {36,37,38,39}
+[0] MPI startup(): 10      2238817  qhcn816    {40,41,42,43}
+[0] MPI startup(): 11      2238818  qhcn816    {44,45,46,47}
+[0] MPI startup(): 12      2238819  qhcn816    {48,49,50,51}
+[0] MPI startup(): 13      2238820  qhcn816    {52,53,54,55}
+[0] MPI startup(): 14      2238821  qhcn816    {56,57,58,59}
+[0] MPI startup(): 15      2238822  qhcn816    {60,61,62,63}
+[0] MPI startup(): I_MPI_ROOT=/apps/support/intel_spr_rocky8.9/oneapi/2024.2.0/mpi/2021.13
+[0] MPI startup(): I_MPI_MPIRUN=mpirun
+[0] MPI startup(): I_MPI_BIND_WIN_ALLOCATE=localalloc
+[0] MPI startup(): I_MPI_HYDRA_TOPOLIB=hwloc
+[0] MPI startup(): I_MPI_HYDRA_BOOTSTRAP=slurm
+[0] MPI startup(): I_MPI_RETURN_WIN_MEM_NUMA=2
+[0] MPI startup(): I_MPI_PIN_DOMAIN=omp:compact
+[0] MPI startup(): I_MPI_INTERNAL_MEM_POLICY=default
+[0] MPI startup(): I_MPI_DEBUG=5
+[2026-03-08 18:45:19.822126] torch_version=2.9.0+cu128
+[2026-03-08 18:45:19.822228] torch_threads=4
+[2026-03-08 18:45:19.822240] model=fengwu, resolution=100km, grid=128x256
+[2026-03-08 18:45:19.822248] use_mpi=True
+[2026-03-08 18:45:19.868177] loading Fengwu model...
+[2026-03-08 18:45:19.868159] loading Fengwu model...
+[2026-03-08 18:45:19.868214] loading Fengwu model...
+[2026-03-08 18:45:19.868241] loading Fengwu model...
+[2026-03-08 18:45:19.868317] loading Fengwu model...
+[2026-03-08 18:45:19.868279] loading Fengwu model...
+[2026-03-08 18:45:19.868271] loading Fengwu model...
+[2026-03-08 18:45:19.868265] loading Fengwu model...
+[2026-03-08 18:45:19.868179] loading Fengwu model...
+[2026-03-08 18:45:19.868191] loading Fengwu model...
+[2026-03-08 18:45:19.868217] loading Fengwu model...
+[2026-03-08 18:45:19.868335] loading Fengwu model...
+[2026-03-08 18:45:19.868259] loading Fengwu model...
+[2026-03-08 18:45:19.868165] loading Fengwu model...
+[2026-03-08 18:45:19.868356] loading Fengwu model...
+[2026-03-08 18:45:19.868285] loading Fengwu model...
+/online1/thdida_group/share/miniconda3/envs/dida26new/lib/python3.10/site-packages/timm/models/layers/__init__.py:49: FutureWarning: Importing from timm.models.layers is deprecated, please import via timm.layers
+  warnings.warn(f"Importing from {__name__} is deprecated, please import via timm.layers", FutureWarning)
+/online1/thdida_group/share/miniconda3/envs/dida26new/lib/python3.10/site-packages/timm/models/layers/__init__.py:49: FutureWarning: Importing from timm.models.layers is deprecated, please import via timm.layers
+  warnings.warn(f"Importing from {__name__} is deprecated, please import via timm.layers", FutureWarning)
+/online1/thdida_group/share/miniconda3/envs/dida26new/lib/python3.10/site-packages/timm/models/layers/__init__.py:49: FutureWarning: Importing from timm.models.layers is deprecated, please import via timm.layers
+  warnings.warn(f"Importing from {__name__} is deprecated, please import via timm.layers", FutureWarning)
+/online1/thdida_group/share/miniconda3/envs/dida26new/lib/python3.10/site-packages/timm/models/layers/__init__.py:49: FutureWarning: Importing from timm.models.layers is deprecated, please import via timm.layers
+  warnings.warn(f"Importing from {__name__} is deprecated, please import via timm.layers", FutureWarning)
+/online1/thdida_group/share/miniconda3/envs/dida26new/lib/python3.10/site-packages/timm/models/layers/__init__.py:49: FutureWarning: Importing from timm.models.layers is deprecated, please import via timm.layers
+  warnings.warn(f"Importing from {__name__} is deprecated, please import via timm.layers", FutureWarning)
+/online1/thdida_group/share/miniconda3/envs/dida26new/lib/python3.10/site-packages/timm/models/layers/__init__.py:49: FutureWarning: Importing from timm.models.layers is deprecated, please import via timm.layers
+  warnings.warn(f"Importing from {__name__} is deprecated, please import via timm.layers", FutureWarning)
+/online1/thdida_group/share/miniconda3/envs/dida26new/lib/python3.10/site-packages/timm/models/layers/__init__.py:49: FutureWarning: Importing from timm.models.layers is deprecated, please import via timm.layers
+  warnings.warn(f"Importing from {__name__} is deprecated, please import via timm.layers", FutureWarning)
+/online1/thdida_group/share/miniconda3/envs/dida26new/lib/python3.10/site-packages/timm/models/layers/__init__.py:49: FutureWarning: Importing from timm.models.layers is deprecated, please import via timm.layers
+  warnings.warn(f"Importing from {__name__} is deprecated, please import via timm.layers", FutureWarning)
+/online1/thdida_group/share/miniconda3/envs/dida26new/lib/python3.10/site-packages/timm/models/layers/__init__.py:49: FutureWarning: Importing from timm.models.layers is deprecated, please import via timm.layers
+  warnings.warn(f"Importing from {__name__} is deprecated, please import via timm.layers", FutureWarning)
+/online1/thdida_group/share/miniconda3/envs/dida26new/lib/python3.10/site-packages/timm/models/layers/__init__.py:49: FutureWarning: Importing from timm.models.layers is deprecated, please import via timm.layers
+  warnings.warn(f"Importing from {__name__} is deprecated, please import via timm.layers", FutureWarning)
+/online1/thdida_group/share/miniconda3/envs/dida26new/lib/python3.10/site-packages/timm/models/layers/__init__.py:49: FutureWarning: Importing from timm.models.layers is deprecated, please import via timm.layers
+  warnings.warn(f"Importing from {__name__} is deprecated, please import via timm.layers", FutureWarning)
+/online1/thdida_group/share/miniconda3/envs/dida26new/lib/python3.10/site-packages/timm/models/layers/__init__.py:49: FutureWarning: Importing from timm.models.layers is deprecated, please import via timm.layers
+  warnings.warn(f"Importing from {__name__} is deprecated, please import via timm.layers", FutureWarning)
+/online1/thdida_group/share/miniconda3/envs/dida26new/lib/python3.10/site-packages/timm/models/layers/__init__.py:49: FutureWarning: Importing from timm.models.layers is deprecated, please import via timm.layers
+  warnings.warn(f"Importing from {__name__} is deprecated, please import via timm.layers", FutureWarning)
+/online1/thdida_group/share/miniconda3/envs/dida26new/lib/python3.10/site-packages/timm/models/layers/__init__.py:49: FutureWarning: Importing from timm.models.layers is deprecated, please import via timm.layers
+  warnings.warn(f"Importing from {__name__} is deprecated, please import via timm.layers", FutureWarning)
+/online1/thdida_group/share/miniconda3/envs/dida26new/lib/python3.10/site-packages/timm/models/layers/__init__.py:49: FutureWarning: Importing from timm.models.layers is deprecated, please import via timm.layers
+  warnings.warn(f"Importing from {__name__} is deprecated, please import via timm.layers", FutureWarning)
+/online1/thdida_group/share/miniconda3/envs/dida26new/lib/python3.10/site-packages/timm/models/layers/__init__.py:49: FutureWarning: Importing from timm.models.layers is deprecated, please import via timm.layers
+  warnings.warn(f"Importing from {__name__} is deprecated, please import via timm.layers", FutureWarning)
+/online1/thdida_group/share/miniconda3/envs/dida26new/lib/python3.10/site-packages/torch/functional.py:505: UserWarning: torch.meshgrid: in an upcoming release, it will be required to pass the indexing argument. (Triggered internally at /pytorch/aten/src/ATen/native/TensorShape.cpp:4317.)
+  return _VF.meshgrid(tensors, **kwargs)  # type: ignore[attr-defined]
+/online1/thdida_group/share/miniconda3/envs/dida26new/lib/python3.10/site-packages/torch/functional.py:505: UserWarning: torch.meshgrid: in an upcoming release, it will be required to pass the indexing argument. (Triggered internally at /pytorch/aten/src/ATen/native/TensorShape.cpp:4317.)
+  return _VF.meshgrid(tensors, **kwargs)  # type: ignore[attr-defined]
+/online1/thdida_group/share/miniconda3/envs/dida26new/lib/python3.10/site-packages/torch/functional.py:505: UserWarning: torch.meshgrid: in an upcoming release, it will be required to pass the indexing argument. (Triggered internally at /pytorch/aten/src/ATen/native/TensorShape.cpp:4317.)
+  return _VF.meshgrid(tensors, **kwargs)  # type: ignore[attr-defined]
+/online1/thdida_group/share/miniconda3/envs/dida26new/lib/python3.10/site-packages/torch/functional.py:505: UserWarning: torch.meshgrid: in an upcoming release, it will be required to pass the indexing argument. (Triggered internally at /pytorch/aten/src/ATen/native/TensorShape.cpp:4317.)
+  return _VF.meshgrid(tensors, **kwargs)  # type: ignore[attr-defined]
+/online1/thdida_group/share/miniconda3/envs/dida26new/lib/python3.10/site-packages/torch/functional.py:505: UserWarning: torch.meshgrid: in an upcoming release, it will be required to pass the indexing argument. (Triggered internally at /pytorch/aten/src/ATen/native/TensorShape.cpp:4317.)
+  return _VF.meshgrid(tensors, **kwargs)  # type: ignore[attr-defined]
+/online1/thdida_group/share/miniconda3/envs/dida26new/lib/python3.10/site-packages/torch/functional.py:505: UserWarning: torch.meshgrid: in an upcoming release, it will be required to pass the indexing argument. (Triggered internally at /pytorch/aten/src/ATen/native/TensorShape.cpp:4317.)
+  return _VF.meshgrid(tensors, **kwargs)  # type: ignore[attr-defined]
+/online1/thdida_group/share/miniconda3/envs/dida26new/lib/python3.10/site-packages/torch/functional.py:505: UserWarning: torch.meshgrid: in an upcoming release, it will be required to pass the indexing argument. (Triggered internally at /pytorch/aten/src/ATen/native/TensorShape.cpp:4317.)
+  return _VF.meshgrid(tensors, **kwargs)  # type: ignore[attr-defined]
+/online1/thdida_group/share/miniconda3/envs/dida26new/lib/python3.10/site-packages/torch/functional.py:505: UserWarning: torch.meshgrid: in an upcoming release, it will be required to pass the indexing argument. (Triggered internally at /pytorch/aten/src/ATen/native/TensorShape.cpp:4317.)
+  return _VF.meshgrid(tensors, **kwargs)  # type: ignore[attr-defined]
+/online1/thdida_group/share/miniconda3/envs/dida26new/lib/python3.10/site-packages/torch/functional.py:505: UserWarning: torch.meshgrid: in an upcoming release, it will be required to pass the indexing argument. (Triggered internally at /pytorch/aten/src/ATen/native/TensorShape.cpp:4317.)
+  return _VF.meshgrid(tensors, **kwargs)  # type: ignore[attr-defined]
+/online1/thdida_group/share/miniconda3/envs/dida26new/lib/python3.10/site-packages/torch/functional.py:505: UserWarning: torch.meshgrid: in an upcoming release, it will be required to pass the indexing argument. (Triggered internally at /pytorch/aten/src/ATen/native/TensorShape.cpp:4317.)
+  return _VF.meshgrid(tensors, **kwargs)  # type: ignore[attr-defined]
+/online1/thdida_group/share/miniconda3/envs/dida26new/lib/python3.10/site-packages/torch/functional.py:505: UserWarning: torch.meshgrid: in an upcoming release, it will be required to pass the indexing argument. (Triggered internally at /pytorch/aten/src/ATen/native/TensorShape.cpp:4317.)
+  return _VF.meshgrid(tensors, **kwargs)  # type: ignore[attr-defined]
+/online1/thdida_group/share/miniconda3/envs/dida26new/lib/python3.10/site-packages/torch/functional.py:505: UserWarning: torch.meshgrid: in an upcoming release, it will be required to pass the indexing argument. (Triggered internally at /pytorch/aten/src/ATen/native/TensorShape.cpp:4317.)
+  return _VF.meshgrid(tensors, **kwargs)  # type: ignore[attr-defined]
+/online1/thdida_group/share/miniconda3/envs/dida26new/lib/python3.10/site-packages/torch/functional.py:505: UserWarning: torch.meshgrid: in an upcoming release, it will be required to pass the indexing argument. (Triggered internally at /pytorch/aten/src/ATen/native/TensorShape.cpp:4317.)
+  return _VF.meshgrid(tensors, **kwargs)  # type: ignore[attr-defined]
+/online1/thdida_group/share/miniconda3/envs/dida26new/lib/python3.10/site-packages/torch/functional.py:505: UserWarning: torch.meshgrid: in an upcoming release, it will be required to pass the indexing argument. (Triggered internally at /pytorch/aten/src/ATen/native/TensorShape.cpp:4317.)
+  return _VF.meshgrid(tensors, **kwargs)  # type: ignore[attr-defined]
+/online1/thdida_group/share/miniconda3/envs/dida26new/lib/python3.10/site-packages/torch/functional.py:505: UserWarning: torch.meshgrid: in an upcoming release, it will be required to pass the indexing argument. (Triggered internally at /pytorch/aten/src/ATen/native/TensorShape.cpp:4317.)
+  return _VF.meshgrid(tensors, **kwargs)  # type: ignore[attr-defined]
+/online1/thdida_group/share/miniconda3/envs/dida26new/lib/python3.10/site-packages/torch/functional.py:505: UserWarning: torch.meshgrid: in an upcoming release, it will be required to pass the indexing argument. (Triggered internally at /pytorch/aten/src/ATen/native/TensorShape.cpp:4317.)
+  return _VF.meshgrid(tensors, **kwargs)  # type: ignore[attr-defined]
+[2026-03-08 18:45:29.894228] model loaded.
+[2026-03-08 18:45:29.894516] model loaded.
+[2026-03-08 18:45:29.895671] model loaded.
+[2026-03-08 18:45:29.895980] model loaded.
+[2026-03-08 18:45:29.896828] model loaded.
+[2026-03-08 18:45:29.896873] model loaded.
+[2026-03-08 18:45:29.897628] model loaded.
+[2026-03-08 18:45:29.898084] model loaded.
+[2026-03-08 18:45:29.946458] model loaded.
+[2026-03-08 18:45:29.946475] model loaded.
+[2026-03-08 18:45:29.966442] model loaded.
+[2026-03-08 18:45:29.975757] model loaded.
+[2026-03-08 18:45:30.015452] model loaded.
+[2026-03-08 18:45:30.016861] model loaded.
+[2026-03-08 18:45:30.025806] model loaded.
+[2026-03-08 18:45:30.026604] model loaded.
+[2026-03-08 18:45:36.572887] [fengwu] run 1/3: times(s)=[2.5759519059211016, 2.5476716705597937, 2.549009772017598, 2.546198528725654, 2.549130314029753, 2.5471771340817213, 2.548487434629351, 2.5473697148263454, 2.5503795193508267, 2.5488552688620985, 2.5488777910359204, 2.548314656596631, 2.547909158281982, 2.5496737170033157, 2.5485022328794003, 2.5483553176745772], mean=2.550117, std=0.006741
+[2026-03-08 18:45:36.573272] [fengwu] run 2/3: times(s)=[1.9321695282123983, 1.972039646934718, 1.954362012911588, 1.9633357669226825, 1.950072336010635, 1.9401036449708045, 1.9698290871456265, 1.9705787082202733, 1.9586905338801444, 1.9355109329335392, 1.9500010763294995, 1.940535010304302, 1.9463131339289248, 1.9489057660102844, 1.9521754058077931, 1.951613871846348], mean=1.952265, std=0.011806
+[2026-03-08 18:45:36.573397] [fengwu] run 3/3: times(s)=[1.9595747878775, 1.9822389329783618, 1.9630794231779873, 1.9556962009519339, 1.9633477912284434, 1.9557135398499668, 1.9697379120625556, 1.9917071270756423, 1.9604286281391978, 1.9561876892112195, 1.9572713640518486, 1.949322309345007, 1.9585915370844305, 1.9770152200944722, 1.957031066995114, 1.9800658887252212], mean=1.964813, std=0.011514
+salloc: Relinquishing job allocation 4615458
