@@ -574,7 +574,7 @@ subroutine comm_obs_data(ntimes)
          end do
       end do
    end do
-   ! call log_notice("[letkf_obs] obs_ordered%obs_num final=" // to_str(obs_ordered%obs_num) // " ntimes=" // to_str(ntimes) // " rank=" // to_str(letkf_rk))
+   call log_notice("[letkf_obs] obs_ordered%obs_num final=" // to_str(obs_ordered%obs_num) // " ntimes=" // to_str(ntimes))
    if (ntimes == 0) then
       allocate(obs_ordered%lat(obs_ordered%obs_num))
       allocate(obs_ordered%lon(obs_ordered%obs_num))

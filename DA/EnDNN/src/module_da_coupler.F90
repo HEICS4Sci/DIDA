@@ -304,7 +304,7 @@ subroutine init_da_coupler(MPI_DA_GROUP)
     integer :: ix, iy, iz, debug_int, niz
     integer :: mem_i, mem_st, mem_ed, mem_n
 
-    axb_type, dimension(:), pointer :: recvdata, recv_nooverlap, nn_data, recv_ncdata, bin_data
+    axb_type, dimension(:), pointer :: recvdata, recv_nooverlap, nn_data, recv_ncdata
     axb_type, pointer :: nn_data_4dview(:, :, :, :)
 
     ! N = num of vars
@@ -343,17 +343,12 @@ subroutine init_da_coupler(MPI_DA_GROUP)
     integer :: send_data_sz, recv_data_sz, da_size
     integer :: istat(mpi_status_size)
     integer :: lsize_da
-    ! bin_gather 用 integer(4)，与 MPI_INTEGER 的 4 字节一致，避免默认 8 字节时 Gather 按 8 字节步长写导致错位
-    integer(4), allocatable :: bin_recvcounts(:), bin_displs(:)
-    integer(4), allocatable :: bin_all_bounds(:)
-    axb_type, allocatable :: bin_gather_buf(:)
     integer :: t_send_data_sz, t_recv_data_sz
     type(datetime_type) da_start_time
     type(datetime_type) end_time
     type(datetime_type) curr_time
     type(timedelta_type) delta_time
 
-    character(200) :: bin_path
     character(200) :: init_data_paths(513)
     character(200) :: chk_data_paths(513)
     character(10) :: s_id
@@ -450,12 +445,14 @@ subroutine init_da_coupler(MPI_DA_GROUP)
     call log_print_root(trim(msg_buffer))
 
     if (trim(comm_middleware) == 'gt') then
-      if (nc_mem > 0) then
-        allocate(gt_io_send(num_lon, num_lat, dnn_max, nc_mem))
-      else
-        allocate(gt_io_send(1, 1, 1, 1))
+      if (.not. init_from_nn) then
+        if (nc_mem > 0) then
+          allocate(gt_io_send(num_lon, num_lat, dnn_max, nc_mem))
+        else
+          allocate(gt_io_send(1, 1, 1, 1))
+        end if
+        allocate(gt_io_recv(local_nlon, local_nlat, dnn_max, svr_ensemble))
       end if
-      allocate(gt_io_recv(local_nlon, local_nlat, dnn_max, svr_ensemble))
       allocate(gt_send_data(local_nlon, local_nlat, dnn_max, svr_ensemble))
       allocate(gt_recv_data_reverse_2stage(local_nlon, local_nlat, dnn_max, svr_ensemble))
     end if
@@ -471,7 +468,9 @@ subroutine init_da_coupler(MPI_DA_GROUP)
 
     allocate (data_to_svr(mem_num, dnn_max, 1:local_nlat, 1:local_nlon))
     allocate (data_from_svr(svr_ensemble, dnn_max, 1:local_nlat, 1:local_nlon))
-    allocate (perlin_data(num_lon*num_lat*dnn_max))
+    if (online_perlin_enabled) then
+      allocate (perlin_data(num_lon*num_lat*dnn_max))
+    end if
     if (nc_mem > 0) then
       allocate (nc_data(num_lon, num_lat, dnn_max, nc_mem))
       allocate (temp_data(num_lon, num_lat, dnn_max))
@@ -489,15 +488,6 @@ subroutine init_da_coupler(MPI_DA_GROUP)
       allocate (recv_ncdata(1:nc_size))
     end if
 
-    if (.not. da_nc_enabled) then
-      allocate (bin_data(1:dnn_max*local_nlat*local_nlon))
-      allocate (bin_recvcounts(lsize_da), bin_displs(lsize_da), bin_all_bounds(4*lsize_da))
-      if (myrank == 0) then
-        allocate (bin_gather_buf(1:num_grids))
-      else
-        allocate (bin_gather_buf(1))
-      end if
-    end if
 
     halo2 = 2*da_halo
 
@@ -577,17 +567,21 @@ subroutine init_da_coupler(MPI_DA_GROUP)
     deallocate (result_data_mean)
     deallocate (var_name_ordered)
     deallocate (var_lev)
+    deallocate (d_var_name)
+    deallocate (da_var_lev)
+    deallocate (da_var_lev_start)
     deallocate (spread_b)
     deallocate (spread_a)
     deallocate (data_to_svr)
     deallocate (data_from_svr)
-    deallocate (perlin_data)
-    if (.not. da_nc_enabled) then
-      if (allocated(bin_recvcounts)) deallocate (bin_recvcounts)
-      if (allocated(bin_displs)) deallocate (bin_displs)
-      if (allocated(bin_all_bounds)) deallocate (bin_all_bounds)
-      if (allocated(bin_gather_buf)) deallocate (bin_gather_buf)
-      if (associated(bin_data)) deallocate (bin_data)
+    if (allocated(perlin_data)) deallocate (perlin_data)
+    if (allocated(nc_data)) deallocate (nc_data)
+    if (allocated(temp_data)) deallocate (temp_data)
+    if (trim(comm_middleware) == 'mct') then
+      if (associated(recvdata)) deallocate (recvdata)
+      if (associated(recv_nooverlap)) deallocate (recv_nooverlap)
+      if (associated(nn_data)) deallocate (nn_data)
+      if (associated(recv_ncdata)) deallocate (recv_ncdata)
     end if
   contains
     subroutine letkf_init_members()
@@ -783,97 +777,14 @@ subroutine init_da_coupler(MPI_DA_GROUP)
         call mpi_barrier(MPI_DA_GROUP, ierr)
         call log_print_root("END: da_output_nc")
       else
-        ! 使用 MPI_Gatherv：各 rank 打包本地块，gather 到 rank0 后写 bin；复用 write_bin_gather
         call log_print_root("BEGIN: da_output_binary")
-        if (.not. allocated(temp_data)) allocate (temp_data(num_lon, num_lat, dnn_max))
-        call setup_bin_gather_bounds()
-        call write_bin_gather(da_data_mean, "axb")
-        call write_bin_gather(result_data_mean, "axa")
+        call da_output_bin(MPI_DA_GROUP, myrank, lsize_da, xst, xed, yst, yed, &
+                          local_nlat, local_nlon, num_lon, num_lat, dnn_max, da_nmax, &
+                          num_grids, curr_time_str, da_data_mean, result_data_mean, temp_data)
         call log_print_root("END: da_output_binary")
       end if
       call log_notice("END: LETKF output, Cycle "//to_str(ts))
     end subroutine letkf_output_nc_or_bin
-
-    subroutine setup_bin_gather_bounds()
-      integer :: r
-      integer(4) :: xst_r, xed_r, yst_r, yed_r, lnlat_r, lnlon_r
-      integer(4) :: send_bounds(4)
-      send_bounds(1) = xst
-      send_bounds(2) = xed
-      send_bounds(3) = yst
-      send_bounds(4) = yed
-      call MPI_Gather(send_bounds, 4, MPI_INTEGER, bin_all_bounds, 4, MPI_INTEGER, 0, MPI_DA_GROUP, ierr)
-      if (myrank == 0) then
-        do r = 0, lsize_da - 1
-          xst_r = bin_all_bounds(4*r + 1)
-          xed_r = bin_all_bounds(4*r + 2)
-          yst_r = bin_all_bounds(4*r + 3)
-          yed_r = bin_all_bounds(4*r + 4)
-          lnlat_r = yed_r - yst_r + 1
-          lnlon_r = xed_r - xst_r + 1
-          bin_recvcounts(r + 1) = lnlat_r*lnlon_r*dnn_max
-          if (r == 0) then
-            bin_displs(r + 1) = 0
-          else
-            bin_displs(r + 1) = bin_displs(r) + bin_recvcounts(r)
-          end if
-        end do
-      end if
-      call MPI_Bcast(bin_recvcounts, lsize_da, MPI_INTEGER, 0, MPI_DA_GROUP, ierr)
-      call MPI_Bcast(bin_displs, lsize_da, MPI_INTEGER, 0, MPI_DA_GROUP, ierr)
-    end subroutine setup_bin_gather_bounds
-
-    subroutine write_bin_gather(mean_field, file_prefix)
-      axb_type, intent(in) :: mean_field(da_nmax, 1:local_nlat, 1:local_nlon)
-      character(*), intent(in) :: file_prefix
-      integer :: r, jj, ii, kk
-      integer(4) :: xst_r, xed_r, yst_r, yed_r, lnlat_r, lnlon_r, off
-      integer(4) :: sendcount
-#if yb_size == 4
-      integer, parameter :: BIN_MPI_REAL = MPI_REAL
-#else
-      integer, parameter :: BIN_MPI_REAL = MPI_DOUBLE_PRECISION
-#endif
-      debug_int = 0
-      do jj = 1, local_nlat
-        do ii = 1, local_nlon
-          do kk = 1, dnn_max
-            debug_int = debug_int + 1
-            if (kk > (dnn_max - da_nmax)) then
-              bin_data(debug_int) = mean_field(kk - (dnn_max - da_nmax), jj, ii)
-            else
-              bin_data(debug_int) = 0.0
-            end if
-          end do
-        end do
-      end do
-      sendcount = dnn_max*local_nlat*local_nlon
-      call MPI_Gatherv(bin_data, sendcount, BIN_MPI_REAL, &
-                       bin_gather_buf, bin_recvcounts, bin_displs, BIN_MPI_REAL, 0, MPI_DA_GROUP, ierr)
-      if (myrank == 0) then
-        do r = 0, lsize_da - 1
-          xst_r = bin_all_bounds(4*r + 1)
-          xed_r = bin_all_bounds(4*r + 2)
-          yst_r = bin_all_bounds(4*r + 3)
-          yed_r = bin_all_bounds(4*r + 4)
-          lnlat_r = yed_r - yst_r + 1
-          lnlon_r = xed_r - xst_r + 1
-          off = bin_displs(r + 1)
-          do jj = 1, lnlat_r
-            do ii = 1, lnlon_r
-              do kk = 1, dnn_max
-                temp_data(xst_r + ii - 1, yst_r + jj - 1, kk) = bin_gather_buf(off + (jj - 1)*lnlon_r*dnn_max + (ii - 1)*dnn_max + kk)
-              end do
-            end do
-          end do
-        end do
-        bin_path = trim(file_prefix)//"_"//curr_time_str//".bin"
-        da_size = 4*num_grids
-        open (10, file=bin_path, access='direct', form='unformatted', status='replace', recl=da_size)
-        write (10, rec=1) temp_data
-        close (10)
-      end if
-    end subroutine write_bin_gather
 
     subroutine letkf_save_checkpoint()
       if (checkpoint_enabled == 1 .and. mod(ts, checkpoint_freq) == 0) then

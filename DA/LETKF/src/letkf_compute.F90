@@ -41,8 +41,6 @@ subroutine letkf_compute_nooverlap(xb, axb, xa, axa, ntimes, &
    ! rloc     : localization function
    ! rdiaginv : observation error
 
-   yb_type :: obslon(MAX_OBS)
-   yb_type :: obslat(MAX_OBS)
    integer :: oi, oj, ok, ol, ovars, bi
    yb_type :: r8tmp
 

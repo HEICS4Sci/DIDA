@@ -43,6 +43,16 @@ if (( $# == 2)); then
     | awk -F= '{print $2}' \
     | tr -d '[:space:]')
 
+  # 读取 ai_model_name（用于 x86 平台线程数：Fengwu=4，Fuxi=8）
+  ai_model_name=$(grep -i '^[[:space:]]*ai_model_name' "$nl_file" \
+    | sed 's/!.*//' \
+    | awk -F= '{print $2}' \
+    | sed 's/["'\'']//g' \
+    | tr -d '[:space:]' \
+    | tr '[:upper:]' '[:lower:]')
+  # 未设置或空时默认按 fengwu 处理
+  [[ -z "$ai_model_name" ]] && ai_model_name=fengwu
+
   # 打印确认（num_proc 等仅用于 MPI/sbatch，Python 从 namelist 自读）
   num_proc_ai=$atm_ensemble_total
   num_proc_da=$da_stride
@@ -59,6 +69,7 @@ if (( $# == 2)); then
   echo "[INFO] atm_ensemble_total = $atm_ensemble_total"
   echo "[INFO] num_proc_ai = $num_proc_ai, num_proc_da = $num_proc_da, num_proc = $num_proc"
   echo "[INFO] ai_use_python = $ai_use_python, ai_share_process = $ai_share_process"
+  echo "[INFO] ai_model_name = $ai_model_name"
 
   py_script=ai_models.py
   submit_script=./submit/$DIDA_PLATFORM.sh
@@ -68,11 +79,15 @@ if (( $# == 2)); then
   cd $work_dir
 
   # 作业在 work_dir 下运行，namelist 已复制为 namelists.input，传相对路径即可
-  export atm_ensemble_total ai_use_python num_proc_ai num_proc_da num_proc py_script
+  export atm_ensemble_total ai_use_python num_proc_ai num_proc_da num_proc py_script ai_model_name
   export namelist_path="namelists.input"
 
   if [[ "$DIDA_PLATFORM" == "x86" ]]; then
-    export OMP_NUM_THREADS=8
+    if [[ "$ai_model_name" == "fengwu" ]]; then
+      export OMP_NUM_THREADS=4
+    else
+      export OMP_NUM_THREADS=8
+    fi
     ntasks_per_node=`expr 64 / $OMP_NUM_THREADS`
     mo_num=`expr $num_proc % $ntasks_per_node`
     if [ $mo_num -gt "0" ]; then

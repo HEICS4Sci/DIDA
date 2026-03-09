@@ -10,8 +10,10 @@ ulimit -c unlimited
 
 if [[ "$ai_use_python" == "true" ]]; then
     cmd="mpirun -n $num_proc_da  ./dida.exe ./namelists.input : -n $num_proc_ai  /online1/thdida_group/share/miniconda3/envs/dida26new/bin/python ./$py_script \"$namelist_path\""
+    # cmd="mpirun -n $num_proc_da  /usr/bin/time -v ./dida.exe ./namelists.input : -n $num_proc_ai  /online1/thdida_group/share/miniconda3/envs/dida26new/bin/python ./$py_script \"$namelist_path\""
 else
     cmd="mpirun -n $num_proc  ./dida.exe ./namelists.input"
+    # cmd="mpirun -n $num_proc  /usr/bin/time -v ./dida.exe ./namelists.input"
 fi
 
 echo $cmd

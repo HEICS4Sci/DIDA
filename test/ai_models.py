@@ -20,7 +20,7 @@ import gc
 import time
 from datetime import datetime, timedelta
 from inference import get_fuxi_model, _load_config, make_times, Forcing, generate_input, degenerate_output
-from networks.transformer import LGUnet_all
+# 100km 使用 transformer_128x256（与 mytest.py 一致），25km 使用 transformer
 
 # 静态控制：改为 True 可开启所有 tprint 打印
 PYTHON_VERBOSE = True
@@ -523,6 +523,11 @@ def Fengwu_model_init(env):
     model_checkpoint = os.path.join(base_dir, env.cfg["checkpoint"])
     mean_npy_path = os.path.join(base_dir, env.cfg["mean_npy"])
     std_npy_path = os.path.join(base_dir, env.cfg["std_npy"])
+    # 与 mytest.py 一致：100km 用 transformer_128x256（接受 window_size 为 int），25km 用 transformer
+    if env.resolution_name == "100km":
+        from networks.transformer_128x256 import LGUnet_all
+    else:
+        from networks.transformer import LGUnet_all
     model = LGUnet_all(
         img_size=env.cfg["img_size"],
         patch_size=env.cfg["patch_size"],

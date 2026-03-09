@@ -68,7 +68,6 @@ add_subdirectory(../NN/fengwu ${CMAKE_BINARY_DIR}/NN_fengwu)
 
 if(DIDA_PLATFORM STREQUAL "sw")
   set(dnn_files
-    ../EnDNN/src/module_da.F90
     ../EnDNN/src/module_da_config.F90
     ../EnDNN/src/module_da_coupler.F90
     ../EnDNN/src/module_da_parallel.F90
@@ -77,7 +76,6 @@ if(DIDA_PLATFORM STREQUAL "sw")
   )
 else()
   set(dnn_files
-    ../EnDNN/src/module_da.F90
     ../EnDNN/src/module_da_config.F90
     ../EnDNN/src/module_da_coupler.F90
     ../EnDNN/src/module_da_parallel.F90

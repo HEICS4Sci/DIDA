@@ -7,8 +7,8 @@ module da_output_mod
   !use redis_mod
   use flogger
   use string
-#ifdef DIDA_X86
   use mpi
+#ifdef DIDA_X86
   use pnetcdf
 #else
   use fiona
@@ -709,6 +709,150 @@ contains
 
   end subroutine da_output_nc
 #endif
+
+  ! 使用 MPI_Gatherv：各 rank 打包本地块，gather 到 rank0 后写 bin。temp_data 由调用方传入，未分配时在 rank0 分配，不在此处 deallocate。
+  subroutine da_output_bin(MPI_DA_GROUP, myrank, lsize_da, xst, xed, yst, yed, &
+                           local_nlat, local_nlon, num_lon, num_lat, dnn_max, da_nmax, &
+                           num_grids, curr_time_str, da_data_mean, result_data_mean, temp_data)
+    integer, intent(in) :: MPI_DA_GROUP, myrank, lsize_da
+    integer, intent(in) :: xst, xed, yst, yed, local_nlat, local_nlon, num_lon, num_lat
+    integer, intent(in) :: dnn_max, da_nmax, num_grids
+    character(len=*), intent(in) :: curr_time_str
+    axb_type, intent(in) :: da_data_mean(da_nmax, 1:local_nlat, 1:local_nlon)
+    axb_type, intent(in) :: result_data_mean(da_nmax, 1:local_nlat, 1:local_nlon)
+    real(4), allocatable, intent(inout), dimension(:, :, :) :: temp_data
+
+    integer :: ierr, r, jj, ii, kk, debug_int
+    integer(4) :: xst_r, xed_r, yst_r, yed_r, lnlat_r, lnlon_r, off
+    integer(4) :: sendcount
+#if yb_size == 4
+    integer, parameter :: BIN_MPI_REAL = MPI_REAL
+#else
+    integer, parameter :: BIN_MPI_REAL = MPI_DOUBLE_PRECISION
+#endif
+    integer(4) :: send_bounds(4)
+    integer :: da_size
+    character(200) :: bin_path
+
+    axb_type, allocatable, dimension(:) :: bin_data, bin_gather_buf
+    integer(4), allocatable :: bin_recvcounts(:), bin_displs(:), bin_all_bounds(:)
+
+    allocate (bin_data(1:dnn_max*local_nlat*local_nlon))
+    allocate (bin_recvcounts(lsize_da), bin_displs(lsize_da), bin_all_bounds(4*lsize_da))
+    if (myrank == 0) then
+      allocate (bin_gather_buf(1:num_grids))
+      if (.not. allocated(temp_data)) allocate (temp_data(num_lon, num_lat, dnn_max))
+    else
+      allocate (bin_gather_buf(1))
+    end if
+
+    ! setup_bin_gather_bounds
+    send_bounds(1) = xst
+    send_bounds(2) = xed
+    send_bounds(3) = yst
+    send_bounds(4) = yed
+    call MPI_Gather(send_bounds, 4, MPI_INTEGER, bin_all_bounds, 4, MPI_INTEGER, 0, MPI_DA_GROUP, ierr)
+    if (myrank == 0) then
+      do r = 0, lsize_da - 1
+        xst_r = bin_all_bounds(4*r + 1)
+        xed_r = bin_all_bounds(4*r + 2)
+        yst_r = bin_all_bounds(4*r + 3)
+        yed_r = bin_all_bounds(4*r + 4)
+        lnlat_r = yed_r - yst_r + 1
+        lnlon_r = xed_r - xst_r + 1
+        bin_recvcounts(r + 1) = lnlat_r*lnlon_r*dnn_max
+        if (r == 0) then
+          bin_displs(r + 1) = 0
+        else
+          bin_displs(r + 1) = bin_displs(r) + bin_recvcounts(r)
+        end if
+      end do
+    end if
+    call MPI_Bcast(bin_recvcounts, lsize_da, MPI_INTEGER, 0, MPI_DA_GROUP, ierr)
+    call MPI_Bcast(bin_displs, lsize_da, MPI_INTEGER, 0, MPI_DA_GROUP, ierr)
+
+    ! write_bin_gather for axb
+    debug_int = 0
+    do jj = 1, local_nlat
+      do ii = 1, local_nlon
+        do kk = 1, dnn_max
+          debug_int = debug_int + 1
+          if (kk > (dnn_max - da_nmax)) then
+            bin_data(debug_int) = da_data_mean(kk - (dnn_max - da_nmax), jj, ii)
+          else
+            bin_data(debug_int) = 0.0
+          end if
+        end do
+      end do
+    end do
+    sendcount = dnn_max*local_nlat*local_nlon
+    call MPI_Gatherv(bin_data, sendcount, BIN_MPI_REAL, &
+                     bin_gather_buf, bin_recvcounts, bin_displs, BIN_MPI_REAL, 0, MPI_DA_GROUP, ierr)
+    if (myrank == 0) then
+      do r = 0, lsize_da - 1
+        xst_r = bin_all_bounds(4*r + 1)
+        xed_r = bin_all_bounds(4*r + 2)
+        yst_r = bin_all_bounds(4*r + 3)
+        yed_r = bin_all_bounds(4*r + 4)
+        lnlat_r = yed_r - yst_r + 1
+        lnlon_r = xed_r - xst_r + 1
+        off = bin_displs(r + 1)
+        do jj = 1, lnlat_r
+          do ii = 1, lnlon_r
+            do kk = 1, dnn_max
+              temp_data(xst_r + ii - 1, yst_r + jj - 1, kk) = bin_gather_buf(off + (jj - 1)*lnlon_r*dnn_max + (ii - 1)*dnn_max + kk)
+            end do
+          end do
+        end do
+      end do
+      bin_path = trim("axb")//"_"//curr_time_str//".bin"
+      da_size = 4*num_grids
+      open (10, file=bin_path, access='direct', form='unformatted', status='replace', recl=da_size)
+      write (10, rec=1) temp_data
+      close (10)
+    end if
+
+    ! write_bin_gather for axa
+    debug_int = 0
+    do jj = 1, local_nlat
+      do ii = 1, local_nlon
+        do kk = 1, dnn_max
+          debug_int = debug_int + 1
+          if (kk > (dnn_max - da_nmax)) then
+            bin_data(debug_int) = result_data_mean(kk - (dnn_max - da_nmax), jj, ii)
+          else
+            bin_data(debug_int) = 0.0
+          end if
+        end do
+      end do
+    end do
+    call MPI_Gatherv(bin_data, sendcount, BIN_MPI_REAL, &
+                     bin_gather_buf, bin_recvcounts, bin_displs, BIN_MPI_REAL, 0, MPI_DA_GROUP, ierr)
+    if (myrank == 0) then
+      do r = 0, lsize_da - 1
+        xst_r = bin_all_bounds(4*r + 1)
+        xed_r = bin_all_bounds(4*r + 2)
+        yst_r = bin_all_bounds(4*r + 3)
+        yed_r = bin_all_bounds(4*r + 4)
+        lnlat_r = yed_r - yst_r + 1
+        lnlon_r = xed_r - xst_r + 1
+        off = bin_displs(r + 1)
+        do jj = 1, lnlat_r
+          do ii = 1, lnlon_r
+            do kk = 1, dnn_max
+              temp_data(xst_r + ii - 1, yst_r + jj - 1, kk) = bin_gather_buf(off + (jj - 1)*lnlon_r*dnn_max + (ii - 1)*dnn_max + kk)
+            end do
+          end do
+        end do
+      end do
+      bin_path = trim("axa")//"_"//curr_time_str//".bin"
+      open (10, file=bin_path, access='direct', form='unformatted', status='replace', recl=da_size)
+      write (10, rec=1) temp_data
+      close (10)
+    end if
+
+    deallocate (bin_data, bin_recvcounts, bin_displs, bin_all_bounds, bin_gather_buf)
+  end subroutine da_output_bin
 
 !     subroutine da_output_redis(pid, MPI_DA_GROUP,rc, latids, latide, lonids, lonide, &
 !                da_2d_num, da_3d_num, da_var_name_list, date_char, axb, axa, spread_b, spread_a)
