@@ -23,6 +23,7 @@
 | **dnn_max**                | DNN 变量层数之和            | `sum(dnn_var_lev)`                                                                    |
 | **nc_mem**                 | 本进程 NC 成员数            | 由 `svr_ensemble`、`da_group` 划分                                                        |
 | **num_grids_coupler**      | DA coupler 中“格点×变量”总数 | **dnn_max × num_lon × num_lat**（全局）                                                   |
+| **local_grids**（通信 MCT）  | MCT 通信 buffer 中 nn_data 用 | **local_nlat × local_nlon × dnn_max**（单进程 coupler 格点×变量层数）；其余章节 local_grids 多为 local_nlat×local_nlon |
 
 
 ---
@@ -191,15 +192,54 @@ DA↔NN、DA 内 Gather 等通信专用缓冲；按 **comm_middleware** 分 MCT 
 **2.4.1 MCT（comm_middleware == 'mct'）**
 
 
-| 来源                    | 数组/变量          | 维度/类型               | 计算公式       | 说明          |
-| --------------------- | -------------- | ------------------- | ---------- | ----------- |
-| module_da_coupler.F90 | recvdata       | (avsize) axb_type   | avsize×B   | MCT 收 DA 格点 |
-| module_da_coupler.F90 | recv_nooverlap | (av_nsize) axb_type | av_nsize×B | 无重叠收        |
-| module_da_coupler.F90 | nn_data        | (nn_size) axb_type  | nn_size×B  | NN 收/发缓冲    |
-| module_da_coupler.F90 | recv_ncdata    | (nc_size) axb_type  | nc_size×B  | NC 收缓冲      |
+| 来源                    | 数组/变量          | 维度/类型               | 近似计算公式                              | 说明          |
+| --------------------- | -------------- | ------------------- | ----------------------------------- | ----------- |
+| module_da_coupler.F90 | recvdata       | (avsize) axb_type   | num_lev×local_nlat×local_nlon×ens×B | MCT 收 DA 格点 |
+| module_da_coupler.F90 | recv_nooverlap | (av_nsize) axb_type | num_lev×local_nlat×local_nlon×ens×B | 无重叠收        |
+| module_da_coupler.F90 | nn_data        | (nn_size) axb_type  | local_grids×ens×B                   | NN 收/发缓冲（local_grids = local_nlat×local_nlon×dnn_max） |
+| module_da_coupler.F90 | recv_ncdata    | (nc_size) axb_type  | num_grids_coupler×B                   | NC 收缓冲（仅 nc_mem>0 的 rank）      |
 
+**2.4.1.1 近似公式与精确来源**
 
-avsize / av_nsize / nn_size / nc_size = GlobalSegMap_lsize(对应 Map)，量级约为本进程格点×变量×成员相关。
+- **recvdata / recv_nooverlap**：精确值为 `GlobalSegMap_lsize(DA_GSMap/DA_N_GSMap, MPI_DA_GROUP)×B`（带/无 halo 的 DA 格点×ens）。**近似**：二者均取 **num_lev×local_nlat×local_nlon×ens×B**（忽略 halo 与周期边界差异）。
+- **nn_data**：精确值为 `GlobalSegMap_lsize(DA_NN_MAP, MPI_DA_GROUP)×B`，量纲为 mem_num×local_nlat×local_nlon×dnn_max。**近似**：**local_grids×ens×B**，其中 **local_grids = local_nlat×local_nlon×dnn_max**（coupler 语境下局部格点×变量层数）。
+- **recv_ncdata**：精确值为 `GlobalSegMap_lsize(NC_MAP, MPI_DA_GROUP)×B`，**仅 nc_mem>0 的 rank 非零**。**近似**：**num_grids_coupler×B**（num_lon×num_lat×dnn_max，与 nc_data 单成员同形）。**M_MCT_buffer 中已含此项**（见 2.4.1.2）（见下节合计）。
+
+**2.4.1.2 MCT buffer（合并：通信数组 + AttrVect 常驻 + Rearranger 临时）**
+
+以下合并 coupler 显式分配的通信数组、init_da_coupler 中 4 个 AttrVect 常驻内存、以及 Rearranger_rearrange 内部临时 buffer，统一为 **M_MCT_buffer**。符号：**avsize** / **av_nsize** 见 2.4.1.1（近似 num_lev×local_nlat×local_nlon×ens）；**nn_size** ≈ ens×local_nlat×local_nlon×dnn_max；**nc_size**（仅 nc_mem>0）≈ nc_mem×num_lon×num_lat×dnn_max；**n_var** = dnn_var_name 中变量个数（= len(dnn_var_lev)）。
+
+**(1) 常驻：coupler 通信数组 + AttrVect**
+
+| 项 | 来源 | 大小（字节） |
+|----|------|----------------|
+| recvdata | module_da_coupler | avsize×B |
+| recv_nooverlap | module_da_coupler | av_nsize×B |
+| nn_data | module_da_coupler | nn_size×B |
+| recv_ncdata | module_da_coupler（nc_mem>0） | nc_size×B |
+| DA_AV | AttrVect_init(rList=dnn_var_name, lsize=avsize) | avsize×n_var×B |
+| DA_AV_N | AttrVect_init(rList=dnn_var_name, lsize=av_nsize) | av_nsize×n_var×B |
+| DA_AV_NN | AttrVect_init(rList="val", lsize=nn_size) | nn_size×B |
+| NC_AV | AttrVect_init(rList="val", lsize=nc_size)（nc_mem>0） | nc_size×B |
+
+**(2) 峰值（可选）：Rearranger_rearrange 内部临时**
+
+在 `m_Rearranger.F90::rearrange_` 内按次 allocate：RSendBuf(av_nsize×numr×B)、RRecvBuf(avsize×numr×B)，numr = n_var；子程序结束前 deallocate。可选 SourceAvtmp(av_nsize×numr×B) 当 Sendunordered 时。合计约 **(av_nsize+avsize)×n_var×B**（+ 可选一份 av_nsize×n_var×B）。
+
+**单进程 MCT buffer 合计（字节）：**
+
+- **常驻**（用于 calc_mem 与总公式）：
+```
+M_MCT_buffer = (avsize + av_nsize)×(1 + n_var)×B + 2×nn_size×B + [nc_mem>0: 2×nc_size×B]
+             ≈ 2×num_lev×local_nlat×local_nlon×ens×(1+n_var)×B
+               + 2×ens×local_nlat×local_nlon×dnn_max×B
+               + [nc_mem>0: 2×nc_mem×num_lon×num_lat×dnn_max×B]
+```
+
+- **峰值**（可选，与 RES 跃升对照）：常驻 + **(av_nsize+avsize)×n_var×B**（+ 可选 SourceAvtmp）。
+
+示例（fuxi-153，num_lev=13，local_nlat×local_nlon≈25312，ens=153，n_var=10，dnn_max=70，B=4，nc_mem=0）：  
+常驻 ≈ 2×13×25312×153×(1+10)×4 + 2×153×25312×70×4 ≈ **14.4 GB + 2.2 GB ≈ 16.6 GB/进程**；峰值再加 Rearranger 临时约 4 GB，可达 **约 20 GB/进程**。
 
 **2.4.2 GT（comm_middleware == 'gt'）**
 
@@ -214,12 +254,12 @@ avsize / av_nsize / nn_size / nc_size = GlobalSegMap_lsize(对应 Map)，量级�
 
 **本类合计：**
 
-- **MCT**：`M_通信(MCT) = (avsize + av_nsize + nn_size + nc_size)×B`
+- **MCT**：采用合并后的 **M_MCT_buffer**（见 2.4.1.2），含 recvdata/recv_nooverlap/nn_data/recv_ncdata 与 4 个 AttrVect 常驻。
 - **GT**：`M_通信(GT) = 2×local_nlon×local_nlat×dnn_max×ens×B + [nc_mem>0: num_grids_coupler×nc_mem×B + local_nlon×local_nlat×dnn_max×ens×B；否则 1×B]`
 
 ```
-M_通信_MCT =  (avsize + av_nsize + nn_size + nc_size)×B
-M_通信_GT  = 2ensxlocal_gridsxB + num_gridsxB
+M_MCT_buffer = 2×num_lev×local_nlat×local_nlon×ens×(1+n_var)×B + 2×ens×local_nlat×local_nlon×dnn_max×B + [nc_mem>0: 2×nc_mem×num_lon×num_lat×dnn_max×B]
+M_通信_GT    = 2ens×local_grids×B + num_grids×B
 ```
 
 ---
@@ -251,23 +291,34 @@ M_通信_GT  = 2ensxlocal_gridsxB + num_gridsxB
 **按类合计：**
 
 ```
-M_初始化           = 5xnum_gridsxB
-M_局部格点         ≈ 6(ens+1)xlocal_gridsxB
-M_观测             ≈ ensxOxBxda_nmax + ((ens+5)B+12)M
-M_LETKF计算        ≈ 6ens²×B + 2ensxMxB
-M_输出             = local_gridsxB ( + num_grids x B [bin输出] )
-M_通信_GT          = 2ensxlocal_gridsxB + num_gridsxB
+M_初始化           = 5×num_grids×B
+M_局部格点         = (4×ens×da_nmax + 6×da_nmax + 2×ens×dnn_max)×local_2d×B   （local_2d = local_nlat×local_nlon）
+M_观测             ≈ ens×O×B×da_nmax + ((ens+5)B+12)M
+M_LETKF计算        ≈ 6ens²×B + 2ens×M×B
+M_输出             = local_grids×B ( + num_grids×B [bin输出] )
+M_MCT_buffer       = 2×num_lev×local_nlat×local_nlon×ens×(1+n_var)×B + 2×ens×local_nlat×local_nlon×dnn_max×B + [nc_mem>0: 2×nc_mem×num_lon×num_lat×dnn_max×B]
+M_通信_GT          = 2×ens×local_grids×B + num_grids×B
 ```
+
+（MCT 时通信项取 **M_MCT_buffer**（2.4.1.2 合并）；**M_局部格点** 使用 **local_2d = local_nlat×local_nlon** 与各插桩数组逐项对应。）
 
 **总内存估计：**
 
+- **comm_middleware = 'mct'** 时，通信项取 **M_MCT_buffer**（含 recvdata/recv_nooverlap/nn_data/recv_ncdata 与 4 个 AttrVect 常驻）：
 ```
-M_overall
-= 5num_gridsxB ( + num_gridsxB [GT IO]) + ( + num_grids x B [bin输出] )
-+ (8ens+7)xlocal_gridsxB
-+ 6ens²×B
-+ (3ensB + 5B + 12) M
-+ ensxOxBxda_nmax
+M_overall(MCT)
+= 5×num_grids×B + ( + num_grids×B [bin输出] )
++ (4×ens×da_nmax + 6×da_nmax + 2×ens×dnn_max)×local_2d×B
++ 2×num_lev×local_nlat×local_nlon×ens×(1+n_var)×B + 2×ens×local_nlat×local_nlon×dnn_max×B + [nc_mem>0: 2×nc_mem×num_lon×num_lat×dnn_max×B]
++ 6ens²×B + (3ensB+5B+12)M + ens×O×B×da_nmax
+```
+
+- **comm_middleware = 'gt'** 时，通信项取 **M_通信_GT**（原公式）：
+```
+M_overall(GT)
+= 5×num_grids×B ( + num_grids×B [GT IO] ) + ( + num_grids×B [bin输出] )
++ (8ens+7)×local_grids×B
++ 6ens²×B + (3ensB+5B+12)M + ens×O×B×da_nmax
 ```
 
 ---
@@ -291,6 +342,78 @@ M_overall
 | module_layer.F90       | 进程 local（局部格点）                         | 本层格点×4 + 上层格点×4 + O(lon_num)                                                                                                                                                                  |
 | da_output.F90          | Output（NC）                             | (n_lev_out×B+B)×n_lon_out×n_lat_out + n_lev_out×4（NC 格式输出缓冲）                                                                                                                                  |
 
+---
+
+## 6. 估算与实际 RES 差异说明
+
+`calc_mem.py` 给出的是**单 DA 进程**的静态上界估计（约 14–15 GB 量级，随 namelist 与 O/M 变化）。实际观测到的 **RES 明显更大（如 32 GB 以上）** 时，常见原因如下。
+
+### 6.1 公式未覆盖或保守的项
+
+| 原因 | 说明 | 量级参考 |
+|------|------|----------|
+| **obs_num 与 O 不一致** | `calc_mem` 中 M_观测 使用 **O**（局地化半径内观测数，如 14365）。而 **read_obs_mod** 中 lat/lon/ph、dis_yo、**pro_yb**、obs_rinv、randn_3d 等按 **obs_num** 分配；obs_num 常为“本进程总观测数”或“交换前观测数”，可能远大于 O。若 obs_num ≈ 5×10⁴～10⁵，仅 pro_yb 一项即可多出约 2～6 GB。 | 视 obs_num 比 O 大多少，可多出数 GB |
+| **halo 未计入** | 公式中**忽略 halo**，格点按 local_nlat×local_nlon 计。实际 xb/axb/xa/axa 等为 `(1-halo:nlat+halo, 1-halo:nlon+halo)`，单进程格点数约增加 10%～25%。 | M_局部格点 的 10%～25% |
+| **栈上数组** | letkf_run 中 yb(ens,M)、dis/rdiaginv/rloc 等，letkf_compute 中 valid_indices(M)、valid_gc(M)、trans/overline_w/evd_mat 等为**栈上**分配，未在公式中逐项计入。 | 约 0.1～0.2 GB |
+| **Fuxi/Python 进程** | **calc_mem 只估 DA 进程**。若 RES 来自 **ai_use_python=.true.** 的 Fuxi 推理进程，则未包含模型权重、激活、PyTorch 等，单进程可达十 GB 级。 | 不估，视模型与 batch 而定 |
+
+### 6.2 观测到的 32 GB 是哪个对象？
+
+- **若是单 DA 进程的 RES**：14.7 + obs_num 导致多出的 2～6 GB + halo 约 1～2 GB + 栈与碎片，可到 18～24 GB；若 read_obs 的 obs_num 很大（如接近 M 或全局观测数），再叠加 MCT/库等，达到 32 GB 量级是可能的。
+- **若是单节点总 RES**：若该节点跑 2 个 DA 进程，2×14.7 ≈ 29 GB，再加 halo、obs、栈和系统/库，超过 32 GB 属正常。
+
+### 6.3 建议
+
+1. **统一口径**：确认 32 GB 是**单进程 RES** 还是**单节点总 RES**；若是节点，记录该节点上的 MPI 进程数。
+2. **核对 obs_num**：在 log 中确认 `[read_obs_mod] obs_num=` 或 `obs_ordered%obs_num` 的数值；若远大于当前传入的 **O**，应用实际 obs_num 重算 M_观测（或增加 `--O` 到接近 obs_num 做上界估计）。
+3. **Fuxi 进程**：若 32 GB 来自 Python/Fuxi 进程，需单独估该进程（模型+推理），与 calc_mem 的 DA 估计分开看。
+
+---
+
+## 7. MCT 库（AttrVect / Rearranger / Transfer / Router）内存泄漏检查
+
+对 **data/DIDA/LIB/MCT** 下 AttrVect、Rearranger、MCT Send/Recv（Transfer）、Router 等模块的 allocate/deallocate 与 init/clean 对应关系做了逐项核对，结论如下。
+
+### 7.1 结论概览
+
+| 模块 | 结论 | 说明 |
+|------|------|------|
+| **AttrVect** | 无泄漏 | `init_` 仅分配 `iAttr/rAttr`，`clean_` 中在 `associated` 下统一 deallocate；所有调用方（GeneralGrid、SpatialIntegral、Transfer、Rearranger、SparseMatrix 等）在临时 AttrVect 使用后均调用 `AttrVect_clean`。 |
+| **Rearranger** | 无泄漏 | `clean_` 依次 `Router_clean(SendRouter/RecvRouter)`、`deallocate(LocalPack)`。`rearrange_` 内分配的 ISendBuf/IRecvBuf/RSendBuf/RRecvBuf 及临时 `SourceAvtmp` 均在子程序末尾同一路径 deallocate / AttrVect_clean。 |
+| **Transfer (MCT_Send/MCT_Recv)** | 正常使用下无泄漏 | `isend_`/`irecv_` 分配的 `Rout%ip1(proc)%pi`、`Rout%rp1(proc)%pr` 在 `waitsend_`/`waitrecv_` 中释放。阻塞接口 `send_`/`recv_` 内部会调用 wait，故成对使用无泄漏。 |
+| **Router** | 存在一类潜在泄漏（见下） | `Router_clean` 只做 `deallocate(Rout%ip1, Rout%rp1)`；`ip1/rp1` 为 **pointer** 数组，其元素内的 `pi`/`pr` 由 Transfer 在 isend/irecv 时 allocate，**不会**随数组 deallocate 自动释放。若在**未调用 waitsend/waitrecv** 的情况下调用 `Router_clean`，这些 buffer 会泄漏。 |
+
+### 7.2 AttrVect
+
+- **分配**：`m_AttrVect.F90::init_` 中 `allocate(aV%iAttr(nIA,n), aV%rAttr(nRA,n))`。
+- **释放**：`clean_` 中在 `associated(aV%iAttr)` / `associated(aV%rAttr)` 下分别 `deallocate(aV%iAttr)`、`deallocate(aV%rAttr)`，且先处理 List 再处理数组，无遗漏。
+- **临时 AttrVect**：`m_Transfer.F90::isend_` 中若 `unordered` 会 `AttrVect_init(aVtmp,...)` 并在末尾 `AttrVect_clean(aVtmp)`；`m_Rearranger.F90::rearrange_` 中若 `Sendunordered` 会 `AttrVect_init(SourceAvtmp,...)` 并在末尾 `AttrVect_clean(SourceAvtmp)`。其他模块（SpatialIntegral、MatAttrVectMul、AttrVectComms、Accumulator、SparseMatrix 等）均在临时 AV 用后调用 `AttrVect_clean`。
+- **exportIAttr/exportRAttr**：当调用方未提供已分配的 `outVect` 时，子程序内 `allocate(outVect(myLsize))`，内存**由调用方负责**在外部 deallocate，属接口约定而非库内泄漏。
+
+### 7.3 Rearranger
+
+- **init_**：先 `Router_init_map_i8(SendRouter/RecvRouter)`，再根据是否“自收自发”分配 `LocalPack` 或临时数组并写入 SendRouter/RecvRouter 的 seg 信息，临时数组在写完后均 `deallocate`；无“提前 return 导致 Router 或临时数组未释放”的分支。
+- **clean_**：依次 `Router_clean(SendRouter)`、`Router_clean(RecvRouter)`、`deallocate(ReArr%LocalPack)`（若 associated），无遗漏。
+- **rearrange_**：仅在入口处可能 `AttrVect_init(SourceAvtmp,...)`（Sendunordered 时）；中间分配 `ISendBuf/IRecvBuf/RSendBuf/RRecvBuf`；出口前统一 `AttrVect_clean(SourceAvtmp)`（若 Sendunordered）并 `deallocate(ISendBuf, IRecvBuf, RSendBuf, RRecvBuf)`。错误路径均为 `call die(...)` 终止进程，无“静默 return 不释放”的分支。
+
+### 7.4 Transfer（MCT Send/Recv）
+
+- **isend_**：为每个 proc 分配 `Rout%ip1(proc)%pi`、`Rout%rp1(proc)%pr`；**waitsend_** 中在 MPI_WAITALL 后对每个 proc 执行 `deallocate(Rout%ip1(proc)%pi)`、`deallocate(Rout%rp1(proc)%pr)`。阻塞 **send_** 内部调用 `waitsend_(Rout)`，故正常成对使用无泄漏。
+- **irecv_** / **waitrecv_**：同理，recv 侧 buffer 在 `waitrecv_` 中释放，**recv_** 内部调用 `waitrecv_`。
+
+### 7.5 Router 与潜在泄漏
+
+- **Router 类型**：`ip1`、`rp1` 为 `type(iptr)/type(rptr)` 的 **pointer** 数组，其元素为 `integer,dimension(:),pointer::pi` 与 `real,dimension(:),pointer::pr`。在 Fortran 中，`deallocate(Rout%ip1)` 只释放“指针数组”本身，**不会**自动释放各 `ip1(proc)%pi` 所指向的已分配内存。
+- **实际分配点**：`Rout%ip1(proc)%pi`、`Rout%rp1(proc)%pr` 的 allocate 发生在 **m_Transfer** 的 `isend_`/`irecv_` 中；释放发生在 **m_Transfer** 的 `waitsend_`/`waitrecv_` 中。
+- **潜在问题**：若应用先调用 **isend** 或 **irecv**，在**未**调用 **waitsend** / **waitrecv** 的情况下就调用 **Router_clean**，则 Transfer 在 isend/irecv 中分配的那些 buffer 将永远不会被释放（Router_clean 不负责、也无法通过 deallocate(Rout%ip1,Rout%rp1) 释放它们）。
+- **DIDA 当前用法**：DA/EnDNN 与 NN coupler 均使用 **MCT_Send => send**、**MCT_Recv => recv**（阻塞接口），内部会完成 wait，因此在调用 `Router_clean` 时这些 buffer 已释放，**当前无此泄漏**。
+- **建议**：若希望库在“误用”时也不泄漏，可在 **Router_clean** 中、在 `deallocate(Rout%ip1, Rout%rp1)` 之前，对每个 proc 增加：若 `associated(Rout%ip1(proc)%pi)` 则 `deallocate(Rout%ip1(proc)%pi)`；对 `Rout%rp1(proc)%pr` 同理。这样即使用户未调用 waitsend/waitrecv 就 clean，也不会泄漏。
+
+### 7.6 其他 MCT 模块（简要）
+
+- **m_ConvertMaps.F90 / m_SparseMatrixToMaps.F90 / m_GeneralGrid.F90**：所见 allocate 均在同一子程序或对称路径上有对应 deallocate。
+- **m_MCTWorld.F90**：init 中分配的结构在 clean 中 deallocate，对应关系清晰。
+- **m_MatAttrVectMul.F90**：临时 AttrVect（xPrimeAV、yPrimeAV、yAVre 等）在出口或错误路径均有 AttrVect_clean。
 
 ---
 
