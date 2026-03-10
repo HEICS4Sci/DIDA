@@ -15,6 +15,7 @@ from python_mct.PySegmentMap import MapInit
 from python_mct.PyRouter import RouterInit
 from python_mct.PyAttrVect import AttrVectInit
 from python_mct.PyTransfer import PyMCTRecv, PyMCTSend
+from python_mct import set_mct_realkinds
 from init_members import initial_members
 import gc
 import time
@@ -32,6 +33,16 @@ def tprint(msg, *, flush=True):
         return
     ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S.%f")
     print(f"[{ts}] {msg}", flush=flush)
+
+
+def abort_on_error(exc: BaseException, context: str = ""):
+    """打印错误与 traceback 后调用 MPI.Abort(1)，确保所有进程退出。"""
+    import traceback
+    msg = f"FATAL: {context}: {exc}" if context else f"FATAL: {exc}"
+    print(msg, file=sys.stderr, flush=True)
+    traceback.print_exc(file=sys.stderr)
+    MPI.COMM_WORLD.Abort(1)
+    sys.exit(1)
 
 
 # ---------- 分辨率配置：按 (num_lat, num_lon) 匹配 9km / 25km / 100km ----------
@@ -320,6 +331,8 @@ def init_env():
 
 
 def mct_init(env):
+    # 默认单精度，与 Fortran 侧 recvdata 等应用数组一致；可改为 'double' 与 MCT 双精度一致
+    set_mct_realkinds("single")
     tprint(
         f"[{env.ai_model_name}] BEGIN: mct init, global_rank={env.comm_rank}, local_rank={env.new_comm_rank}"
     )
@@ -392,9 +405,8 @@ def Fuxi_run(env, model, Forcing_data, recv_router, recv_vec, send_router, send_
         
             has_nan = np.isnan(tmp_result).any()
             if has_nan:
-                tprint(
-                    f"[{env.ai_model_name}] Error: nan!!! local_rank={env.new_comm_rank}, iter={iternum}",
-                    flush=True,
+                raise RuntimeError(
+                    f"[{env.ai_model_name}] nan in result, local_rank={env.new_comm_rank}, iter={iternum}"
                 )
 
             result[mem_i : mem_i + 1] = tmp_result
@@ -403,7 +415,7 @@ def Fuxi_run(env, model, Forcing_data, recv_router, recv_vec, send_router, send_
 
         result = result.reshape(env.inf_mem, env.lev_num, env.lat_num, env.lon_num)
         result = np.transpose(result, (0, 2, 3, 1))
-        result = result.reshape(env.inf_mem * env.lev_num * env.lat_num * env.lon_num).astype("float64")
+        result = result.reshape(env.inf_mem * env.lev_num * env.lat_num * env.lon_num).astype(send_vec.rVal.dtype)
         send_vec.importRAttr("val", result)
 
     tprint(
@@ -470,9 +482,8 @@ def Fengwu_run(env, model, mean, std, recv_router, recv_vec, send_router, send_v
 
             has_nan = np.isnan(tmp_result).any()
             if has_nan:
-                tprint(
-                    f"[Fengwu] Error: nan!!! local_rank={env.new_comm_rank}, iter={iternum}",
-                    flush=True,
+                raise RuntimeError(
+                    f"[Fengwu] nan in result, local_rank={env.new_comm_rank}, iter={iternum}"
                 )
 
             result[mem_i : mem_i + 1] = tmp_result
@@ -481,7 +492,7 @@ def Fengwu_run(env, model, mean, std, recv_router, recv_vec, send_router, send_v
 
         result = result.reshape(env.inf_mem, env.lev_num, env.lat_num, env.lon_num)
         result = np.transpose(result, (0, 2, 3, 1))
-        result = result.reshape(env.inf_mem * env.lev_num * env.lat_num * env.lon_num).astype("float64")
+        result = result.reshape(env.inf_mem * env.lev_num * env.lat_num * env.lon_num).astype(send_vec.rVal.dtype)
         send_vec.importRAttr("val", result)
 
     tprint(
@@ -590,67 +601,62 @@ def Fengwu_model_init(env):
 def main():
     try:
         env = init_env()
-    except Exception as e:
-        print(f"[{env.ai_model_name}] FATAL: {e}", file=sys.stderr, flush=True)
-        import traceback
-        traceback.print_exc(file=sys.stderr)
-        MPI.COMM_WORLD.Abort(1)
-        sys.exit(1)
+        tprint(
+            f"[{env.ai_model_name}] resolution={env.resolution_name}, grid={env.lat_num}x{env.lon_num}, torch threads: {torch.get_num_threads()}"
+        )
+        recv_router, recv_vec, send_router, send_vec = mct_init(env)
+        if env.ai_model_name == "Fuxi":
+            model, Forcing_data = Fuxi_model_init(env)
+        elif env.ai_model_name == "Fengwu":
+            model, mean, std = Fengwu_model_init(env)
+        else:
+            raise RuntimeError(f"{env.ai_model_name} is not supported")
 
-    tprint(
-        f"[{env.ai_model_name}] resolution={env.resolution_name}, grid={env.lat_num}x{env.lon_num}, torch threads: {torch.get_num_threads()}"
-    )
-    recv_router, recv_vec, send_router, send_vec = mct_init(env)
-    if env.ai_model_name == "Fuxi":
-        model, Forcing_data = Fuxi_model_init(env)
-    elif env.ai_model_name == "Fengwu":
-        model, mean, std = Fengwu_model_init(env)
-    else:
-        raise Exception(f"{env.ai_model_name} can not support")
-
-    # 初值阶段：init_from_nn 时由本侧提供初值（在线 Perlin 或离线读），发送 9002
-    # 从 test/ 或 test/xx/ 向上查找 build/DA/perlin/libperlin.so 或 build/libperlin.so，传入供 init_members 加载
-    _script_dir = os.path.dirname(os.path.abspath(__file__))
-    perlin_lib_path = None
-    for _up in ["", "..", "../..", "../../.."]:
-        _root = os.path.normpath(os.path.join(_script_dir, _up))
-        _lib = os.path.join(_root, "build", "DA", "perlin", "libperlin.so")
-        if os.path.isfile(_lib):
-            perlin_lib_path = os.path.abspath(_lib)
-            break
-    if perlin_lib_path is None:
+        # 初值阶段：init_from_nn 时由本侧提供初值（在线 Perlin 或离线读），发送 9002
+        # 从 test/ 或 test/xx/ 向上查找 build/DA/perlin/libperlin.so 或 build/libperlin.so，传入供 init_members 加载
+        _script_dir = os.path.dirname(os.path.abspath(__file__))
+        perlin_lib_path = None
         for _up in ["", "..", "../..", "../../.."]:
             _root = os.path.normpath(os.path.join(_script_dir, _up))
-            _lib = os.path.join(_root, "build", "libperlin.so")
+            _lib = os.path.join(_root, "build", "DA", "perlin", "libperlin.so")
             if os.path.isfile(_lib):
                 perlin_lib_path = os.path.abspath(_lib)
                 break
-    initial_members(env, send_router, send_vec, lib_path=perlin_lib_path, python_verbose=PYTHON_VERBOSE)
-    if env.ai_model_name == "Fuxi":
-        for x in range(env.num_cycles):
-            Forcing_data = Fuxi_run(
-                                env, 
-                                model=model,
-                                Forcing_data = Forcing_data, 
-                                recv_router=recv_router,
-                                recv_vec=recv_vec,
-                                send_router=send_router,
-                                send_vec=send_vec,
-                                iternum=x,
-                            )
-    elif env.ai_model_name == "Fengwu":
-        for x in range(env.num_cycles):
-            Fengwu_run(
-                        env,
-                        model=model,
-                        mean=mean,
-                        std=std,
-                        recv_router=recv_router,
-                        recv_vec=recv_vec,
-                        send_router=send_router,
-                        send_vec=send_vec,
-                        iternum=x,
-                    )
+        if perlin_lib_path is None:
+            for _up in ["", "..", "../..", "../../.."]:
+                _root = os.path.normpath(os.path.join(_script_dir, _up))
+                _lib = os.path.join(_root, "build", "libperlin.so")
+                if os.path.isfile(_lib):
+                    perlin_lib_path = os.path.abspath(_lib)
+                    break
+        initial_members(env, send_router, send_vec, lib_path=perlin_lib_path, python_verbose=PYTHON_VERBOSE)
+        if env.ai_model_name == "Fuxi":
+            for x in range(env.num_cycles):
+                Forcing_data = Fuxi_run(
+                    env,
+                    model=model,
+                    Forcing_data=Forcing_data,
+                    recv_router=recv_router,
+                    recv_vec=recv_vec,
+                    send_router=send_router,
+                    send_vec=send_vec,
+                    iternum=x,
+                )
+        elif env.ai_model_name == "Fengwu":
+            for x in range(env.num_cycles):
+                Fengwu_run(
+                    env,
+                    model=model,
+                    mean=mean,
+                    std=std,
+                    recv_router=recv_router,
+                    recv_vec=recv_vec,
+                    send_router=send_router,
+                    send_vec=send_vec,
+                    iternum=x,
+                )
+    except Exception as e:
+        abort_on_error(e, "ai_models.main")
 
 
 if __name__ == "__main__":
