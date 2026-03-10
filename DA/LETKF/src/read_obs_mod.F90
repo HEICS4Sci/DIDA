@@ -865,6 +865,7 @@ contains
       enddo
     enddo
     deallocate(obs_r_tmp)
+    deallocate(temp_err)
 
     ! read yo
     da_start_time = create_datetime(year=da_start_time_array(1),  &
@@ -1097,10 +1098,7 @@ contains
     endif
 
 130     format(20f16.8)
-    !deallocate(yo_tmp_3d)
     deallocate(randn_1d, randn_3d)
-    !deallocate(src_data)
-    deallocate(temp_err)
 !print *, "lat, lon, rinv, ph, yo ", obsinfo%lat, obsinfo%lon, obsinfo%obs_rinv, obsinfo%ph, obsinfo%dis_yo
   end subroutine read_obs_regular
 
@@ -1117,5 +1115,12 @@ contains
     if (allocated(obsinfo%obs_rinv)) deallocate(obsinfo%obs_rinv)
 
   end subroutine obs_final
+
+  ! 释放 obs_init 中分配的模块级数组，避免内存泄漏；应在 letkf_final 中调用
+  subroutine obs_deinit()
+    if (allocated(obs_type_list)) deallocate(obs_type_list)
+    if (allocated(ov_start)) deallocate(ov_start)
+    if (allocated(obs_lat_indices)) deallocate(obs_lat_indices)
+  end subroutine obs_deinit
 end module read_obs_mod
 

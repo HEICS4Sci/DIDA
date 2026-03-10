@@ -5,7 +5,6 @@ program dida
   use coupler_mod
   use flogger
   ! use gmcore_mod
-  use da_mod
   use da_parallel
   use da_coupler
   use nn_coupler

@@ -91,9 +91,9 @@ module da_namelist_mod
   real(c_float) :: persistence, amplitude, stretch
   integer :: num_members_files
   logical :: perlin_seed_perturb = .false.
-  ! TODO: fixed 153, 69
+  ! 初值文件数上限 153；层数上限需 >= Fengwu(69) 与 Fuxi(70)，取 80 兼容后续
   integer, dimension(153) :: perlin_member_counts = 1
-  real(c_float), dimension(69) :: perlin_std_profile
+  real(c_float), dimension(80) :: perlin_std_profile
 
   namelist /namelist_da/ &
     da_loc_distance, da_vert_distance, da_inflation_factor, da_gc_enable, da_gc_enable_vertical, da_obs_order, &

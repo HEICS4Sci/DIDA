@@ -417,3 +417,67 @@ M_overall(GT)
 
 ---
 
+## 8. DA 目录内存泄漏检查与修复
+
+对 **data/DIDA/DA** 下 EnDNN、LETKF、NN、utils 等模块的 allocate/deallocate 与 MCT clean 对应关系做了检查，并修复已发现泄漏。
+
+### 8.1 结论概览
+
+| 模块 | 结论 | 说明 |
+|------|------|------|
+| **module_da_coupler.F90** | 无泄漏 | MCT 分支中 start_t/length_t/start_n/length_n 等临时数组在同子程序内 deallocate；R_DA2ATM、R_DA2NN、Rearranger、AttrVect、GlobalSegMap 在结束阶段统一 Router_clean/Rearranger_clean/AttrVect_clean/GlobalSegMap_clean；da_data、result_data、recvdata、nn_data 等大数组在周期循环结束后 deallocate，GT 分支 gt_io_send/gt_io_recv 等有 allocated 判断后 deallocate。 |
+| **module_nn_coupler.F90** | 无泄漏 | recvdata、gt_io_recv_data、data_in/data_out 等均在清理路径中 if (allocated(...)) deallocate；Router_clean、AttrVect_clean、GlobalSegMap_clean、MCTWorld_clean 成对调用。 |
+| **module_da_parallel.F90** | 程序级常驻 | xb、axb、xa、axa 在 num_times==0 时 allocate，供多周期复用，**无对应 deallocate**；若 DA 作为库长期运行且需释放，应在适当时机（如程序退出前）增加 deallocate。当前为“程序生命周期内常驻”，非逐周期泄漏。 |
+| **LETKF（letkf_init / letkf_final / read_obs_mod）** | 已修复 | 见 8.2。 |
+| **grid_transfer.F90** | 无泄漏 | 各子程序内 allocate 均在正常路径或 cleanup 中有对应 deallocate；早期 return（如 num_peers<=0）前无分配。 |
+| **letkf_compute.F90 / letkf_obs.F90** | 无泄漏 | evd_mats、zero_i/zero_j、recv_max/min/avg、request/status 等均在同一子程序出口前 deallocate；obs_ordered%lat/lon 等由 letkf_final 释放。 |
+
+### 8.2 已修复的泄漏（逐文件）
+
+1. **letkf_final.F90**  
+   - **obs_lc 及组件**：在 obs_final 循环后对每个 i 增加 `deallocate(obs_lc(i)%obs_data)`、`deallocate(obs_lc(i)%nid)`，最后 `deallocate(obs_lc)`，外包 `if (allocated(obs_lc))`。  
+   - **obs_ordered%index_obs / index_lat / index_lon / index_type**：在 letkf_obs 中 allocate，此前未释放；已在 letkf_final 中增加对应 `if (allocated(...)) deallocate(...)`。  
+   - **obs_deinit()**：在 letkf_final 末尾调用，释放 read_obs_mod 模块级数组。
+
+2. **read_obs_mod.F90**  
+   - **obs_type_list、ov_start、obs_lat_indices**：新增 **obs_deinit()**，在 allocated 时 deallocate，由 letkf_final 调用。  
+   - **yo_tmp_3d、src_data**：在 **read_obs_regular** 中当 `ntimes==0` 时 allocate，出口处原先为注释掉的 deallocate；已改为在子程序末尾 `if (allocated(yo_tmp_3d)) deallocate(yo_tmp_3d)`、`if (allocated(src_data)) deallocate(src_data)`。
+
+3. **module_layer.F90**  
+   - **my_start、my_length**：在 **layer_init** 中 allocate，**layer_clean** 原先只释放 my_grid、upper_grid；已在 **layer_clean** 中增加 `if (allocated(my_start)) deallocate(my_start)`、`if (allocated(my_length)) deallocate(my_length)`。
+
+4. **module_endnn.F90 / endnn_config**  
+   - **layer_x、layer_y、layer_lev、layer_proc、color、dnn_layer_id**：在 **endnn_init** 中 allocate，此前无释放；已在 **module_endnn.F90** 中新增 **endnn_final()**，对上述数组在 allocated 时 deallocate。建议在程序结束或 DA 关闭时调用 **endnn_final()**。
+
+5. **pro_info.F90**  
+   - **grid_lat_global、grid_lon_global**：在 init 路径中 allocate，**pro_info_finalize** 原先只释放 grid_lat、grid_lon；已在 **pro_info_finalize** 中增加 `if (allocated(grid_lat_global)) deallocate(grid_lat_global)`、`if (allocated(grid_lon_global)) deallocate(grid_lon_global)`。
+
+### 8.3 按文件与变量逐项核对摘要
+
+| 文件 | 变量/分配点 | 释放点 | 状态 |
+|------|-------------|--------|------|
+| **module_da_coupler.F90** | start_t/length_t/start_n/length_n、start/length、nn_start/length_n、R_DA2ATM、da_data/result_data/…、recvdata/nn_data/…、gt_* | 同子程序内或结束块内 deallocate；MCT 资源 Router_clean 等 | 无泄漏 |
+| **module_nn_coupler.F90** | recvdata、gt_*、data_in/data_out、data_in_slice_fp32/data_out_slice_fp32、perlin_out_1d、temp_data | 清理路径 if (allocated) deallocate；Router_clean/AttrVect_clean 等 | 无泄漏 |
+| **module_da_parallel.F90** | xb、axb、xa、axa（num_times==0 时） | 无 | 程序级常驻，见 8.1 |
+| **letkf_init.F90** | obs_lc、obs_lc(i)%obs_data、obs_lc(i)%nid | letkf_final（已修复） | 已修复 |
+| **letkf_final.F90** | obs_ordered 各成员、obs_ordered%index_* | 本子程序内 deallocate + obs_deinit | 已修复 |
+| **read_obs_mod.F90** | obs_type_list、ov_start、obs_lat_indices、yo_tmp_3d、src_data、obsinfo 各成员、obs_latn_tmp 等、randn_1d/randn_3d、temp_err | obs_deinit / read_obs_regular 出口 / obs_final | 已修复 |
+| **letkf_obs.F90** | request、status、obs_ordered%lat/lon/index_* | 同子程序 deallocate；index_* 在 letkf_final | 无泄漏 |
+| **letkf_compute.F90** | evd_mats、zero_i/zero_j、recv_max/min/avg | 同子程序内 deallocate | 无泄漏 |
+| **letkf_core.F90** | iwork、work、hxens、work2、eivec、pa、work1、eival、rrloc | 同子程序内 deallocate | 无泄漏 |
+| **grid_transfer.F90** | all_colors、sender_ranks、recv_ranks、peers、comm_descs、send/recv_bufs 等 | 同子程序或 cleanup 内 deallocate | 无泄漏 |
+| **da_output.F90** | tmp_3d/tmp_2d、levdeg、bin_data/bin_gather_buf 等；rank0 内部分支 allocate(temp_data) | 同子程序 deallocate；temp_data 由调用方（coupler）在结束阶段释放 | 无泄漏 |
+| **module_layer.F90** | my_grid、upper_grid、my_start、my_length | layer_clean（已补 my_start、my_length） | 已修复 |
+| **module_endnn.F90** | layer_x、layer_y、layer_lev、layer_proc、color；endnn_config 的 dnn_layer_id | endnn_final()（新增） | 已修复，需调用 endnn_final |
+| **perlin_ensemble.F90** | input_field、std_field | 同子程序内 deallocate | 无泄漏 |
+| **pro_info.F90** | grid_lat、grid_lon、grid_lat_global、grid_lon_global | pro_info_finalize（已补 grid_lat_global、grid_lon_global） | 已修复 |
+| **utils（da_namelist_mod、splitchar、var_info 等）** | 无长期 allocatable 或 开闭文件成对 | — | 无泄漏 |
+
+### 8.4 建议
+
+- **调用 letkf_final**：主程序在 DA 结束或程序退出前应调用 **letkf_final**，以释放 LETKF/观测相关内存并执行 obs_deinit。
+- **调用 endnn_final**：若使用 endnn 分支，在程序结束或 DA 关闭时调用 **endnn_final()**，释放 layer_x/layer_y/layer_lev/layer_proc/color/dnn_layer_id。
+- **module_da_parallel 的 xb/axb/xa/axa**：若将来需要“单次同化后完全释放”，可在 da_parallel 或上层增加 finalize 路径并 deallocate 这四类数组。
+
+---
+

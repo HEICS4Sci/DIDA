@@ -211,6 +211,8 @@ contains
 
       deallocate(grid_lat)
       deallocate(grid_lon)
+      if (allocated(grid_lat_global)) deallocate(grid_lat_global)
+      if (allocated(grid_lon_global)) deallocate(grid_lon_global)
 
    end subroutine
 

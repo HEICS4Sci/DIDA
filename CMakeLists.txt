@@ -280,7 +280,7 @@ elseif(DIDA_PLATFORM STREQUAL "kp")
     link_directories(${KML_ROOT}/sve512)
     link_directories(${KML_ROOT}/sme/kblas/multi)
   endif()
-  link_directories(LIB/perlin-kp)
+  # kp 与 x86 一致：perlin 由 DA/perlin 现场 build，不再使用 LIB/perlin-kp
 else()
   include_directories(LIB/mpal-sw/include)
   include_directories(DA/NN/c_model-sw/include)

@@ -1,5 +1,6 @@
 import mpi4py.MPI as MPI
 import numpy as np
+from python_mct.realkinds import get_mct_np_dtype
 
 class AttrVect:
     def __init__(self) -> None:
@@ -43,7 +44,7 @@ def AttrVectInit(avsize:int, iList:str='', rList:str='') -> AttrVect:
     if rList != '':
         res.rList = rList.split(':')
         res.numR = len(res.rList)
-        res.rVal = np.zeros([avsize,res.numR])
+        res.rVal = np.zeros([avsize, res.numR], dtype=get_mct_np_dtype())
 
     if iList != '':
         res.iList = iList.split(':')

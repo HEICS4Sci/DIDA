@@ -3,6 +3,7 @@ import numpy as np
 from python_mct.PyAttrVect import AttrVect
 from python_mct.PyRouter import Router
 from python_mct.PyMCTWorld import pyMCTWorld
+from python_mct.realkinds import get_mct_mpi_real
 
 DefaultTag = 600
 
@@ -24,7 +25,7 @@ def PyMCTSend(Rout: Router, Av: AttrVect):
 
     if numr > 0:
         for i in range(Rout.nprocs):
-            sendRlst.append(np.zeros([Rout.locsize[i],numr]))
+            sendRlst.append(np.zeros([Rout.locsize[i], numr], dtype=Av.rVal.dtype))
     
     if numi > 0:
         for i in range(Rout.nprocs):
@@ -56,7 +57,7 @@ def PyMCTSend(Rout: Router, Av: AttrVect):
 
         MyTag = DefaultTag + 1
         for i in range(Rout.nprocs):
-            pyMCTWorld.MCTcomm.Send([sendRlst[i], Rout.locsize[i]*numr, MPI.DOUBLE], Rout.pe_list[i], tag=MyTag)
+            pyMCTWorld.MCTcomm.Send([sendRlst[i], Rout.locsize[i]*numr, get_mct_mpi_real()], Rout.pe_list[i], tag=MyTag)
             #reqRlst.append(pyMCTWorld.MCTcomm.Isend([sendRlst[i], Rout.locsize[i]*numr, MPI.DOUBLE], Rout.pe_list[i], tag=MyTag))
             #req = pyMCTWorld.MCTcomm.Isend([sendRlst[i], Rout.locsize[i]*numr, MPI.DOUBLE], Rout.pe_list[i], tag=MyTag)
             #req.Free()
@@ -85,7 +86,7 @@ def PyMCTRecv(Rout: Router, Av: AttrVect):
 
     if numr > 0:
         for i in range(Rout.nprocs):
-            recvRlst.append(np.zeros([Rout.locsize[i],numr]))
+            recvRlst.append(np.zeros([Rout.locsize[i], numr], dtype=Av.rVal.dtype))
     
     if numi > 0:
         MyTag = DefaultTag
@@ -112,7 +113,7 @@ def PyMCTRecv(Rout: Router, Av: AttrVect):
         MyTag = DefaultTag + 1
         for i in range(Rout.nprocs):
             sts = MPI.Status()
-            pyMCTWorld.MCTcomm.Recv([recvRlst[i], Rout.locsize[i]*numr, MPI.DOUBLE], Rout.pe_list[i], tag=MyTag, status=sts)
+            pyMCTWorld.MCTcomm.Recv([recvRlst[i], Rout.locsize[i]*numr, get_mct_mpi_real()], Rout.pe_list[i], tag=MyTag, status=sts)
             err = sts.Get_error()
             if err != 0:
                 print ('recv_error: error_code: ' + str(err))

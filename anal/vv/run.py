@@ -32,8 +32,8 @@ if __name__ == "__main__":
     base_root = "/home/share/zhouyongxiao/DIDA/test/"
     base_root = "/home/thdida_group/zhouyx/data/DIDA/test/"
     cases = ["20260227"]
-    cases = ["1-new-8t"]
-    cases = ["fuxi_16mem-new"]
+    cases = ["fuxi_16mem-new2"]
+    cases = ["validate"]
 
     for case in cases:
         # 若指定则优先使用，不读 namelist 的 end_time；否则从 namelist 读

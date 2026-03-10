@@ -524,6 +524,7 @@ subroutine init_da_coupler(MPI_DA_GROUP)
       call extract_da_vars_and_fill_halo()
       call GPTLstop("extract_da_vars_and_fill_halo")
 
+      ! TODO: ts - 1 == 0 for the first step after loading checkpoint
       call GPTLstart("run_da_parallel")
       call run_da_parallel(da_nmax, local_nlat, local_nlon, ts - 1, da_data, result_data, spread_b, spread_a)
       call GPTLstop("run_da_parallel")
