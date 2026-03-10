@@ -32,7 +32,7 @@ if __name__ == "__main__":
     base_root = "/home/share/zhouyongxiao/DIDA/test/"
     base_root = "/home/thdida_group/zhouyx/data/DIDA/test/"
     cases = ["20260227"]
-    cases = ["fuxi_16mem-new2"]
+    cases = ["fuxi_153mem"]
     cases = ["validate"]
 
     for case in cases:

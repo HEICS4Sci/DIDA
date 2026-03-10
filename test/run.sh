@@ -86,7 +86,7 @@ if (( $# == 2)); then
     if [[ "$ai_model_name" == "fengwu" ]]; then
       export OMP_NUM_THREADS=4
     else
-      export OMP_NUM_THREADS=8
+      export OMP_NUM_THREADS=4
     fi
     ntasks_per_node=`expr 64 / $OMP_NUM_THREADS`
     mo_num=`expr $num_proc % $ntasks_per_node`

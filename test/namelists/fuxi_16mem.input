@@ -44,11 +44,11 @@
     fengwu_std_file          = "/online1/thdida_group/share/exptest/fengwu-lite/configs/fengwu_std_128x256.npy"
     atm_group = 0
     atm_group_num = 0
-    atm_stride = 64
+    atm_stride = 128
     atm_root = 0
-    da_group = 64
+    da_group = 128
     da_group_num = 1
-    da_stride = 64
+    da_stride = 128
     da_root = 0
     da_nc_enabled = .true.
     da_nc_force_fp32 = .true.

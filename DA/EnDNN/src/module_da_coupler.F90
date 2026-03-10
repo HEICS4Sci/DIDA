@@ -43,6 +43,8 @@ module da_coupler
   use var_info_mod
   use flogger
   use grid_transfer  ! grid_transfer 模块提供 gt_* 类型和子程序
+  use check_nan_mod
+  use, intrinsic :: ieee_arithmetic
 
   implicit none
 
@@ -520,14 +522,24 @@ subroutine init_da_coupler(MPI_DA_GROUP)
       call GPTLstart("letkf_cycles")
       call log_notice("BEGIN: LETKF Cycle "//to_str(ts))
 
+      ! call check_nan(da_data(1:svr_ensemble, 1:da_nmax, 1:local_nlat, 1:local_nlon), &
+      !                svr_ensemble, da_nmax, local_nlat, local_nlon, "da_data before extract_da_vars_and_fill_halo")
       call GPTLstart("extract_da_vars_and_fill_halo")
       call extract_da_vars_and_fill_halo()
       call GPTLstop("extract_da_vars_and_fill_halo")
+      ! call check_nan(da_data(1:svr_ensemble, 1:da_nmax, 1:local_nlat, 1:local_nlon), &
+      !                svr_ensemble, da_nmax, local_nlat, local_nlon, "da_data after extract_da_vars_and_fill_halo")
 
+      call check_nan(da_data(1:svr_ensemble, 1:da_nmax, 1:local_nlat, 1:local_nlon), &
+                    svr_ensemble, da_nmax, local_nlat, local_nlon, "da_data before run_da_parallel")
       ! TODO: ts - 1 == 0 for the first step after loading checkpoint
       call GPTLstart("run_da_parallel")
       call run_da_parallel(da_nmax, local_nlat, local_nlon, ts - 1, da_data, result_data, spread_b, spread_a)
       call GPTLstop("run_da_parallel")
+      call check_nan(result_data(1:svr_ensemble, 1:da_nmax, 1:local_nlat, 1:local_nlon), &
+                     svr_ensemble, da_nmax, local_nlat, local_nlon, "result_data after run_da_parallel")
+      ! call check_nan(spread_b, da_nmax, local_nlat, local_nlon, "spread_b after run_da_parallel")
+      ! call check_nan(spread_a, da_nmax, local_nlat, local_nlon, "spread_a after run_da_parallel")
 
       call GPTLpr(myglobalrank)
       call GPTLpr_summary_file(MPI_DA_GROUP, "letkf_cycle"//to_str(ts)//".summary")

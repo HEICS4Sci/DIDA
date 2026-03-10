@@ -1,3 +1,9 @@
+### Notice
+1. 修改了x86平台Fuxi 153集合初值路径 /online1/thdida_group/share/fuxi153/，初值均二进制一致
+2. Perlin的std_profile只有fengwu的69个数，而Fuxi有70层。开启perlin_seed_perturb会导致NaN
+3. Fuxi 9km 153集合成员运行配置：LETKF 128进程（8线程）或者256进程（4线程），线程数可在run.sh中修改
+4. Fuxi 9km 153集合带垂直局地化单步1小时以上。无论带不带垂直局地化，第二步后会有NaN：禁用同化+推理无NaN；禁用同化无NaN；
+
 ### Platform
 目前支持平台
 1. x86(青海集群)

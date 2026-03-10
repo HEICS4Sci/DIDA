@@ -387,7 +387,11 @@ def Fuxi_run(env, model, Forcing_data, recv_router, recv_vec, send_router, send_
             device = "cpu"          
             ipt = generate_input(tmp_rsv, Forcing_data)
             ipt = torch.tensor(ipt).unsqueeze(0).to(device)
-            
+            # TODO: remove when perf
+            if torch.isnan(ipt).any():
+                raise RuntimeError(
+                    f"[{env.ai_model_name}] nan in input before inference, local_rank={env.new_comm_rank}, iter={iternum}"
+                )
             tprint(
                 f"[{env.ai_model_name}] BEGIN: inference, local_rank={env.new_comm_rank}, iter={iternum}",
                 flush=True,
@@ -395,18 +399,17 @@ def Fuxi_run(env, model, Forcing_data, recv_router, recv_vec, send_router, send_
             start_time = time.perf_counter()
             with torch.no_grad():
                 opt = model(ipt, times, save_dir=None, n_predict_step = 1)
-
+            # opt = [torch.randn(1, 85, env.lat_num, env.lon_num)]
             end_time = time.perf_counter()
             tprint(
                 f"[{env.ai_model_name}] END: inference, local_rank={env.new_comm_rank}, iter={iternum}, elapsed {end_time - start_time:.6f} s",
                 flush=True,
             )
             tmp_result, Forcing_data = degenerate_output(opt[0], Forcing_data)
-        
-            has_nan = np.isnan(tmp_result).any()
-            if has_nan:
+            # TODO: remove when perf
+            if np.isnan(tmp_result).any():
                 raise RuntimeError(
-                    f"[{env.ai_model_name}] nan in result, local_rank={env.new_comm_rank}, iter={iternum}"
+                    f"[{env.ai_model_name}] nan in model output after inference, local_rank={env.new_comm_rank}, iter={iternum}"
                 )
 
             result[mem_i : mem_i + 1] = tmp_result
@@ -464,7 +467,11 @@ def Fengwu_run(env, model, mean, std, recv_router, recv_vec, send_router, send_v
             tmp_rsv = tmp_rsv.astype("float32")
             device = "cpu"
             ipt = torch.tensor(tmp_rsv).to(device)
-
+            # TODO: remove when perf
+            if torch.isnan(ipt).any():
+                raise RuntimeError(
+                    f"[Fengwu] nan in input before inference, local_rank={env.new_comm_rank}, iter={iternum}"
+                )
             tprint(
                 f"[Fengwu] BEGIN: inference, local_rank={env.new_comm_rank}, iter={iternum}",
                 flush=True,
@@ -472,6 +479,7 @@ def Fengwu_run(env, model, mean, std, recv_router, recv_vec, send_router, send_v
             start_time = time.perf_counter()
             with torch.no_grad():
                 opt = model(ipt)
+            # opt = torch.randn(ipt.shape[0], 69, env.lat_num, env.lon_num)
             end_time = time.perf_counter()
             tprint(
                 f"[Fengwu] END: inference, local_rank={env.new_comm_rank}, iter={iternum}, elapsed {end_time - start_time:.6f} s",
@@ -479,11 +487,10 @@ def Fengwu_run(env, model, mean, std, recv_router, recv_vec, send_router, send_v
             )
             tmp_result = opt[:, :69].detach().numpy()
             tmp_result = denormalization(mean=mean, std=std, field=tmp_result)
-
-            has_nan = np.isnan(tmp_result).any()
-            if has_nan:
+            # TODO: remove when perf
+            if np.isnan(tmp_result).any():
                 raise RuntimeError(
-                    f"[Fengwu] nan in result, local_rank={env.new_comm_rank}, iter={iternum}"
+                    f"[Fengwu] nan in model output after inference, local_rank={env.new_comm_rank}, iter={iternum}"
                 )
 
             result[mem_i : mem_i + 1] = tmp_result
