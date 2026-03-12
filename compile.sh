@@ -17,23 +17,31 @@ if [[ "$DIDA_PLATFORM" == "x86" ]]; then
   export CC=mpiicx
   export CXX=mpiicpx
   export FC=mpiifx
-  # export FFLAGS="-assume byterecl -qopenmp"
-  export CFLAGS="-g -O3"
-  export CXXFLAGS="-g -O3"
-  # export CFLAGS="-g -traceback -fsanitize=address,undefined,memory -fstack-protector-all -fno-omit-frame-pointer"
-  # export CXXFLAGS="-g -traceback -fsanitize=address,undefined,memory -fstack-protector-all -fno-omit-frame-pointer"
-  export FFLAGS="-assume byterecl -qopenmp -g -O3"
-  # export FFLAGS="-assume byterecl -qopenmp -g -traceback -check all"
+  # AddressSanitizer：ENABLE_ASAN=1 时打开（仅对 dida.exe 与 da/fengwu 静态库，不用于 libperlin.so，避免 DSO 链接错误）
+  if [[ -n "${ENABLE_ASAN}" ]] && [[ "${ENABLE_ASAN}" != "0" ]]; then
+    export CFLAGS="-g -O1"
+    export CXXFLAGS="-g -O1"
+    export FFLAGS="-assume byterecl -qopenmp -g -O1"
+    echo "AddressSanitizer enabled (ENABLE_ASAN=$ENABLE_ASAN), pass -DENABLE_ASAN=ON to cmake"
+  else
+    export CFLAGS="-g -O3"
+    export CXXFLAGS="-g -O3"
+    export FFLAGS="-assume byterecl -qopenmp -g -O3"
+  fi
   export NUMA_ROOT=/apps/support/intel_spr_rocky8.9/spack/0.22.0/opt/spack/linux-rocky8-icelake/gcc-8.5.0/numactl-2.0.14-5u4wdjaronlwnarutc3kvb4qgwl3emdb
   export DNNL_ROOT=/apps/support/intel_spr_rocky8.9/oneapi/2024.2.0/dnnl/2024.2
 elif [[ "$DIDA_PLATFORM" == "kp" ]]; then
   export CC=mpicc
   export CXX=mpicxx
   export FC=mpifort
-  # export FC=mpifort
   # export FFLAGS="-fcheck=bounds -fopenmp"
   export FFLAGS="-fopenmp"
-  # export FFLAGS="-v -fopenmp"
+  # FengWu (DA/NN) 920F: NUMA、oneDNN、CBLAS(KBLAS)、可选 KSVML；路径与 fengwu_inference-pxy/scripts 一致
+  export NUMA_ROOT=${NUMA_ROOT:-/usr}
+  export DNNL_ROOT=${DNNL_ROOT:-/usr/local}
+  # 仅当存在时设默认，否则由 CMake find_library 查找
+  [[ -z "$CBLAS_LIBRARY" ]] && [[ -e /root/HPCKit/25.2.0/kml/gcc/lib/sme/kblas/multi/libkblas.so ]] && export CBLAS_LIBRARY=/root/HPCKit/25.2.0/kml/gcc/lib/sme/kblas/multi/libkblas.so
+  [[ -z "$KSVML_ROOT" ]] && [[ -d /root/HPCKit/25.2.0/kml/gcc/lib/sve ]] && export KSVML_ROOT=/root/HPCKit/25.2.0/kml/gcc/lib/sve
 elif [[ "$DIDA_PLATFORM" == "sw" ]]; then
   export CC=mpicc
   export CXX=mpicxx
@@ -67,9 +75,16 @@ else
   cd ${DIDAROOT}/$build_dir
   CMAKE_EXTRA=""
   if [[ "$DIDA_PLATFORM" == "x86" ]]; then
-    # FengWu (DA/NN) needs NUMA and oneDNN; same as fengwu_inference/scripts/x86_build.sh
+    # FengWu (DA/NN): NUMA、oneDNN，与 fengwu_inference-pxy/scripts/x86_build.sh 一致
     [[ -n "$NUMA_ROOT" ]] && CMAKE_EXTRA="$CMAKE_EXTRA -DNUMA_ROOT=$NUMA_ROOT"
     [[ -n "$DNNL_ROOT" ]] && CMAKE_EXTRA="$CMAKE_EXTRA -DDNNL_ROOT=$DNNL_ROOT"
+    [[ -n "${ENABLE_ASAN}" ]] && [[ "${ENABLE_ASAN}" != "0" ]] && CMAKE_EXTRA="$CMAKE_EXTRA -DENABLE_ASAN=ON"
+  elif [[ "$DIDA_PLATFORM" == "kp" ]]; then
+    # FengWu (DA/NN) 920F: NUMA、oneDNN、CBLAS、KSVML
+    [[ -n "$NUMA_ROOT" ]] && CMAKE_EXTRA="$CMAKE_EXTRA -DNUMA_ROOT=$NUMA_ROOT"
+    [[ -n "$DNNL_ROOT" ]] && CMAKE_EXTRA="$CMAKE_EXTRA -DDNNL_ROOT=$DNNL_ROOT"
+    [[ -n "$CBLAS_LIBRARY" ]] && [[ -e "$CBLAS_LIBRARY" ]] && CMAKE_EXTRA="$CMAKE_EXTRA -DCBLAS_LIBRARY=$CBLAS_LIBRARY"
+    [[ -n "$KSVML_ROOT" ]] && [[ -d "$KSVML_ROOT" ]] && CMAKE_EXTRA="$CMAKE_EXTRA -DKSVML_ROOT=$KSVML_ROOT"
   fi
   cmake .. -DDIDA_PLATFORM=$DIDA_PLATFORM $CMAKE_EXTRA
   make -j $threads

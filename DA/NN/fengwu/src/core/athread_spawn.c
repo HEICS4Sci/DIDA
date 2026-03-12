@@ -1,5 +1,6 @@
 #include "athread_utils.h"
 #include <stdio.h>
+#include "fengwu_log.h"
 
 #ifdef __sw_64__
 
@@ -35,7 +36,7 @@ void athread_ensure_spawn_proxy_init(void) {
     if (!spawn_proxy_initialized) {
         spawn_proxy_init();
         spawn_proxy_initialized = 1;
-        printf("[Athread] Using swblas spawn proxy\n");
+        fengwu_printf("[Athread] Using swblas spawn proxy\n");
     }
 }
 
@@ -43,7 +44,7 @@ void athread_ensure_spawn_proxy_init(void) {
 
 // 非神威平台的空实现
 void spawn_proxy_init(void) {
-    fprintf(stderr, "Warning: Athread not available on this platform\n");
+    fengwu_eprintf( "Warning: Athread not available on this platform\n");
 }
 
 void spawn_proxy_run(void (*fnptr)(void*), void* arg) {

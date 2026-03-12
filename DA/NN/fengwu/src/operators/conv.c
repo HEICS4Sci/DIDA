@@ -1,8 +1,10 @@
 #include "operators.h"
+#include "timing.h"
 #include "arch_config.h"
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
+#include "fengwu_log.h"
 
 #if defined(USE_ONEDNN)
 // ===================== 920F平台：oneDNN实现 =====================
@@ -21,13 +23,13 @@ static int init_conv_onednn() {
     
     dnnl_status_t status = dnnl_engine_create(&g_conv_engine, dnnl_cpu, 0);
     if (status != dnnl_success) {
-        fprintf(stderr, "ERROR: Failed to create oneDNN engine for conv: %d\n", status);
+        fengwu_eprintf( "ERROR: Failed to create oneDNN engine for conv: %d\n", status);
         return -1;
     }
     
     status = dnnl_stream_create(&g_conv_stream, g_conv_engine, dnnl_stream_default_flags);
     if (status != dnnl_success) {
-        fprintf(stderr, "ERROR: Failed to create oneDNN stream for conv: %d\n", status);
+        fengwu_eprintf( "ERROR: Failed to create oneDNN stream for conv: %d\n", status);
         dnnl_engine_destroy(g_conv_engine);
         g_conv_engine = NULL;
         return -1;
@@ -59,13 +61,14 @@ void op_onednn_warmup_conv(void) {
 void op_conv2d(const Tensor* input, const Tensor* weight, const Tensor* bias,
                Tensor* output, int32_t stride_h, int32_t stride_w,
                int32_t pad_h, int32_t pad_w, OpContext* ctx) {
+    TIMING_FUNC_START();
     // input: [B, C_in, H, W]
     // weight: [C_out, C_in, KH, KW]
     // output: [B, C_out, H_out, W_out]
     
     // 初始化全局engine和stream
     if (init_conv_onednn() != 0) {
-        fprintf(stderr, "ERROR: Failed to initialize oneDNN for conv\n");
+        fengwu_eprintf( "ERROR: Failed to initialize oneDNN for conv\n");
         memset(output->data, 0, output->size * sizeof(float));
         return;
     }
@@ -87,14 +90,14 @@ void op_conv2d(const Tensor* input, const Tensor* weight, const Tensor* bias,
     // 这是oneDNN 3.x的正确API（堆上分配）
     status = dnnl_memory_desc_create_with_tag(&src_md, 4, src_dims, dnnl_f32, dnnl_nchw);
     if (status != dnnl_success) {
-        fprintf(stderr, "ERROR: Failed to create src memory desc: %d\n", status);
+        fengwu_eprintf( "ERROR: Failed to create src memory desc: %d\n", status);
         memset(output->data, 0, output->size * sizeof(float));
         return;
     }
     
     status = dnnl_memory_desc_create_with_tag(&weights_md, 4, weights_dims, dnnl_f32, dnnl_oihw);
     if (status != dnnl_success) {
-        fprintf(stderr, "ERROR: Failed to create weights memory desc: %d\n", status);
+        fengwu_eprintf( "ERROR: Failed to create weights memory desc: %d\n", status);
         memset(output->data, 0, output->size * sizeof(float));
         dnnl_memory_desc_destroy(src_md);
         return;
@@ -103,7 +106,7 @@ void op_conv2d(const Tensor* input, const Tensor* weight, const Tensor* bias,
     if (bias) {
         status = dnnl_memory_desc_create_with_tag(&bias_md, 1, bias_dims, dnnl_f32, dnnl_x);
         if (status != dnnl_success) {
-            fprintf(stderr, "ERROR: Failed to create bias memory desc: %d\n", status);
+            fengwu_eprintf( "ERROR: Failed to create bias memory desc: %d\n", status);
             memset(output->data, 0, output->size * sizeof(float));
             dnnl_memory_desc_destroy(weights_md);
             dnnl_memory_desc_destroy(src_md);
@@ -113,7 +116,7 @@ void op_conv2d(const Tensor* input, const Tensor* weight, const Tensor* bias,
     
     status = dnnl_memory_desc_create_with_tag(&dst_md, 4, dst_dims, dnnl_f32, dnnl_nchw);
     if (status != dnnl_success) {
-        fprintf(stderr, "ERROR: Failed to create dst memory desc: %d\n", status);
+        fengwu_eprintf( "ERROR: Failed to create dst memory desc: %d\n", status);
         memset(output->data, 0, output->size * sizeof(float));
         if (bias) dnnl_memory_desc_destroy(bias_md);
         dnnl_memory_desc_destroy(weights_md);
@@ -149,14 +152,14 @@ void op_conv2d(const Tensor* input, const Tensor* weight, const Tensor* bias,
     );
     
     if (status != dnnl_success) {
-        fprintf(stderr, "ERROR: Failed to create convolution primitive desc: %d\n", status);
-        fprintf(stderr, "  This usually means invalid arguments. Checking parameters:\n");
-        fprintf(stderr, "  - Input channels match? weight[1]=%ld should equal input[1]=%ld\n", 
+        fengwu_eprintf( "ERROR: Failed to create convolution primitive desc: %d\n", status);
+        fengwu_eprintf( "  This usually means invalid arguments. Checking parameters:\n");
+        fengwu_eprintf( "  - Input channels match? weight[1]=%ld should equal input[1]=%ld\n", 
                 weights_dims[1], src_dims[1]);
-        fprintf(stderr, "  - Output size correct? Expected H_out=%ld, W_out=%ld\n",
+        fengwu_eprintf( "  - Output size correct? Expected H_out=%ld, W_out=%ld\n",
                 (src_dims[2] + 2*pad_h - weights_dims[2]) / stride_h + 1,
                 (src_dims[3] + 2*pad_w - weights_dims[3]) / stride_w + 1);
-        fprintf(stderr, "  - Actual output: H_out=%ld, W_out=%ld\n", dst_dims[2], dst_dims[3]);
+        fengwu_eprintf( "  - Actual output: H_out=%ld, W_out=%ld\n", dst_dims[2], dst_dims[3]);
         fflush(stderr);
         // 失败时填充输出为零，避免后续访问未初始化内存导致段错误
         memset(output->data, 0, output->size * sizeof(float));
@@ -172,7 +175,7 @@ void op_conv2d(const Tensor* input, const Tensor* weight, const Tensor* bias,
     dnnl_primitive_t conv;
     status = dnnl_primitive_create(&conv, conv_pd);
     if (status != dnnl_success) {
-        fprintf(stderr, "ERROR: Failed to create convolution primitive: %d\n", status);
+        fengwu_eprintf( "ERROR: Failed to create convolution primitive: %d\n", status);
         dnnl_primitive_desc_destroy(conv_pd);
         // oneDNN 3.x: 清理堆上分配的memory descriptors
         dnnl_memory_desc_destroy(dst_md);
@@ -189,7 +192,7 @@ void op_conv2d(const Tensor* input, const Tensor* weight, const Tensor* bias,
     
     status = dnnl_primitive_desc_query(conv_pd, dnnl_query_src_md, 0, &conv_src_md);
     if (status != dnnl_success || !conv_src_md) {
-        fprintf(stderr, "ERROR: Failed to query src memory desc from primitive desc: %d\n", status);
+        fengwu_eprintf( "ERROR: Failed to query src memory desc from primitive desc: %d\n", status);
         dnnl_primitive_destroy(conv);
         dnnl_primitive_desc_destroy(conv_pd);
         dnnl_memory_desc_destroy(dst_md);
@@ -201,7 +204,7 @@ void op_conv2d(const Tensor* input, const Tensor* weight, const Tensor* bias,
     
     status = dnnl_primitive_desc_query(conv_pd, dnnl_query_weights_md, 0, &conv_weights_md);
     if (status != dnnl_success || !conv_weights_md) {
-        fprintf(stderr, "ERROR: Failed to query weights memory desc from primitive desc: %d\n", status);
+        fengwu_eprintf( "ERROR: Failed to query weights memory desc from primitive desc: %d\n", status);
         dnnl_primitive_destroy(conv);
         dnnl_primitive_desc_destroy(conv_pd);
         dnnl_memory_desc_destroy(dst_md);
@@ -213,7 +216,7 @@ void op_conv2d(const Tensor* input, const Tensor* weight, const Tensor* bias,
     
     status = dnnl_primitive_desc_query(conv_pd, dnnl_query_dst_md, 0, &conv_dst_md);
     if (status != dnnl_success || !conv_dst_md) {
-        fprintf(stderr, "ERROR: Failed to query dst memory desc from primitive desc: %d\n", status);
+        fengwu_eprintf( "ERROR: Failed to query dst memory desc from primitive desc: %d\n", status);
         dnnl_primitive_destroy(conv);
         dnnl_primitive_desc_destroy(conv_pd);
         dnnl_memory_desc_destroy(dst_md);
@@ -227,7 +230,7 @@ void op_conv2d(const Tensor* input, const Tensor* weight, const Tensor* bias,
     dnnl_memory_t src_mem, weights_mem, bias_mem, dst_mem;
     status = dnnl_memory_create(&src_mem, conv_src_md, g_conv_engine, input->data);
     if (status != dnnl_success) {
-        fprintf(stderr, "ERROR: Failed to create src memory: %d\n", status);
+        fengwu_eprintf( "ERROR: Failed to create src memory: %d\n", status);
         dnnl_primitive_destroy(conv);
         dnnl_primitive_desc_destroy(conv_pd);
         dnnl_memory_desc_destroy(dst_md);
@@ -239,7 +242,7 @@ void op_conv2d(const Tensor* input, const Tensor* weight, const Tensor* bias,
     
     status = dnnl_memory_create(&weights_mem, conv_weights_md, g_conv_engine, (void*)weight->data);
     if (status != dnnl_success) {
-        fprintf(stderr, "ERROR: Failed to create weights memory: %d\n", status);
+        fengwu_eprintf( "ERROR: Failed to create weights memory: %d\n", status);
         dnnl_memory_destroy(src_mem);
         dnnl_primitive_destroy(conv);
         dnnl_primitive_desc_destroy(conv_pd);
@@ -253,7 +256,7 @@ void op_conv2d(const Tensor* input, const Tensor* weight, const Tensor* bias,
     if (bias) {
         status = dnnl_memory_create(&bias_mem, bias_md, g_conv_engine, (void*)bias->data);
         if (status != dnnl_success) {
-            fprintf(stderr, "ERROR: Failed to create bias memory: %d\n", status);
+            fengwu_eprintf( "ERROR: Failed to create bias memory: %d\n", status);
             dnnl_memory_destroy(weights_mem);
             dnnl_memory_destroy(src_mem);
             dnnl_primitive_destroy(conv);
@@ -268,7 +271,7 @@ void op_conv2d(const Tensor* input, const Tensor* weight, const Tensor* bias,
     
     status = dnnl_memory_create(&dst_mem, conv_dst_md, g_conv_engine, output->data);
     if (status != dnnl_success) {
-        fprintf(stderr, "ERROR: Failed to create dst memory: %d\n", status);
+        fengwu_eprintf( "ERROR: Failed to create dst memory: %d\n", status);
         if (bias) dnnl_memory_destroy(bias_mem);
         dnnl_memory_destroy(weights_mem);
         dnnl_memory_destroy(src_mem);
@@ -295,12 +298,12 @@ void op_conv2d(const Tensor* input, const Tensor* weight, const Tensor* bias,
     // 执行卷积
     status = dnnl_primitive_execute(conv, g_conv_stream, num_args, args);
     if (status != dnnl_success) {
-        fprintf(stderr, "ERROR: Failed to execute convolution: %d\n", status);
+        fengwu_eprintf( "ERROR: Failed to execute convolution: %d\n", status);
     }
     
     status = dnnl_stream_wait(g_conv_stream);
     if (status != dnnl_success) {
-        fprintf(stderr, "ERROR: Failed to wait for stream: %d\n", status);
+        fengwu_eprintf( "ERROR: Failed to wait for stream: %d\n", status);
     }
     
     // 清理资源
@@ -320,6 +323,7 @@ void op_conv2d(const Tensor* input, const Tensor* weight, const Tensor* bias,
     }
     dnnl_memory_desc_destroy(weights_md);
     dnnl_memory_desc_destroy(src_md);
+    TIMING_FUNC_END();
 }
 
 // 转置卷积实现
@@ -328,7 +332,7 @@ void op_conv_transpose2d(const Tensor* input, const Tensor* weight, const Tensor
                          int32_t pad_h, int32_t pad_w, OpContext* ctx) {
     // 初始化全局engine和stream
     if (init_conv_onednn() != 0) {
-        fprintf(stderr, "ERROR: Failed to initialize oneDNN for conv_transpose\n");
+        fengwu_eprintf( "ERROR: Failed to initialize oneDNN for conv_transpose\n");
         memset(output->data, 0, output->size * sizeof(float));
         return;
     }
@@ -342,20 +346,25 @@ void op_conv_transpose2d(const Tensor* input, const Tensor* weight, const Tensor
     dnnl_memory_desc_t dst_md = NULL;
     
     dnnl_dims_t src_dims = {input->shape[0], input->shape[1], input->shape[2], input->shape[3]};
-    dnnl_dims_t weights_dims = {weight->shape[0], weight->shape[1], weight->shape[2], weight->shape[3]};
-    dnnl_dims_t bias_dims = {weight->shape[1]};  // 注意：转置卷积的输出通道是weight->shape[1]
+    // PyTorch ConvTranspose2d权重内存布局: [in_ch, out_ch, kH, kW] (即 iohw)
+    // oneDNN deconv权重dims约定: {OC=out_ch, IC=in_ch, kH, kW}
+    // 使用 dnnl_iohw 格式标签告知oneDNN实际内存是 [IC, OC, kH, kW]，
+    // 这样dims可以按oneDNN约定写成 {OC, IC, kH, kW}，而数据指针无需转置。
+    dnnl_dims_t weights_dims = {weight->shape[1], weight->shape[0], weight->shape[2], weight->shape[3]};
+    dnnl_dims_t bias_dims = {weight->shape[1]};  // 输出通道数 = dst_ch = weight->shape[1]
     dnnl_dims_t dst_dims = {output->shape[0], output->shape[1], output->shape[2], output->shape[3]};
     
     status = dnnl_memory_desc_create_with_tag(&src_md, 4, src_dims, dnnl_f32, dnnl_nchw);
     if (status != dnnl_success) {
-        fprintf(stderr, "ERROR: Failed to create src memory desc: %d\n", status);
+        fengwu_eprintf( "ERROR: Failed to create src memory desc: %d\n", status);
         memset(output->data, 0, output->size * sizeof(float));
         return;
     }
     
+    // dnnl_iohw: 内存布局为 [IC, OC, kH, kW]，与PyTorch ConvTranspose2d权重一致
     status = dnnl_memory_desc_create_with_tag(&weights_md, 4, weights_dims, dnnl_f32, dnnl_iohw);
     if (status != dnnl_success) {
-        fprintf(stderr, "ERROR: Failed to create weights memory desc: %d\n", status);
+        fengwu_eprintf( "ERROR: Failed to create weights memory desc: %d\n", status);
         memset(output->data, 0, output->size * sizeof(float));
         dnnl_memory_desc_destroy(src_md);
         return;
@@ -364,7 +373,7 @@ void op_conv_transpose2d(const Tensor* input, const Tensor* weight, const Tensor
     if (bias) {
         status = dnnl_memory_desc_create_with_tag(&bias_md, 1, bias_dims, dnnl_f32, dnnl_x);
         if (status != dnnl_success) {
-            fprintf(stderr, "ERROR: Failed to create bias memory desc: %d\n", status);
+            fengwu_eprintf( "ERROR: Failed to create bias memory desc: %d\n", status);
             memset(output->data, 0, output->size * sizeof(float));
             dnnl_memory_desc_destroy(weights_md);
             dnnl_memory_desc_destroy(src_md);
@@ -374,7 +383,7 @@ void op_conv_transpose2d(const Tensor* input, const Tensor* weight, const Tensor
     
     status = dnnl_memory_desc_create_with_tag(&dst_md, 4, dst_dims, dnnl_f32, dnnl_nchw);
     if (status != dnnl_success) {
-        fprintf(stderr, "ERROR: Failed to create dst memory desc: %d\n", status);
+        fengwu_eprintf( "ERROR: Failed to create dst memory desc: %d\n", status);
         memset(output->data, 0, output->size * sizeof(float));
         if (bias) dnnl_memory_desc_destroy(bias_md);
         dnnl_memory_desc_destroy(weights_md);
@@ -386,14 +395,29 @@ void op_conv_transpose2d(const Tensor* input, const Tensor* weight, const Tensor
     dnnl_dims_t strides = {stride_h, stride_w};
     dnnl_dims_t padding = {pad_h, pad_w};
     dnnl_dims_t dilation = {0, 0};
-    
+
+    // 调试：打印所有实际传入的维度
+    fengwu_eprintf( "DEBUG deconv: src[%lld,%lld,%lld,%lld] weight_raw[%lld,%lld,%lld,%lld] "
+            "weights_dims[%lld,%lld,%lld,%lld] dst[%lld,%lld,%lld,%lld] stride[%d,%d] pad[%d,%d]\n",
+            (long long)src_dims[0], (long long)src_dims[1], (long long)src_dims[2], (long long)src_dims[3],
+            (long long)weight->shape[0], (long long)weight->shape[1], (long long)weight->shape[2], (long long)weight->shape[3],
+            (long long)weights_dims[0], (long long)weights_dims[1], (long long)weights_dims[2], (long long)weights_dims[3],
+            (long long)dst_dims[0], (long long)dst_dims[1], (long long)dst_dims[2], (long long)dst_dims[3],
+            stride_h, stride_w, pad_h, pad_w);
+    // 验证：oneDNN deconv输出尺寸公式 H_out = (H_in-1)*stride - 2*pad + dilation*(kH-1) + 1 + output_padding
+    // dilation=0在oneDNN中表示实际dilation=1，所以: H_out = (H_in-1)*stride - 2*pad + kH
+    fengwu_eprintf( "DEBUG deconv: expected dst H=%lld W=%lld (formula: (src_H-1)*stride+kH-2*pad)\n",
+            (long long)((src_dims[2]-1)*stride_h - 2*pad_h + weights_dims[2]),
+            (long long)((src_dims[3]-1)*stride_w - 2*pad_w + weights_dims[3]));
+    fflush(stderr);
+
     dnnl_primitive_desc_t deconv_pd;
     status = dnnl_deconvolution_forward_primitive_desc_create(&deconv_pd, g_conv_engine, dnnl_forward_inference,
-                                                      dnnl_convolution_direct,
+                                                      dnnl_deconvolution_direct,
                                                       src_md, weights_md, bias ? bias_md : NULL, dst_md,
                                                       strides, dilation, padding, padding, NULL);
     if (status != dnnl_success) {
-        fprintf(stderr, "ERROR: Failed to create deconvolution primitive desc: %d\n", status);
+        fengwu_eprintf( "ERROR: Failed to create deconvolution primitive desc: %d\n", status);
         memset(output->data, 0, output->size * sizeof(float));
         dnnl_memory_desc_destroy(dst_md);
         if (bias) dnnl_memory_desc_destroy(bias_md);
@@ -406,7 +430,7 @@ void op_conv_transpose2d(const Tensor* input, const Tensor* weight, const Tensor
     dnnl_primitive_t deconv;
     status = dnnl_primitive_create(&deconv, deconv_pd);
     if (status != dnnl_success) {
-        fprintf(stderr, "ERROR: Failed to create deconvolution primitive: %d\n", status);
+        fengwu_eprintf( "ERROR: Failed to create deconvolution primitive: %d\n", status);
         dnnl_primitive_desc_destroy(deconv_pd);
         dnnl_memory_desc_destroy(dst_md);
         if (bias) dnnl_memory_desc_destroy(bias_md);
@@ -422,7 +446,7 @@ void op_conv_transpose2d(const Tensor* input, const Tensor* weight, const Tensor
     
     status = dnnl_primitive_desc_query(deconv_pd, dnnl_query_src_md, 0, &deconv_src_md);
     if (status != dnnl_success || !deconv_src_md) {
-        fprintf(stderr, "ERROR: Failed to query src memory desc from primitive desc: %d\n", status);
+        fengwu_eprintf( "ERROR: Failed to query src memory desc from primitive desc: %d\n", status);
         dnnl_primitive_destroy(deconv);
         dnnl_primitive_desc_destroy(deconv_pd);
         dnnl_memory_desc_destroy(dst_md);
@@ -434,7 +458,7 @@ void op_conv_transpose2d(const Tensor* input, const Tensor* weight, const Tensor
     
     status = dnnl_primitive_desc_query(deconv_pd, dnnl_query_weights_md, 0, &deconv_weights_md);
     if (status != dnnl_success || !deconv_weights_md) {
-        fprintf(stderr, "ERROR: Failed to query weights memory desc from primitive desc: %d\n", status);
+        fengwu_eprintf( "ERROR: Failed to query weights memory desc from primitive desc: %d\n", status);
         dnnl_primitive_destroy(deconv);
         dnnl_primitive_desc_destroy(deconv_pd);
         dnnl_memory_desc_destroy(dst_md);
@@ -446,7 +470,7 @@ void op_conv_transpose2d(const Tensor* input, const Tensor* weight, const Tensor
     
     status = dnnl_primitive_desc_query(deconv_pd, dnnl_query_dst_md, 0, &deconv_dst_md);
     if (status != dnnl_success || !deconv_dst_md) {
-        fprintf(stderr, "ERROR: Failed to query dst memory desc from primitive desc: %d\n", status);
+        fengwu_eprintf( "ERROR: Failed to query dst memory desc from primitive desc: %d\n", status);
         dnnl_primitive_destroy(deconv);
         dnnl_primitive_desc_destroy(deconv_pd);
         dnnl_memory_desc_destroy(dst_md);
@@ -460,7 +484,7 @@ void op_conv_transpose2d(const Tensor* input, const Tensor* weight, const Tensor
     dnnl_memory_t src_mem, weights_mem, bias_mem, dst_mem;
     status = dnnl_memory_create(&src_mem, deconv_src_md, g_conv_engine, input->data);
     if (status != dnnl_success) {
-        fprintf(stderr, "ERROR: Failed to create src memory: %d\n", status);
+        fengwu_eprintf( "ERROR: Failed to create src memory: %d\n", status);
         dnnl_primitive_destroy(deconv);
         dnnl_primitive_desc_destroy(deconv_pd);
         dnnl_memory_desc_destroy(dst_md);
@@ -472,7 +496,7 @@ void op_conv_transpose2d(const Tensor* input, const Tensor* weight, const Tensor
     
     status = dnnl_memory_create(&weights_mem, deconv_weights_md, g_conv_engine, (void*)weight->data);
     if (status != dnnl_success) {
-        fprintf(stderr, "ERROR: Failed to create weights memory: %d\n", status);
+        fengwu_eprintf( "ERROR: Failed to create weights memory: %d\n", status);
         dnnl_memory_destroy(src_mem);
         dnnl_primitive_destroy(deconv);
         dnnl_primitive_desc_destroy(deconv_pd);
@@ -486,7 +510,7 @@ void op_conv_transpose2d(const Tensor* input, const Tensor* weight, const Tensor
     if (bias) {
         status = dnnl_memory_create(&bias_mem, bias_md, g_conv_engine, (void*)bias->data);
         if (status != dnnl_success) {
-            fprintf(stderr, "ERROR: Failed to create bias memory: %d\n", status);
+            fengwu_eprintf( "ERROR: Failed to create bias memory: %d\n", status);
             dnnl_memory_destroy(weights_mem);
             dnnl_memory_destroy(src_mem);
             dnnl_primitive_destroy(deconv);
@@ -501,7 +525,7 @@ void op_conv_transpose2d(const Tensor* input, const Tensor* weight, const Tensor
     
     status = dnnl_memory_create(&dst_mem, deconv_dst_md, g_conv_engine, output->data);
     if (status != dnnl_success) {
-        fprintf(stderr, "ERROR: Failed to create dst memory: %d\n", status);
+        fengwu_eprintf( "ERROR: Failed to create dst memory: %d\n", status);
         if (bias) dnnl_memory_destroy(bias_mem);
         dnnl_memory_destroy(weights_mem);
         dnnl_memory_destroy(src_mem);
@@ -527,12 +551,12 @@ void op_conv_transpose2d(const Tensor* input, const Tensor* weight, const Tensor
     // 执行反卷积
     status = dnnl_primitive_execute(deconv, g_conv_stream, num_args, args);
     if (status != dnnl_success) {
-        fprintf(stderr, "ERROR: Failed to execute deconvolution: %d\n", status);
+        fengwu_eprintf( "ERROR: Failed to execute deconvolution: %d\n", status);
     }
     
     status = dnnl_stream_wait(g_conv_stream);
     if (status != dnnl_success) {
-        fprintf(stderr, "ERROR: Failed to wait for stream: %d\n", status);
+        fengwu_eprintf( "ERROR: Failed to wait for stream: %d\n", status);
     }
     
     // 清理资源
@@ -561,6 +585,8 @@ void op_conv_transpose2d(const Tensor* input, const Tensor* weight, const Tensor
 #include <assert.h>
 #include <math.h>
 #include <omp.h>
+#include <stdlib.h>
+#include <stdio.h>
 
 /* ========== 与 c_model/layers.h 一致的卷积参数与常量 ========== */
 #define CONV_DILATION  1
@@ -641,6 +667,32 @@ static void get_conv_workspace_size(const ConvPara_t p, int64_t *im2col_size, in
     *gemm_size = gemm_buffer_size;
 }
 
+/*
+ * 反卷积（deconv/col2im）workspace 大小计算。
+ * swdnn deconv 内部的 col_buffer_size = Co * Kh * Kw * Hi * Wi
+ * 即以输出通道×核×输入空间为基准，与正卷积方向相反。
+ * gemm 维度同理：M=Ci, N=Hi*Wi, K=Co*Kh*Kw
+ */
+static void get_deconv_workspace_size(const ConvPara_t p, int64_t *im2col_size, int64_t *gemm_size) {
+    /* col2im buffer: Co * Kh * Kw * Hi * Wi */
+    int64_t col_buffer_size = (int64_t)(p->Co / p->group) * p->Kh * p->Kw * p->Hi * p->Wi;
+    int gemm_M = p->Ci;
+    int gemm_N = p->Hi * p->Wi;
+    int gemm_K = (p->Co / p->group) * p->Kh * p->Kw;
+    int bM, bN, bK, kernel_type;
+    get_blocks(gemm_M, gemm_N, gemm_K, &bM, &bN, &bK, &kernel_type);
+    int Mend = ((gemm_M + bM - 1) / bM) * bM;
+    int Nend = ((gemm_N + bN - 1) / bN) * bN;
+    int Kend = ((gemm_K + bK - 1) / bK) * bK;
+    int64_t gemm_buffer_size = 0;
+    if (Mend > gemm_M || Kend > gemm_K) gemm_buffer_size += (int64_t)Mend * Kend;
+    if (Nend > gemm_N || Kend > gemm_K) gemm_buffer_size += (int64_t)Nend * Kend;
+    if (Mend > gemm_M || Nend > gemm_N) gemm_buffer_size += (int64_t)Mend * Nend;
+
+    *im2col_size = col_buffer_size;
+    *gemm_size = gemm_buffer_size;
+}
+
 /* ========== 全局 SWDNN 描述符（与 c_model 单 handle/多 descriptor 用法对应） ========== */
 static swdnnHandle_t g_conv_handle = NULL;
 static swdnnTensorDescriptor_t g_xDesc = NULL;
@@ -680,7 +732,7 @@ static int init_conv_swdnn(void) {
     status = swdnnCreate(&g_conv_handle);
     if (status != SWDNN_STATUS_SUCCESS) {
 #pragma omp master
-        { fprintf(stderr, "ERROR: swdnnCreate failed: %d\n", status); }
+        { fengwu_eprintf( "ERROR: swdnnCreate failed: %d\n", status); }
         init_result = -1;
         goto unlock;
     }
@@ -795,20 +847,29 @@ void cleanup_conv_swdnn(void) {
 void op_conv2d(const Tensor *input, const Tensor *weight, const Tensor *bias,
                Tensor *output, int32_t stride_h, int32_t stride_w,
                int32_t pad_h, int32_t pad_w, OpContext *ctx) {
+    TIMING_FUNC_START();
     
-    int is_parallel = omp_in_parallel();
-    if (is_parallel && omp_get_thread_num() != 0) {
-#pragma omp barrier
-        return;
+    // 关键修复：确保 swdnn 库能够充分利用从核加速
+    // swdnn 库内部使用 OpenMP 进行并行化，需要设置正确的线程数
+    // 优先使用环境变量 OMP_NUM_THREADS（bsub 可能会设置）
+    // 如果没有设置环境变量，使用 ctx->num_threads（如果有效）
+    // 否则使用默认值 64（对应 -cgsp 64 的从核数量）
+    const char* omp_num_threads_env = getenv("OMP_NUM_THREADS");
+    int target_threads = 64;  // 默认使用 64 个从核
+    if (omp_num_threads_env != NULL) {
+        int env_threads = atoi(omp_num_threads_env);
+        if (env_threads > 0) {
+            target_threads = env_threads;
+        }
+    } else if (ctx && ctx->num_threads > 0) {
+        target_threads = ctx->num_threads;
     }
+    // 设置 OpenMP 线程数，确保 swdnn 库能够充分利用从核
+    omp_set_num_threads(target_threads);
 
     if (init_conv_swdnn() != 0) {
-#pragma omp master
-        { fprintf(stderr, "ERROR: init_conv_swdnn failed\n"); }
+        fengwu_eprintf( "ERROR: init_conv_swdnn failed\n");
         memset(output->data, 0, output->size * sizeof(float));
-        if (is_parallel) {
-#pragma omp barrier
-        }
         return;
     }
 
@@ -841,14 +902,10 @@ void op_conv2d(const Tensor *input, const Tensor *weight, const Tensor *bias,
     int64_t col_size, gemm_size;
     get_conv_workspace_size(&p, &col_size, &gemm_size);
     int64_t total_elems = col_size + gemm_size;
-    float *buffer_ptr = (float *)malloc((size_t)total_elems * sizeof(float));
+    float *buffer_ptr = (float *)fengwu_malloc((size_t)total_elems * sizeof(float));
     if (!buffer_ptr) {
-#pragma omp master
-        { fprintf(stderr, "ERROR: conv workspace malloc failed: %lld elements\n", (long long)total_elems); }
+        fengwu_eprintf( "ERROR: conv workspace malloc failed: %lld elements\n", (long long)total_elems);
         memset(output->data, 0, output->size * sizeof(float));
-        if (is_parallel) {
-#pragma omp barrier
-        }
         return;
     }
 
@@ -867,59 +924,41 @@ void op_conv2d(const Tensor *input, const Tensor *weight, const Tensor *bias,
 
     status = swdnnSetTensor4dDescriptor(g_xDesc, format, dataType, N, Ci, Hi, Wi);
     if (status != SWDNN_STATUS_SUCCESS) {
-        free(buffer_ptr);
+        fengwu_free(buffer_ptr);
         memset(output->data, 0, output->size * sizeof(float));
-        if (is_parallel) {
-#pragma omp barrier
-        }
         return;
     }
     /* 与 layers.c：wDesc 为 Co, Ci/Group, Khw, Khw，注意参数顺序是 (filterDesc, format, dataType, ...) */
     status = swdnnSetFilter4dDescriptor(g_wDesc, format, dataType, Co, Ci / CONV_GROUP, Khw, Khw);
     if (status != SWDNN_STATUS_SUCCESS) {
-        free(buffer_ptr);
+        fengwu_free(buffer_ptr);
         memset(output->data, 0, output->size * sizeof(float));
-        if (is_parallel) {
-#pragma omp barrier
-        }
         return;
     }
     status = swdnnSetTensor4dDescriptor(g_bDesc, format, dataType, 1, Co, 1, 1);
     if (status != SWDNN_STATUS_SUCCESS) {
-        free(buffer_ptr);
+        fengwu_free(buffer_ptr);
         memset(output->data, 0, output->size * sizeof(float));
-        if (is_parallel) {
-#pragma omp barrier
-        }
         return;
     }
     status = swdnnSetTensor4dDescriptor(g_yDesc, format, dataType, N, Co, Ho, Wo);
     if (status != SWDNN_STATUS_SUCCESS) {
-        free(buffer_ptr);
+        fengwu_free(buffer_ptr);
         memset(output->data, 0, output->size * sizeof(float));
-        if (is_parallel) {
-#pragma omp barrier
-        }
         return;
     }
     /* 与 layers.c：Pad, Pad, Stride, Stride, Dilation, Dilation, mode, dataType */
     status = swdnnSetConvolution2dDescriptor(g_convDesc, pad_h, pad_w, stride_h, stride_w,
                                            CONV_DILATION, CONV_DILATION, SWDNN_CONVOLUTION, dataType);
     if (status != SWDNN_STATUS_SUCCESS) {
-        free(buffer_ptr);
+        fengwu_free(buffer_ptr);
         memset(output->data, 0, output->size * sizeof(float));
-        if (is_parallel) {
-#pragma omp barrier
-        }
         return;
     }
     status = swdnnSetConvolutionGroupCount(g_convDesc, CONV_GROUP);
     if (status != SWDNN_STATUS_SUCCESS) {
-        free(buffer_ptr);
+        fengwu_free(buffer_ptr);
         memset(output->data, 0, output->size * sizeof(float));
-        if (is_parallel) {
-#pragma omp barrier
-        }
         return;
     }
     
@@ -939,33 +978,63 @@ void op_conv2d(const Tensor *input, const Tensor *weight, const Tensor *bias,
                                                gemm_malloc_ptr, gemm_malloc_size);
     }
 
-    free(buffer_ptr);
+    fengwu_free(buffer_ptr);
     
     if (status != SWDNN_STATUS_SUCCESS) {
         memset(output->data, 0, output->size * sizeof(float));
     }
-    if (is_parallel) {
-#pragma omp barrier
-    }
+    TIMING_FUNC_END();
+}
+
+/*
+ * 反卷积 workspace 分块设置，与 get_conv_block_size 对应但使用 deconv 的 col buffer 公式。
+ * col_buffer_size = Co * Kh * Kw * Hi * Wi
+ */
+static void get_deconv_block_size(const ConvPara_t p, const float *ptr, int64_t ptr_malloc_size,
+                                  int64_t *im2col_malloc_size, int64_t *gemm_malloc_size,
+                                  float **gemm_malloc_ptr, float **im2col_malloc_ptr) {
+    int64_t col_buffer_size = (int64_t)(p->Co / p->group) * p->Kh * p->Kw * p->Hi * p->Wi;
+    int gemm_M = p->Ci;
+    int gemm_N = p->Hi * p->Wi;
+    int gemm_K = (p->Co / p->group) * p->Kh * p->Kw;
+    int bM, bN, bK, kernel_type;
+    get_blocks(gemm_M, gemm_N, gemm_K, &bM, &bN, &bK, &kernel_type);
+    int Mend = ((gemm_M + bM - 1) / bM) * bM;
+    int Nend = ((gemm_N + bN - 1) / bN) * bN;
+    int Kend = ((gemm_K + bK - 1) / bK) * bK;
+    int64_t gemm_buffer_size = 0;
+    if (Mend > gemm_M || Kend > gemm_K) gemm_buffer_size += (int64_t)Mend * Kend;
+    if (Nend > gemm_N || Kend > gemm_K) gemm_buffer_size += (int64_t)Nend * Kend;
+    if (Mend > gemm_M || Nend > gemm_N) gemm_buffer_size += (int64_t)Mend * Nend;
+
+    *im2col_malloc_size = col_buffer_size;
+    *gemm_malloc_size = gemm_buffer_size;
+    assert(ptr_malloc_size >= (col_buffer_size + gemm_buffer_size));
+    *im2col_malloc_ptr = (float *)ptr;
+    *gemm_malloc_ptr = (float *)ptr + col_buffer_size;
 }
 
 /* ========== op_conv_transpose2d ========== */
 void op_conv_transpose2d(const Tensor *input, const Tensor *weight, const Tensor *bias,
                          Tensor *output, int32_t stride_h, int32_t stride_w,
                          int32_t pad_h, int32_t pad_w, OpContext *ctx) {
-    int is_parallel = omp_in_parallel();
-    if (is_parallel && omp_get_thread_num() != 0) {
-#pragma omp barrier
-        return;
+    // 关键修复：确保 swdnn 库能够充分利用从核加速
+    // 设置 OpenMP 线程数以充分利用从核
+    const char* omp_num_threads_env = getenv("OMP_NUM_THREADS");
+    int target_threads = 64;  // 默认使用 64 个从核
+    if (omp_num_threads_env != NULL) {
+        int env_threads = atoi(omp_num_threads_env);
+        if (env_threads > 0) {
+            target_threads = env_threads;
+        }
+    } else if (ctx && ctx->num_threads > 0) {
+        target_threads = ctx->num_threads;
     }
+    omp_set_num_threads(target_threads);
 
     if (init_conv_swdnn() != 0) {
-#pragma omp master
-        { fprintf(stderr, "ERROR: init_conv_swdnn failed (deconv)\n"); }
+        fengwu_eprintf( "ERROR: init_conv_swdnn failed (deconv)\n");
         memset(output->data, 0, output->size * sizeof(float));
-        if (is_parallel) {
-#pragma omp barrier
-        }
         return;
     }
 
@@ -992,22 +1061,18 @@ void op_conv_transpose2d(const Tensor *input, const Tensor *weight, const Tensor
     p.Kw = Kw;
 
     int64_t col_size, gemm_size;
-    get_conv_workspace_size(&p, &col_size, &gemm_size);
+    get_deconv_workspace_size(&p, &col_size, &gemm_size);
     int64_t total_elems = col_size + gemm_size;
-    float *buffer_ptr = (float *)malloc((size_t)total_elems * sizeof(float));
+    float *buffer_ptr = (float *)fengwu_malloc((size_t)total_elems * sizeof(float));
     if (!buffer_ptr) {
-#pragma omp master
-        { fprintf(stderr, "ERROR: deconv workspace malloc failed\n"); }
+        fengwu_eprintf( "ERROR: deconv workspace malloc failed\n");
         memset(output->data, 0, output->size * sizeof(float));
-        if (is_parallel) {
-#pragma omp barrier
-        }
         return;
     }
 
     int64_t im2col_malloc_size, gemm_malloc_size;
     float *im2col_malloc_ptr, *gemm_malloc_ptr;
-    get_conv_block_size(&p, buffer_ptr, total_elems,
+    get_deconv_block_size(&p, buffer_ptr, total_elems,
                         &im2col_malloc_size, &gemm_malloc_size,
                         &gemm_malloc_ptr, &im2col_malloc_ptr);
 
@@ -1019,47 +1084,32 @@ void op_conv_transpose2d(const Tensor *input, const Tensor *weight, const Tensor
 
     status = swdnnSetTensor4dDescriptor(g_xDesc, format, dataType, N, Ci, Hi, Wi);
     if (status != SWDNN_STATUS_SUCCESS) {
-        free(buffer_ptr);
+        fengwu_free(buffer_ptr);
         memset(output->data, 0, output->size * sizeof(float));
-        if (is_parallel) {
-#pragma omp barrier
-        }
         return;
     }
     status = swdnnSetFilter4dDescriptor(g_wDesc, format, dataType, (int)weight->shape[0], Co, Kh, Kw);
     if (status != SWDNN_STATUS_SUCCESS) {
-        free(buffer_ptr);
+        fengwu_free(buffer_ptr);
         memset(output->data, 0, output->size * sizeof(float));
-        if (is_parallel) {
-#pragma omp barrier
-        }
         return;
     }
     status = swdnnSetTensor4dDescriptor(g_bDesc, format, dataType, 1, Co, 1, 1);
     if (status != SWDNN_STATUS_SUCCESS) {
-        free(buffer_ptr);
+        fengwu_free(buffer_ptr);
         memset(output->data, 0, output->size * sizeof(float));
-        if (is_parallel) {
-#pragma omp barrier
-        }
         return;
     }
     status = swdnnSetTensor4dDescriptor(g_yDesc, format, dataType, N, Co, Ho, Wo);
     if (status != SWDNN_STATUS_SUCCESS) {
-        free(buffer_ptr);
+        fengwu_free(buffer_ptr);
         memset(output->data, 0, output->size * sizeof(float));
-        if (is_parallel) {
-#pragma omp barrier
-        }
         return;
     }
     status = swdnnSetDeconvolution2dDescriptor(g_deconvDesc, pad_h, pad_w, stride_h, stride_w, 0, 0, CONV_DILATION, CONV_DILATION, SWDNN_CONVOLUTION, dataType);
     if (status != SWDNN_STATUS_SUCCESS) {
-        free(buffer_ptr);
+        fengwu_free(buffer_ptr);
         memset(output->data, 0, output->size * sizeof(float));
-        if (is_parallel) {
-#pragma omp barrier
-        }
         return;
     }
 
@@ -1079,13 +1129,9 @@ void op_conv_transpose2d(const Tensor *input, const Tensor *weight, const Tensor
                                                   gemm_malloc_ptr, gemm_malloc_size);
     }
 
-    free(buffer_ptr);
+    fengwu_free(buffer_ptr);
     if (status != SWDNN_STATUS_SUCCESS) {
-#pragma omp master
-        { fprintf(stderr, "ERROR: swdnn deconv forward failed: %d\n", status); }
-    }
-    if (is_parallel) {
-#pragma omp barrier
+        fengwu_eprintf( "ERROR: swdnn deconv forward failed: %d\n", status);
     }
 }
 

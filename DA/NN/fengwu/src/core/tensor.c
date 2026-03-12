@@ -1,9 +1,11 @@
 #include "tensor.h"
-#include "memory.h"
 #include "arch_config.h"
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
+#include "fengwu_log.h"
+#include "memtrack.h"
+#include "fengwu_mem.h"
 
 // ===================== 架构无关的实现 =====================
 size_t tensor_element_size(DataType dtype) {
@@ -16,14 +18,6 @@ size_t tensor_element_size(DataType dtype) {
         case DTYPE_INT64: return 8;
         default: return 0;
     }
-}
-
-int64_t tensor_get_size(const Tensor* tensor) {
-    int64_t size = 1;
-    for (int32_t i = 0; i < tensor->ndim; i++) {
-        size *= tensor->shape[i];
-    }
-    return size;
 }
 
 void tensor_copy(Tensor* dst, const Tensor* src) {
@@ -45,74 +39,24 @@ int tensor_load_from_file(Tensor* tensor, const char* filename) {
     return (read_size == byte_size) ? 0 : -1;
 }
 
-int tensor_save_to_file(const Tensor* tensor, const char* filename) {
+int save_tensor_to_file(const Tensor* tensor, const char* filename) {
     FILE* fp = fopen(filename, "wb");
-    if (!fp) return -1;
+    if (!fp) {
+        fengwu_eprintf( "ERROR: Cannot create file %s\n", filename);
+        return -1;
+    }
     
-    size_t byte_size = tensor->size * tensor_element_size(tensor->dtype);
-    size_t write_size = fwrite(tensor->data, 1, byte_size, fp);
+    size_t element_size = tensor_element_size(tensor->dtype);
+    size_t total_elements = tensor->size;
+    
+    if (fwrite(tensor->data, element_size, total_elements, fp) != total_elements) {
+        fengwu_eprintf( "ERROR: Failed to write tensor data to %s\n", filename);
+        fclose(fp);
+        return -1;
+    }
+    
     fclose(fp);
-    
-    return (write_size == byte_size) ? 0 : -1;
-}
-
-void tensor_normalize(Tensor* tensor, const float* mean, const float* std) {
-    if (tensor->dtype != DTYPE_FP32) return;
-
-    if (!mean || !std) return;  
-
-    float* data = (float*)tensor->data;
-    // 假设tensor shape是 [B, C, H, W]
-    int64_t batch = tensor->shape[0];
-    int64_t channels = tensor->shape[1];
-    int64_t height = tensor->shape[2];
-    int64_t width = tensor->shape[3];
-    int64_t spatial_size = height * width;
-    
-    #pragma omp parallel for collapse(2)
-    for (int64_t b = 0; b < batch; b++) {
-        for (int64_t c = 0; c < channels; c++) {
-            int64_t offset = (b * channels + c) * spatial_size;
-            for (int64_t i = 0; i < spatial_size; i++) {
-                data[offset + i] = (data[offset + i] - mean[c]) / std[c];
-            }
-        }
-    }
-}
-
-void tensor_denormalize(Tensor* tensor, const float* mean, const float* std) {
-    if (tensor->dtype != DTYPE_FP32) return;
-    
-    float* data = (float*)tensor->data;
-    int64_t size = tensor->size;
-    
-    #pragma omp parallel for
-    for (int64_t i = 0; i < size; i++) {
-        int64_t channel = i % tensor->shape[0];
-        data[i] = data[i] * std[channel] + mean[channel];
-    }
-}
-
-void tensor_print_info(const Tensor* tensor) {
-    printf("Tensor Info:\n");
-    printf("  Shape: [");
-    for (int32_t i = 0; i < tensor->ndim; i++) {
-        printf("%ld%s", tensor->shape[i], (i < tensor->ndim - 1) ? ", " : "");
-    }
-    printf("]\n");
-    printf("  Size: %ld\n", tensor->size);
-    printf("  Dtype: %d\n", tensor->dtype);
-    printf("  NUMA: %d\n", tensor->numa_node);
-    printf("  HBM: %d\n", tensor->use_hbm);
-}
-
-Tensor* tensor_create_hbm(int64_t* shape, int32_t ndim, DataType dtype, int32_t numa_node) {
-    Tensor* tensor = tensor_create(shape, ndim, dtype, numa_node);
-    if (tensor) {
-        tensor->use_hbm = 1;
-        // TODO: 实际分配HBM内存的逻辑
-    }
-    return tensor;
+    return 0;
 }
 
 #if defined(USE_ONEDNN)
@@ -120,7 +64,7 @@ Tensor* tensor_create_hbm(int64_t* shape, int32_t ndim, DataType dtype, int32_t 
 #include <numa.h>
 
 Tensor* tensor_create(int64_t* shape, int32_t ndim, DataType dtype, int32_t numa_node) {
-    Tensor* tensor = (Tensor*)malloc(sizeof(Tensor));
+    Tensor* tensor = (Tensor*)fengwu_malloc(sizeof(Tensor));
     if (!tensor) return NULL;
     
     tensor->ndim = ndim;
@@ -130,8 +74,8 @@ Tensor* tensor_create(int64_t* shape, int32_t ndim, DataType dtype, int32_t numa
     tensor->owns_data = 1;
     
     // 分配shape和strides
-    tensor->shape = (int64_t*)malloc(ndim * sizeof(int64_t));
-    tensor->strides = (int64_t*)malloc(ndim * sizeof(int64_t));
+    tensor->shape = (int64_t*)fengwu_malloc(ndim * sizeof(int64_t));
+    tensor->strides = (int64_t*)fengwu_malloc(ndim * sizeof(int64_t));
     
     // 计算size和strides
     tensor->size = 1;
@@ -141,28 +85,25 @@ Tensor* tensor_create(int64_t* shape, int32_t ndim, DataType dtype, int32_t numa
         tensor->size *= shape[i];
     }
     
-    // 分配数据内存 (NUMA感知)
+    // 从内存池分配数据内存（池已按NUMA节点预分配，无需再区分）
     size_t byte_size = tensor->size * tensor_element_size(dtype);
-    if (numa_node >= 0) {
-        tensor->data = numa_alloc_onnode(byte_size, numa_node);
-    } else {
-        tensor->data = malloc(byte_size);
-    }
+    tensor->data = fengwu_malloc(byte_size);
     
     if (!tensor->data) {
-        free(tensor->shape);
-        free(tensor->strides);
-        free(tensor);
+        fengwu_free(tensor->shape);
+        fengwu_free(tensor->strides);
+        fengwu_free(tensor);
         return NULL;
     }
     
     // memset(tensor->data, 0, byte_size);  
     
+    memtrack_alloc(byte_size);
     return tensor;
 }
 
 Tensor* tensor_create_view(int64_t* shape, int32_t ndim, DataType dtype, void* data) {
-    Tensor* tensor = (Tensor*)malloc(sizeof(Tensor));
+    Tensor* tensor = (Tensor*)fengwu_malloc(sizeof(Tensor));
     if (!tensor || !data) return NULL;
     tensor->data = data;
     tensor->ndim = ndim;
@@ -170,12 +111,12 @@ Tensor* tensor_create_view(int64_t* shape, int32_t ndim, DataType dtype, void* d
     tensor->numa_node = -1;
     tensor->use_hbm = 0;
     tensor->owns_data = 0;
-    tensor->shape = (int64_t*)malloc(ndim * sizeof(int64_t));
-    tensor->strides = (int64_t*)malloc(ndim * sizeof(int64_t));
+    tensor->shape = (int64_t*)fengwu_malloc(ndim * sizeof(int64_t));
+    tensor->strides = (int64_t*)fengwu_malloc(ndim * sizeof(int64_t));
     if (!tensor->shape || !tensor->strides) {
-        if (tensor->shape) free(tensor->shape);
-        if (tensor->strides) free(tensor->strides);
-        free(tensor);
+        if (tensor->shape) fengwu_free(tensor->shape);
+        if (tensor->strides) fengwu_free(tensor->strides);
+        fengwu_free(tensor);
         return NULL;
     }
     tensor->size = 1;
@@ -187,35 +128,23 @@ Tensor* tensor_create_view(int64_t* shape, int32_t ndim, DataType dtype, void* d
     return tensor;
 }
 
-// 新增：需要零初始化的版本（用于特殊情况）
-Tensor* tensor_create_zeros(int64_t* shape, int32_t ndim, DataType dtype, int32_t numa_node) {
-    Tensor* tensor = tensor_create(shape, ndim, dtype, numa_node);
-    if (tensor) {
-        size_t byte_size = tensor->size * tensor_element_size(dtype);
-        memset(tensor->data, 0, byte_size);
-    }
-    return tensor;
-}
-
 void tensor_destroy(Tensor* tensor) {
     if (!tensor) return;
     if (tensor->owns_data && tensor->data) {
-        if (tensor->numa_node >= 0) {
-            numa_free(tensor->data, tensor->size * tensor_element_size(tensor->dtype));
-        } else {
-            free(tensor->data);
-        }
+        size_t byte_size = tensor->size * tensor_element_size(tensor->dtype);
+        fengwu_free(tensor->data);
+        memtrack_free(byte_size);
     }
-    free(tensor->shape);
-    free(tensor->strides);
-    free(tensor);
+    fengwu_free(tensor->shape);
+    fengwu_free(tensor->strides);
+    fengwu_free(tensor);
 }
 
 #elif defined(USE_SWDNN)
 // ===================== SW平台：移除NUMA支持，强制64字节对齐 =====================
 
 Tensor* tensor_create(int64_t* shape, int32_t ndim, DataType dtype, int32_t numa_node) {
-    Tensor* tensor = (Tensor*)malloc(sizeof(Tensor));
+    Tensor* tensor = (Tensor*)fengwu_malloc(sizeof(Tensor));
     if (!tensor) return NULL;
     
     tensor->ndim = ndim;
@@ -225,8 +154,8 @@ Tensor* tensor_create(int64_t* shape, int32_t ndim, DataType dtype, int32_t numa
     tensor->owns_data = 1;
     
     // 分配shape和strides
-    tensor->shape = (int64_t*)malloc(ndim * sizeof(int64_t));
-    tensor->strides = (int64_t*)malloc(ndim * sizeof(int64_t));
+    tensor->shape = (int64_t*)fengwu_malloc(ndim * sizeof(int64_t));
+    tensor->strides = (int64_t*)fengwu_malloc(ndim * sizeof(int64_t));
     
     // 计算size和strides
     tensor->size = 1;
@@ -236,34 +165,30 @@ Tensor* tensor_create(int64_t* shape, int32_t ndim, DataType dtype, int32_t numa
         tensor->size *= shape[i];
     }
     
-    // 分配数据内存（申威平台要求64字节对齐以支持从核访问）
+    // 从内存池分配数据内存（池已按64字节对齐）
     size_t byte_size = tensor->size * tensor_element_size(dtype);
-    // 某些从核 DMA / 向量化内核对传输长度也有对齐要求，保险起见把分配大小也补齐到 64B
     size_t alloc_size = (byte_size + 63) & ~(size_t)63;
     
-    // 使用64字节对齐分配，满足申威从核LDM访问要求
-    void* aligned_data = NULL;
-    int ret = posix_memalign(&aligned_data, 64, alloc_size);
+    tensor->data = fengwu_malloc(alloc_size);
     
-    if (ret != 0 || aligned_data == NULL) {
-        fprintf(stderr, "ERROR: Failed to allocate 64-byte aligned memory for tensor: size=%zu (alloc=%zu)\n",
+    if (!tensor->data) {
+        fengwu_eprintf( "ERROR: Failed to allocate memory for tensor from pool: size=%zu (alloc=%zu)\n",
                 byte_size, alloc_size);
-        free(tensor->shape);
-        free(tensor->strides);
-        free(tensor);
+        fengwu_free(tensor->shape);
+        fengwu_free(tensor->strides);
+        fengwu_free(tensor);
         return NULL;
     }
-    
-    tensor->data = aligned_data;
     
     // 初始化数据为0
     memset(tensor->data, 0, alloc_size);
     
+    memtrack_alloc(alloc_size);
     return tensor;
 }
 
 Tensor* tensor_create_view(int64_t* shape, int32_t ndim, DataType dtype, void* data) {
-    Tensor* tensor = (Tensor*)malloc(sizeof(Tensor));
+    Tensor* tensor = (Tensor*)fengwu_malloc(sizeof(Tensor));
     if (!tensor || !data) return NULL;
     tensor->data = data;
     tensor->ndim = ndim;
@@ -271,12 +196,12 @@ Tensor* tensor_create_view(int64_t* shape, int32_t ndim, DataType dtype, void* d
     tensor->numa_node = -1;
     tensor->use_hbm = 0;
     tensor->owns_data = 0;
-    tensor->shape = (int64_t*)malloc(ndim * sizeof(int64_t));
-    tensor->strides = (int64_t*)malloc(ndim * sizeof(int64_t));
+    tensor->shape = (int64_t*)fengwu_malloc(ndim * sizeof(int64_t));
+    tensor->strides = (int64_t*)fengwu_malloc(ndim * sizeof(int64_t));
     if (!tensor->shape || !tensor->strides) {
-        if (tensor->shape) free(tensor->shape);
-        if (tensor->strides) free(tensor->strides);
-        free(tensor);
+        if (tensor->shape) fengwu_free(tensor->shape);
+        if (tensor->strides) fengwu_free(tensor->strides);
+        fengwu_free(tensor);
         return NULL;
     }
     tensor->size = 1;
@@ -288,21 +213,18 @@ Tensor* tensor_create_view(int64_t* shape, int32_t ndim, DataType dtype, void* d
     return tensor;
 }
 
-// 新增：需要零初始化的版本（用于特殊情况）
-// SW平台的tensor_create已经默认零初始化，所以这里直接调用tensor_create即可
-Tensor* tensor_create_zeros(int64_t* shape, int32_t ndim, DataType dtype, int32_t numa_node) {
-    // SW平台的tensor_create已经默认零初始化，所以直接返回即可
-    return tensor_create(shape, ndim, dtype, numa_node);
-}
-
 void tensor_destroy(Tensor* tensor) {
     if (!tensor) return;
     if (tensor->owns_data && tensor->data) {
-        free(tensor->data);
+        size_t byte_size = tensor->size * tensor_element_size(tensor->dtype);
+        /* SW 平台分配时补齐到 64B，追踪也用补齐后的大小 */
+        size_t alloc_size = (byte_size + 63) & ~(size_t)63;
+        fengwu_free(tensor->data);
+        memtrack_free(alloc_size);
     }
-    free(tensor->shape);
-    free(tensor->strides);
-    free(tensor);
+    fengwu_free(tensor->shape);
+    fengwu_free(tensor->strides);
+    fengwu_free(tensor);
 }
 
 #else

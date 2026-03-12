@@ -3,8 +3,6 @@
 
 #include "tensor.h"
 #include "operators.h"
-#include "memory.h"
-#include "parallel.h"
 
 // ==================== 模型组件 ====================
 
@@ -23,6 +21,7 @@ typedef struct {
     Tensor* fc1_bias;
     Tensor* fc2_weight;
     Tensor* fc2_bias;
+    Tensor* fc2_weight_T;    // 预转置的fc2权重 [hidden_features, in_features]，避免推理时重复转置
     int32_t in_features;
     int32_t hidden_features;
 } MLP;
@@ -154,11 +153,6 @@ typedef struct {
     float* mean;
     float* std;
     
-    // 内存和并行
-    MemoryAllocator* allocator;
-    ThreadPool* thread_pool;
-    int32_t numa_node;        // 本进程使用的 NUMA 节点（与 MPI rank 对应，数据就近分配）
-
     // 模型配置
     int32_t img_size[2];      // [H, W]
     int32_t patch_size[2];    // [H, W]
@@ -177,12 +171,15 @@ typedef struct {
     
     // LG Net配置
     int32_t lg_window_mode;   // 0: "fixed" (所有stage使用相同window_size), 1: "dynamic" (stage0使用全局attention)
+    
+    // NUMA配置
+    int32_t numa_node;        // 当前进程绑定的NUMA节点 (-1表示未绑定)
 } FengWuModel;
 
 // ==================== 模型接口 ====================
 
 // 模型创建和销毁
-FengWuModel* model_create(const char* config_file, MemoryAllocator* allocator, ThreadPool* pool, int32_t numa_node);
+FengWuModel* model_create(const char* config_file, int32_t numa_node);
 void model_destroy(FengWuModel* model);
 
 // 加载归一化参数 (mean和std)
@@ -194,13 +191,6 @@ int model_load_weights(FengWuModel* model, const char* checkpoint_path);
 // 前向推理
 void model_forward(FengWuModel* model, const Tensor* input, Tensor* output);
 
-// 多步预测 - 新增函数
-// 输入: input - 形状为 [B, 2, H, W] 的张量，包含最后两个时间步
-// 输出: outputs - 指向 Tensor* 数组的指针，长度为 num_steps，存储每一步的预测结果
-// num_steps: 要预测的步数
-// 返回: 0 表示成功，非0 表示失败
-int model_multi_step_predict(FengWuModel* model, const Tensor* input, Tensor** outputs, int32_t num_steps);
-
 // ==================== 组件前向函数 ====================
 
 void patch_embed_forward(const PatchEmbed* layer, const Tensor* input, Tensor* output, OpContext* ctx);
@@ -210,9 +200,13 @@ void swin_block_forward(const WindowAttnBlock* block, const Tensor* input, Tenso
 void patch_merging_forward(const PatchMerging* layer, const Tensor* input, Tensor* output, OpContext* ctx);
 void patch_expand_forward(const PatchExpand* layer, const Tensor* input, Tensor* output, OpContext* ctx);
 void encoder_forward(const EncoderNet* encoder, const Tensor* input, Tensor* output, Tensor*** skip_connections, OpContext* ctx);
-void lg_net_forward(const LGNet* net, const Tensor* input, Tensor* output, OpContext* ctx);
+void lg_net_forward(const LGNet* net, const Tensor* input, Tensor* output, OpContext* ctx,
+                    Tensor* input_to_release);
 void decoder_forward(const DecoderNet* decoder, const Tensor* input, Tensor*** skip_connections, Tensor* output, int32_t num_enc_stages, 
                     int32_t decoder_kernel_h, int32_t decoder_kernel_w,
                     int32_t decoder_stride_h, int32_t decoder_stride_w, OpContext* ctx);
+
+// 预转置所有MLP的fc2权重，在模型加载后调用一次
+void model_pretranspose_mlp_weights(FengWuModel* model);
 
 #endif // FENGWU_MODEL_H

@@ -34,6 +34,8 @@ if __name__ == "__main__":
     cases = ["20260227"]
     cases = ["fuxi_153mem"]
     cases = ["validate"]
+    cases = ["L1-100km-cfengwu-new"]
+    cases = ["L1-cfengwu-new-gt"]
 
     for case in cases:
         # 若指定则优先使用，不读 namelist 的 end_time；否则从 namelist 读

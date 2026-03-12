@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "fengwu_log.h"
 
 #ifdef __sw_64__
 
@@ -19,7 +20,7 @@ void athread_hash_table_init(void) {
     }
     
     hash_table_initialized = 1;
-    printf("[Athread] Hash table initialized (size=%d)\n", ATHREAD_HASH_TABLE_SIZE);
+    fengwu_printf("[Athread] Hash table initialized (size=%d)\n", ATHREAD_HASH_TABLE_SIZE);
 }
 
 uint32_t athread_hash(const int32_t* key) {
@@ -38,7 +39,7 @@ int athread_hash_table_insert(AthreadHashNode* node) {
     }
     
     if (!node || !node->key || !node->fp) {
-        fprintf(stderr, "Error: Invalid hash node\n");
+        fengwu_eprintf( "Error: Invalid hash node\n");
         return -1;
     }
     
@@ -53,7 +54,7 @@ int athread_hash_table_insert(AthreadHashNode* node) {
 
 AthreadHashNode* athread_hash_table_lookup(int32_t hash_value) {
     if (!hash_table_initialized) {
-        fprintf(stderr, "Error: Hash table not initialized\n");
+        fengwu_eprintf( "Error: Hash table not initialized\n");
         return NULL;
     }
     
@@ -66,7 +67,7 @@ AthreadHashNode* athread_hash_table_lookup(int32_t hash_value) {
 }
 
 void athread_hash_table_print(void) {
-    printf("[Athread] Hash table contents:\n");
+    fengwu_printf("[Athread] Hash table contents:\n");
     int total_entries = 0;
     
     for (int i = 0; i < ATHREAD_HASH_TABLE_SIZE; i++) {
@@ -80,11 +81,11 @@ void athread_hash_table_print(void) {
         }
         
         if (chain_length > 0) {
-            printf("  Bucket %d: %d entries\n", i, chain_length);
+            fengwu_printf("  Bucket %d: %d entries\n", i, chain_length);
         }
     }
     
-    printf("  Total entries: %d\n", total_entries);
+    fengwu_printf("  Total entries: %d\n", total_entries);
 }
 
 #else // !__sw_64__

@@ -128,6 +128,12 @@ else()
   endif()
 endif()
 
+# AddressSanitizer：仅对可执行文件链接 asan 运行时，不用于 SHARED 库（如 libperlin.so）
+if(ENABLE_ASAN)
+  set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -fsanitize=address -fno-omit-frame-pointer")
+  message(STATUS "AddressSanitizer: EXE link flags added (perlin excluded)")
+endif()
+
 ####################################################################################
 # 4. MPI
 ####################################################################################

@@ -56,14 +56,7 @@ int fengwu_run_ptrs(const float* input_data, float* output_buffer,
 int fengwu_apply_input_normalization(float* data, int in_channels, int height, int width);
 
 /**
- * 对给定缓冲区做输出反归一化（output_phys = output_norm * std + mean）
- * 与 Python 端 denormalization 一致，推理后调用，保证返回 DA 的是物理量。
- *
- * @param data           模型输出的 float 缓冲区（就地修改）
- * @param out_channels   要反归一化的通道数（如 69，使用 mean/std 前 out_channels 个）
- * @param height         高
- * @param width          宽
- * @return 0 成功，非 0 失败
+ * 对推理输出做反归一化：data = data * std + mean（使用已加载的 mean/std，按输出通道）
  */
 int fengwu_apply_output_denormalization(float* data, int out_channels, int height, int width);
 
@@ -77,6 +70,14 @@ int fengwu_apply_output_denormalization(float* data, int out_channels, int heigh
  * @return 0 成功，非 0 未初始化
  */
 int fengwu_get_model_info(int* in_channels, int* out_channels, int* height, int* width);
+
+/**
+ * 检测当前进程绑定的NUMA节点
+ * 用于多进程部署时让每个进程在本地NUMA节点分配内存
+ *
+ * @return NUMA节点ID，检测失败返回0
+ */
+int fengwu_detect_numa_node(void);
 
 /**
  * FengWu 清理，释放所有资源。

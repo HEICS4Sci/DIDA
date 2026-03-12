@@ -1,5 +1,6 @@
 #include "athread_utils.h"
 #include <stdio.h>
+#include "fengwu_log.h"
 
 #ifdef __sw_64__
 
@@ -10,7 +11,7 @@ void athread_system_init(void) {
         return;
     }
     
-    printf("=== Initializing Athread System ===\n");
+    fengwu_printf("=== Initializing Athread System ===\n");
     
     // 初始化哈希表
     athread_hash_table_init();
@@ -20,11 +21,11 @@ void athread_system_init(void) {
     
     athread_system_initialized = 1;
     
-    printf("=== Athread System Initialized ===\n");
-    printf("  CPEs: %d\n", ATHREAD_NUM_CPES);
-    printf("  Total cores: %d\n", ATHREAD_TOTAL_CORES);
-    printf("  Using swblas spawn proxy\n");
-    printf("===================================\n");
+    fengwu_printf("=== Athread System Initialized ===\n");
+    fengwu_printf("  CPEs: %d\n", ATHREAD_NUM_CPES);
+    fengwu_printf("  Total cores: %d\n", ATHREAD_TOTAL_CORES);
+    fengwu_printf("  Using swblas spawn proxy\n");
+    fengwu_printf("===================================\n");
 }
 
 void athread_system_finalize(void) {
@@ -32,7 +33,7 @@ void athread_system_finalize(void) {
         return;
     }
     
-    printf("[Athread] Finalizing system...\n");
+    fengwu_printf("[Athread] Finalizing system...\n");
     
     // 等待所有从核完成（如果有正在运行的任务）
     // spawn_proxy_join();  // 不需要了，使用 athread_join()
@@ -42,7 +43,7 @@ void athread_system_finalize(void) {
     
     athread_system_initialized = 0;
     
-    printf("[Athread] System finalized\n");
+    fengwu_printf("[Athread] System finalized\n");
 }
 
 int athread_is_available(void) {
@@ -52,7 +53,7 @@ int athread_is_available(void) {
 #else // !__sw_64__
 
 void athread_system_init(void) {
-    printf("[Athread] Not available on this platform\n");
+    fengwu_printf("[Athread] Not available on this platform\n");
 }
 
 void athread_system_finalize(void) {}

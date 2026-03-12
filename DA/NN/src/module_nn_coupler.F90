@@ -56,6 +56,8 @@ module nn_coupler
   integer :: n_var
   ! 2d + 3d*lev
   integer :: dnn_max
+  ! cfengwu 时用模型 in/out 通道数分配 buffer（out 可为 138，与 Python opt[:,:69] 一致只发前 dnn_max）；否则与 dnn_max 一致
+  integer :: nn_fengwu_in_ch, nn_fengwu_out_ch
 
   integer :: nn_ierr
 
@@ -157,22 +159,50 @@ contains
       allocate(gt_send_data_reverse(local_nlon, local_nlat, dnn_max, local_nmem))
     end if
 
-    allocate(data_in(local_nlon, local_nlat, dnn_max, local_nmem))
-    allocate(data_out(local_nlon, local_nlat, dnn_max, local_nmem))
-    if (yb_size == 8) then
-      allocate(data_in_slice_fp32(local_nlon, local_nlat, dnn_max))
-      allocate(data_out_slice_fp32(local_nlon, local_nlat, dnn_max))
-    end if
-
+    ! cfengwu 时先 init 并取模型通道数，再按模型 in/out 分配 buffer（out 可为 138）；否则用 dnn_max
     if (cfengwu_enabled) then
       call log_notice_root("BEGIN: fengwu_init")
       nn_ierr = fengwu_init_opt(trim(fengwu_config_file), trim(fengwu_checkpoint_path), &
                                 trim(fengwu_mean_file), trim(fengwu_std_file))
       if (nn_ierr /= fengwu_ok) then
         call log_error_root("fengwu_init failed with code "//to_str(nn_ierr))
+        nn_fengwu_in_ch = dnn_max
+        nn_fengwu_out_ch = dnn_max
       else
         call log_notice_root("fengwu_init OK")
+        block
+          integer(c_int) :: fw_in_ch, fw_out_ch, fw_height, fw_width
+          nn_ierr = fengwu_get_model_info(fw_in_ch, fw_out_ch, fw_height, fw_width)
+          if (nn_ierr /= fengwu_ok) then
+            call log_error_root("fengwu_get_model_info failed")
+            call MPI_Abort(MPI_COMM_WORLD, 1, nn_ierr)
+          end if
+          nn_fengwu_in_ch = int(fw_in_ch)
+          nn_fengwu_out_ch = int(fw_out_ch)
+          if (nn_fengwu_in_ch /= dnn_max) then
+            call log_error_root("nn_fengwu_in_ch must equal dnn_max (DA state channels), got nn_fengwu_in_ch="// &
+              to_str(nn_fengwu_in_ch)//" dnn_max="//to_str(dnn_max)//". Check namelist dnn_var_lev sum.")
+            call MPI_Abort(MPI_COMM_WORLD, 1, nn_ierr)
+          end if
+          if (int(fw_height) /= local_nlat .or. int(fw_width) /= local_nlon) then
+            call log_error_root("fengwu model spatial mismatch: model (h,w)=("// &
+              to_str(int(fw_height))//","//to_str(int(fw_width))//") vs coupler (lat,lon)=("// &
+              to_str(local_nlat)//","//to_str(local_nlon)//"). Ensure num_lon/num_lat match model.")
+            call MPI_Abort(MPI_COMM_WORLD, 1, nn_ierr)
+          end if
+          call log_notice_root("fengwu model channels: in="//to_str(nn_fengwu_in_ch)//" out="//to_str(nn_fengwu_out_ch))
+        end block
       end if
+    else
+      nn_fengwu_in_ch = dnn_max
+      nn_fengwu_out_ch = dnn_max
+    end if
+
+    allocate(data_in(local_nlon, local_nlat, nn_fengwu_in_ch, local_nmem))
+    allocate(data_out(local_nlon, local_nlat, nn_fengwu_out_ch, local_nmem))
+    if (yb_size == 8) then
+      allocate(data_in_slice_fp32(local_nlon, local_nlat, nn_fengwu_in_ch))
+      allocate(data_out_slice_fp32(local_nlon, local_nlat, nn_fengwu_out_ch))
     end if
   end subroutine nn_init
 
@@ -316,20 +346,20 @@ contains
           if (yb_size == 4) then
             ! 与 Python 一致：送入模型前对输入做 (x - mean) / std 归一化
             nn_ierr = fengwu_apply_input_normalization(c_loc(data_in(1, 1, 1, im)), &
-                int(dnn_max, c_int), int(local_nlat, c_int), int(local_nlon, c_int))
+                int(nn_fengwu_in_ch, c_int), int(local_nlat, c_int), int(local_nlon, c_int))
             if (nn_ierr /= fengwu_ok) then
               call log_error_root("fengwu_apply_input_normalization failed member "//to_str(im)//" code "//to_str(nn_ierr))
               call MPI_Abort(MPI_COMM_WORLD, 1, nn_ierr)
             end if
             nn_ierr = fengwu_run(c_loc(data_in(1, 1, 1, im)), c_loc(data_out(1, 1, 1, im)), &
-                                1_c_int, int(dnn_max, c_int), int(local_nlat, c_int), int(local_nlon, c_int))
+                                1_c_int, int(nn_fengwu_in_ch, c_int), int(local_nlat, c_int), int(local_nlon, c_int))
             if (nn_ierr /= fengwu_ok) then
               call log_error_root("fengwu_run failed member "//to_str(im)//" code "//to_str(nn_ierr))
               call MPI_Abort(MPI_COMM_WORLD, 1, nn_ierr)
             end if
-            ! 与 Python 一致：推理后对输出做 output*std+mean 反归一化，保证返回 DA 的是物理量
+            ! 与 Python 一致：推理后对输出做 output*std+mean 反归一化（buffer 为 nn_fengwu_out_ch 通道）
             nn_ierr = fengwu_apply_output_denormalization(c_loc(data_out(1, 1, 1, im)), &
-                int(dnn_max, c_int), int(local_nlat, c_int), int(local_nlon, c_int))
+                int(nn_fengwu_out_ch, c_int), int(local_nlat, c_int), int(local_nlon, c_int))
             if (nn_ierr /= fengwu_ok) then
               call log_error_root("fengwu_apply_output_denormalization failed member "//to_str(im)//" code "//to_str(nn_ierr))
               call MPI_Abort(MPI_COMM_WORLD, 1, nn_ierr)
@@ -338,20 +368,20 @@ contains
             data_in_slice_fp32 = real(data_in(:, :, :, im), kind=4)
             ! 与 Python 一致：送入模型前对输入做归一化
             nn_ierr = fengwu_apply_input_normalization(c_loc(data_in_slice_fp32), &
-                int(dnn_max, c_int), int(local_nlat, c_int), int(local_nlon, c_int))
+                int(nn_fengwu_in_ch, c_int), int(local_nlat, c_int), int(local_nlon, c_int))
             if (nn_ierr /= fengwu_ok) then
               call log_error_root("fengwu_apply_input_normalization failed member "//to_str(im)//" code "//to_str(nn_ierr))
               call MPI_Abort(MPI_COMM_WORLD, 1, nn_ierr)
             end if
             nn_ierr = fengwu_run(c_loc(data_in_slice_fp32), c_loc(data_out_slice_fp32), &
-                                1_c_int, int(dnn_max, c_int), int(local_nlat, c_int), int(local_nlon, c_int))
+                                1_c_int, int(nn_fengwu_in_ch, c_int), int(local_nlat, c_int), int(local_nlon, c_int))
             if (nn_ierr /= fengwu_ok) then
               call log_error_root("fengwu_run failed member "//to_str(im)//" code "//to_str(nn_ierr))
               call MPI_Abort(MPI_COMM_WORLD, 1, nn_ierr)
             end if
-            ! 与 Python 一致：推理后对输出做反归一化
+            ! 与 Python 一致：推理后对输出做反归一化（buffer 为 nn_fengwu_out_ch 通道）
             nn_ierr = fengwu_apply_output_denormalization(c_loc(data_out_slice_fp32), &
-                int(dnn_max, c_int), int(local_nlat, c_int), int(local_nlon, c_int))
+                int(nn_fengwu_out_ch, c_int), int(local_nlat, c_int), int(local_nlon, c_int))
             if (nn_ierr /= fengwu_ok) then
               call log_error_root("fengwu_apply_output_denormalization failed member "//to_str(im)//" code "//to_str(nn_ierr))
               call MPI_Abort(MPI_COMM_WORLD, 1, nn_ierr)

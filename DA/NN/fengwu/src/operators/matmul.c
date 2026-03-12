@@ -1,9 +1,18 @@
 #include "operators.h"
+#include "timing.h"
 #include "arch_config.h"
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
-
+#include "fengwu_log.h"
+extern void sw_RowMajor_sgemm(
+                const int transa, const int transb,
+                const int m, const int n, const int k,
+                const float alpha,
+                const float* a, const int lda,
+                const float* b, const int ldb,
+                const float beta,
+                float* c, const int ldc);
 #if defined(USE_ONEDNN)
 // ===================== 920F平台：oneDNN实现 =====================
 #include <omp.h>
@@ -22,13 +31,13 @@ static int init_onednn() {
     
     dnnl_status_t status = dnnl_engine_create(&g_engine, dnnl_cpu, 0);
     if (status != dnnl_success) {
-        fprintf(stderr, "ERROR: Failed to create oneDNN engine: %d\n", status);
+        fengwu_eprintf( "ERROR: Failed to create oneDNN engine: %d\n", status);
         return -1;
     }
     
     status = dnnl_stream_create(&g_stream, g_engine, dnnl_stream_default_flags);
     if (status != dnnl_success) {
-        fprintf(stderr, "ERROR: Failed to create oneDNN stream: %d\n", status);
+        fengwu_eprintf( "ERROR: Failed to create oneDNN stream: %d\n", status);
         dnnl_engine_destroy(g_engine);
         g_engine = NULL;
         return -1;
@@ -60,7 +69,7 @@ void cleanup_onednn() {
 void op_matmul_sme_kernel(const float* A, const float* B, float* C,
                           int64_t M, int64_t N, int64_t K) {
     if (init_onednn() != 0) {
-        fprintf(stderr, "ERROR: Failed to initialize oneDNN\n");
+        fengwu_eprintf( "ERROR: Failed to initialize oneDNN\n");
         return;
     }
     
@@ -83,14 +92,14 @@ void op_matmul_sme_kernel(const float* A, const float* B, float* C,
     // A: [M, K] - 行优先格式 dnnl_ab
     status = dnnl_memory_desc_create_with_tag(&a_md, 2, a_dims, dnnl_f32, dnnl_ab);
     if (status != dnnl_success) {
-        fprintf(stderr, "ERROR: Failed to create A memory descriptor: %d\n", status);
+        fengwu_eprintf( "ERROR: Failed to create A memory descriptor: %d\n", status);
         return;
     }
     
     // B: [K, N] - 行优先格式 dnnl_ab
     status = dnnl_memory_desc_create_with_tag(&b_md, 2, b_dims, dnnl_f32, dnnl_ab);
     if (status != dnnl_success) {
-        fprintf(stderr, "ERROR: Failed to create B memory descriptor: %d\n", status);
+        fengwu_eprintf( "ERROR: Failed to create B memory descriptor: %d\n", status);
         dnnl_memory_desc_destroy(a_md);
         return;
     }
@@ -98,7 +107,7 @@ void op_matmul_sme_kernel(const float* A, const float* B, float* C,
     // C: [M, N] - 行优先格式 dnnl_ab（plain format，n轴连续）
     status = dnnl_memory_desc_create_with_tag(&c_md, 2, c_dims, dnnl_f32, dnnl_ab);
     if (status != dnnl_success) {
-        fprintf(stderr, "ERROR: Failed to create C memory descriptor: %d\n", status);
+        fengwu_eprintf( "ERROR: Failed to create C memory descriptor: %d\n", status);
         dnnl_memory_desc_destroy(b_md);
         dnnl_memory_desc_destroy(a_md);
         return;
@@ -118,12 +127,12 @@ void op_matmul_sme_kernel(const float* A, const float* B, float* C,
     );
     
     if (status != dnnl_success) {
-        fprintf(stderr, "ERROR: Failed to create matmul primitive descriptor: %d\n", status);
-        fprintf(stderr, "  This usually means invalid arguments. Checking parameters:\n");
-        fprintf(stderr, "  - A dimensions: M=%ld, K=%ld\n", M, K);
-        fprintf(stderr, "  - B dimensions: K=%ld, N=%ld\n", K, N);
-        fprintf(stderr, "  - C dimensions: M=%ld, N=%ld\n", M, N);
-        fprintf(stderr, "  - K dimension match? A[1]=%ld should equal B[0]=%ld\n", K, K);
+        fengwu_eprintf( "ERROR: Failed to create matmul primitive descriptor: %d\n", status);
+        fengwu_eprintf( "  This usually means invalid arguments. Checking parameters:\n");
+        fengwu_eprintf( "  - A dimensions: M=%ld, K=%ld\n", M, K);
+        fengwu_eprintf( "  - B dimensions: K=%ld, N=%ld\n", K, N);
+        fengwu_eprintf( "  - C dimensions: M=%ld, N=%ld\n", M, N);
+        fengwu_eprintf( "  - K dimension match? A[1]=%ld should equal B[0]=%ld\n", K, K);
         fflush(stderr);
         // oneDNN 3.x: 清理堆上分配的memory descriptors
         dnnl_memory_desc_destroy(c_md);
@@ -136,7 +145,7 @@ void op_matmul_sme_kernel(const float* A, const float* B, float* C,
     dnnl_primitive_t matmul_prim;
     status = dnnl_primitive_create(&matmul_prim, matmul_pd);
     if (status != dnnl_success) {
-        fprintf(stderr, "ERROR: Failed to create matmul primitive: %d\n", status);
+        fengwu_eprintf( "ERROR: Failed to create matmul primitive: %d\n", status);
         dnnl_primitive_desc_destroy(matmul_pd);
         // oneDNN 3.x: 清理堆上分配的memory descriptors
         dnnl_memory_desc_destroy(c_md);
@@ -152,7 +161,7 @@ void op_matmul_sme_kernel(const float* A, const float* B, float* C,
     
     status = dnnl_primitive_desc_query(matmul_pd, dnnl_query_src_md, 0, &matmul_src_md);
     if (status != dnnl_success || !matmul_src_md) {
-        fprintf(stderr, "ERROR: Failed to query src memory desc from primitive desc: %d\n", status);
+        fengwu_eprintf( "ERROR: Failed to query src memory desc from primitive desc: %d\n", status);
         dnnl_primitive_destroy(matmul_prim);
         dnnl_primitive_desc_destroy(matmul_pd);
         dnnl_memory_desc_destroy(c_md);
@@ -163,7 +172,7 @@ void op_matmul_sme_kernel(const float* A, const float* B, float* C,
     
     status = dnnl_primitive_desc_query(matmul_pd, dnnl_query_weights_md, 0, &matmul_weights_md);
     if (status != dnnl_success || !matmul_weights_md) {
-        fprintf(stderr, "ERROR: Failed to query weights memory desc from primitive desc: %d\n", status);
+        fengwu_eprintf( "ERROR: Failed to query weights memory desc from primitive desc: %d\n", status);
         dnnl_primitive_destroy(matmul_prim);
         dnnl_primitive_desc_destroy(matmul_pd);
         dnnl_memory_desc_destroy(c_md);
@@ -174,7 +183,7 @@ void op_matmul_sme_kernel(const float* A, const float* B, float* C,
     
     status = dnnl_primitive_desc_query(matmul_pd, dnnl_query_dst_md, 0, &matmul_dst_md);
     if (status != dnnl_success || !matmul_dst_md) {
-        fprintf(stderr, "ERROR: Failed to query dst memory desc from primitive desc: %d\n", status);
+        fengwu_eprintf( "ERROR: Failed to query dst memory desc from primitive desc: %d\n", status);
         dnnl_primitive_destroy(matmul_prim);
         dnnl_primitive_desc_destroy(matmul_pd);
         dnnl_memory_desc_destroy(c_md);
@@ -192,20 +201,20 @@ void op_matmul_sme_kernel(const float* A, const float* B, float* C,
     
     status = dnnl_memory_create(&a_mem, a_md, g_engine, (void*)A);
     if (status != dnnl_success) {
-        fprintf(stderr, "ERROR: Failed to create A memory: %d\n", status);
+        fengwu_eprintf( "ERROR: Failed to create A memory: %d\n", status);
         goto cleanup;
     }
     
     status = dnnl_memory_create(&b_mem, b_md, g_engine, (void*)B);
     if (status != dnnl_success) {
-        fprintf(stderr, "ERROR: Failed to create B memory: %d\n", status);
+        fengwu_eprintf( "ERROR: Failed to create B memory: %d\n", status);
         dnnl_memory_destroy(a_mem);
         goto cleanup;
     }
     
     status = dnnl_memory_create(&c_mem, c_md, g_engine, (void*)C);
     if (status != dnnl_success) {
-        fprintf(stderr, "ERROR: Failed to create C memory: %d\n", status);
+        fengwu_eprintf( "ERROR: Failed to create C memory: %d\n", status);
         dnnl_memory_destroy(a_mem);
         dnnl_memory_destroy(b_mem);
         goto cleanup;
@@ -222,7 +231,7 @@ void op_matmul_sme_kernel(const float* A, const float* B, float* C,
     
     status = dnnl_primitive_execute(matmul_prim, g_stream, nargs, args);
     if (status != dnnl_success) {
-        fprintf(stderr, "ERROR: Failed to execute matmul primitive: %d\n", status);
+        fengwu_eprintf( "ERROR: Failed to execute matmul primitive: %d\n", status);
     }
     
     // 等待执行完成
@@ -322,7 +331,7 @@ void op_batch_matmul_athread(const float* A, const float* B, float* C,
             // MPE处理剩余batch
             // 这里可以调用swblas或其他优化实现
             extern void sw_RowMajor_sgemm(
-                const char transa, const char transb,
+                const int transa, const int transb,
                 const int m, const int n, const int k,
                 const float alpha,
                 const float* a, const int lda,
@@ -330,7 +339,7 @@ void op_batch_matmul_athread(const float* A, const float* B, float* C,
                 const float beta,
                 float* c, const int ldc);
             
-            sw_RowMajor_sgemm('N', 'N', M, N, K,
+            sw_RowMajor_sgemm(111, 111, M, N, K,
                              1.0f, A_batch, K, B_batch, N,
                              0.0f, C_batch, N);
         }
@@ -340,28 +349,14 @@ void op_batch_matmul_athread(const float* A, const float* B, float* C,
 // 使用Athread实现的矩阵乘法核心
 void op_matmul_sme_kernel(const float* A, const float* B, float* C,
                           int64_t M, int64_t N, int64_t K) {
-    // 根据矩阵大小选择实现
-    // 小矩阵使用swblas，大矩阵使用Athread
-    const int64_t ATHREAD_THRESHOLD = 512;
-    
-    if (M >= ATHREAD_THRESHOLD || N >= ATHREAD_THRESHOLD) {
-        // 使用Athread加速
-        op_matmul_athread(A, B, C, M, N, K);
-    } else {
-        // 使用swblas
-        extern void sw_RowMajor_sgemm(
-            const char transa, const char transb,
-            const int m, const int n, const int k,
-            const float alpha,
-            const float* a, const int lda,
-            const float* b, const int ldb,
-            const float beta,
-            float* c, const int ldc);
-        
-        sw_RowMajor_sgemm('N', 'N', M, N, K,
-                         1.0f, A, K, B, N,
-                         0.0f, C, N);
-    }
+    int transA = 111;
+    int transB = 111;
+    float alpha = 1.0f;
+    float beta = 0.0f;
+
+    sw_RowMajor_sgemm(transA, transB, M, N, K,
+                  alpha, A, K, B, N,
+                  beta, C, N);
 }
 
 // 清理函数（保持接口兼容）
@@ -443,20 +438,33 @@ void cleanup_onednn() {
 #error "No matmul implementation selected. Please define USE_ONEDNN, USE_ATHREAD, or USE_SWBLAS"
 #endif
 
-// ===================== 架构无关的实现（保留920F原先的代码） =====================
+// ===================== 架构无关的实现 =====================
 #include <omp.h>
 
+#if defined(ARCH_920F) || defined(ARCH_X86)
+// 920F/X86平台：使用 sgemm_ (Fortran接口)，与 window_attention.c 保持一致
+#ifndef SGEMM_PARALLEL_THRESHOLD
+#define SGEMM_PARALLEL_THRESHOLD 1000000LL
+#endif
+extern void sgemm_(const char* transa, const char* transb,
+                   const int* m, const int* n, const int* k,
+                   const float* alpha, const float* a, const int* lda,
+                   const float* b, const int* ldb,
+                   const float* beta, float* c, const int* ldc);
+#endif
+
 void op_matmul(const Tensor* a, const Tensor* b, Tensor* c, OpContext* ctx) {
+    TIMING_FUNC_START();
     if (!a || !b || !c) {
-        fprintf(stderr, "ERROR: NULL tensor in op_matmul!\n");
-        fprintf(stderr, "  a=%p, b=%p, c=%p\n", (void*)a, (void*)b, (void*)c);
+        fengwu_eprintf( "ERROR: NULL tensor in op_matmul!\n");
+        fengwu_eprintf( "  a=%p, b=%p, c=%p\n", (void*)a, (void*)b, (void*)c);
         fflush(stderr);
         return;
     }
     
     if (!a->data || !b->data || !c->data) {
-        fprintf(stderr, "ERROR: NULL data pointer in op_matmul!\n");
-        fprintf(stderr, "  a->data=%p, b->data=%p, c->data=%p\n",
+        fengwu_eprintf( "ERROR: NULL data pointer in op_matmul!\n");
+        fengwu_eprintf( "  a->data=%p, b->data=%p, c->data=%p\n",
                 a->data, b->data, c->data);
         fflush(stderr);
         return;
@@ -469,8 +477,51 @@ void op_matmul(const Tensor* a, const Tensor* b, Tensor* c, OpContext* ctx) {
     const float* A = (const float*)a->data;
     const float* B = (const float*)b->data;
     float* C = (float*)c->data;
-    
+
+#if defined(ARCH_920F) || defined(ARCH_X86)
+    // 行主序 C[M,N] = A[M,K] * B[K,N]
+    // 等价于列主序 sgemm_('N','N', N, M, K, ...)
+    int M_i = (int)M, N_i = (int)N, K_i = (int)K;
+    float alpha = 1.0f, beta = 0.0f;
+
+    int64_t mnk = M * N * K;
+    if (mnk > SGEMM_PARALLEL_THRESHOLD) {
+        // 大矩阵：动态获取线程数并行分块
+        int max_th = omp_get_max_threads();
+        if (max_th <= 0) max_th = 8;
+        int num_par_threads = max_th;
+        #pragma omp parallel num_threads(num_par_threads)
+        {
+            int tid = omp_get_thread_num();
+            int nthreads = omp_get_num_threads();
+            int rows_per_thread = M_i / nthreads;
+            int remainder = M_i % nthreads;
+            int my_start = tid * rows_per_thread + (tid < remainder ? tid : remainder);
+            int my_rows = rows_per_thread + (tid < remainder ? 1 : 0);
+
+            if (my_rows > 0) {
+                const float* A_chunk = A + (int64_t)my_start * K_i;
+                float* C_chunk = C + (int64_t)my_start * N_i;
+                char transa = 'N', transb = 'N';
+                sgemm_(&transa, &transb, &N_i, &my_rows, &K_i,
+                       &alpha, B, &N_i,
+                       A_chunk, &K_i,
+                       &beta, C_chunk, &N_i);
+            }
+        }
+    } else {
+        // 小矩阵：单线程调用
+        char transa = 'N', transb = 'N';
+        sgemm_(&transa, &transb, &N_i, &M_i, &K_i,
+               &alpha, B, &N_i,
+               A, &K_i,
+               &beta, C, &N_i);
+    }
+#else
+    // SW平台：走原实现
     op_matmul_sme_kernel(A, B, C, M, N, K);
+#endif
+    TIMING_FUNC_END();
 }
 
 void op_batch_matmul(const Tensor* a, const Tensor* b, Tensor* c, OpContext* ctx) {
