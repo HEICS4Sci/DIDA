@@ -144,10 +144,23 @@ def launch_verification(output_path, use_nc, namelist_path, platform, num_proces
                 "./submit/vv_kp.sh"
             ]
         elif platform == "x86":
+            ntasks_per_node_x86 = 16
+            cpus_per_task_x86 = 4
+            num_nodes_x86 = (num_processes + ntasks_per_node_x86 - 1) // ntasks_per_node_x86
+            vv_dir = os.path.dirname(os.path.abspath(__file__))
+            os.environ["vv_num_proc"] = str(num_processes)
+            os.environ["vv_script"] = os.path.join(vv_dir, script)
+            os.environ["vv_output_path"] = os.path.join(vv_dir, output_path)
+            os.environ["vv_namelist_path"] = os.path.join(vv_dir, namelist_path)
             cmd = [
-                "srun", "-n", str(num_processes),
-                "python", script,
-                output_path, namelist_path, "1234"
+                "sbatch",
+                "--export=ALL",
+                "--exclusive",
+                f"--nodes={num_nodes_x86}",
+                f"--ntasks={num_processes}",
+                f"--ntasks-per-node={ntasks_per_node_x86}",
+                f"--cpus-per-task={cpus_per_task_x86}",
+                "submit/vv_x86.sh"
             ]
         elif platform == "sw":
             print("ERROR: SW platform does not support USE_NC=1")
@@ -185,12 +198,13 @@ if __name__ == "__main__":
     # ===== 基础路径（DIDA test路径）=====
     base_root = "/home/thdida_group/zhouyx/data/DIDA/test/"
     base_root = "/home/share/zhouyongxiao/DIDA-bak/test/"
-    base_root = "/home/share/zhouyongxiao/DIDA/test/"
+    base_root = "/home/thdida_group/zhouyx/data/DIDA-bak/test/"
     cases = ["20260227"]
     cases = ["fuxi_153mem"]
     cases = ["validate"]
     cases = ["kp-16mem"]
-    cases = ["L1-cfengwu-C2-mct"]
+    cases = ["L1-cfengwu-new-gt"]
+    cases = ["fuxi_16mem"]
 
     # 检测平台
     platform = get_platform()

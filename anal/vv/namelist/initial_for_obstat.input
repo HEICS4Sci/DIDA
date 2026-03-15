@@ -1,23 +1,23 @@
 [obstat_ini]
-case_name = 'fengwu_test'
+case_name = 'fuxi_test'
 redis_address = '172.16.150.1:6401,172.16.150.1:6402'
 redis_node = '172.16.150.1'
 redis_port = 6401
-obsstat_start_time = '2018, 1, 1, 0, 0'
-obsstat_end_time = '2018, 1, 1, 6, 0'
+obsstat_start_time = '2024, 9, 12, 0, 0'
+obsstat_end_time = '2024, 9, 12, 6, 0'
 obsstat_var_name = 'phi,q,u,v,pt'
 draw_level = 1
 draw_single = 0
 draw_global = 0
 obs_open = 1
 numblock = 1
-path_nc = '/home/share/zhouyongxiao/DIDA/test/L1-cfengwu-C2-mct/'
+path_nc = '/home/thdida_group/zhouyx/data/DIDA-bak/test/fuxi_16mem/'
 mpas_or_gmcore = 0
 nc_or_redis = 0
-namelist_file = '/home/share/zhouyongxiao/DIDA/test/L1-cfengwu-C2-mct/namelists.input'
-std_path = '/home/share/eapp_data/202601071527/datacopy_20260103/era5_13level_201801/'
-bin_num_lev = 69
-bin_da_start = 4
+namelist_file = '/home/thdida_group/zhouyx/data/DIDA-bak/test/fuxi_16mem/namelists.input'
+std_path = '/online1/thdida_group/share/fuxi_bell/test_data/bin/'
+bin_num_lev = 70
+bin_da_start = 5
 
 [case_ini]
 casename_plot = '153-32-0,153-0-153'
