@@ -800,7 +800,7 @@ subroutine init_da_coupler(MPI_DA_GROUP)
     end subroutine letkf_output_nc_or_bin
 
     subroutine letkf_save_checkpoint()
-      if (checkpoint_enabled == 1 .and. mod(ts, checkpoint_freq) == 0) then
+      if ((checkpoint_enabled .eqv. .true.) .and. mod(ts, checkpoint_freq) == 0) then
         call log_notice("BEGIN: store checkpoint, Cycle "//to_str(ts))
         curr_time = da_start_time + create_timedelta(seconds=ts*da_in_seconds)
         curr_time_str = curr_time%format('%Y%m%d%H%M')

@@ -61,11 +61,11 @@ contains
 #ifdef DIDA_SW
 #warning "Ignore time intrinsic for log file naming on SW."
     mytime = ' '
+    mydate = ' '
 #else
-#warning "Using time intrinsic for log file naming."
-    call time(mytime)
+#warning "Using date_and_time intrinsic for log file naming."
+    call date_and_time(mydate, mytime)
 #endif
-    call date_and_time(mydate)
 
     if(atm_groupmember%atm_subgid .eq. (DA_Color + 1)) then
         filename = 'da_log_' // trim(mydate) //"-"//trim(mytime) // '.log'
@@ -84,10 +84,10 @@ contains
 
 #ifdef DIDA_SW
     mytime = ' '
+    mydate = ' '
 #else
-    call time(mytime)
+    call date_and_time(mydate, mytime)
 #endif
-    call date_and_time(mydate)
 
     if(atm_groupmember%atm_subgid .eq. (DA_Color + 1)) then
         close(UNIT = fid)
@@ -122,14 +122,14 @@ contains
     integer, intent(in), optional :: line
 
     logical is_redirected
-    is_redirected = .not. isatty(6)
+    is_redirected = (isatty(6) == 0)
 
 #ifdef DIDA_SW
     mytime = ' '
+    mydate = ' '
 #else
-    call time(mytime)
+    call date_and_time(mydate, mytime)
 #endif
-    call date_and_time(mydate)
 
     if (present(file) .and. present(line)) then
       if (is_redirected) then
@@ -190,14 +190,14 @@ contains
     integer, intent(in), optional :: line
 
     logical is_redirected
-    is_redirected = .not. isatty(6)
+    is_redirected = (isatty(6) == 0)
 
 #ifdef DIDA_SW
     mytime = ' '
+    mydate = ' '
 #else
-    call time(mytime)
+    call date_and_time(mydate, mytime)
 #endif
-    call date_and_time(mydate)
 
     if (present(file) .and. present(line)) then
       if (is_redirected) then
@@ -251,14 +251,14 @@ contains
     integer :: errorcode, ierrs
 
     logical is_redirected
-    is_redirected = .not. isatty(6)
+    is_redirected = (isatty(6) == 0)
 
 #ifdef DIDA_SW
     mytime = ' '
+    mydate = ' '
 #else
-    call time(mytime)
+    call date_and_time(mydate, mytime)
 #endif
-    call date_and_time(mydate)
 
     if (present(file) .and. present(line)) then
       if (is_redirected) then
@@ -312,7 +312,7 @@ contains
     type(hash_table_iterator_type) iter
 
     logical is_redirected
-    is_redirected = .not. isatty(6)
+    is_redirected = (isatty(6) == 0)
 
     if (is_redirected) then
       write(6, '(A)', advance='no') '==> ' // trim(prefix)
@@ -343,14 +343,14 @@ contains
     character(*), intent(in) :: message
 
     logical is_redirected
-    is_redirected = .not. isatty(6)
+    is_redirected = (isatty(6) == 0)
 
 #ifdef DIDA_SW
     mytime = ' '
+    mydate = ' '
 #else
-    call time(mytime)
+    call date_and_time(mydate, mytime)
 #endif
-    call date_and_time(mydate)
 
     if (is_redirected) then
 #ifdef LOG_MINFO
@@ -397,10 +397,10 @@ contains
 
 #ifdef DIDA_SW
     mytime = ' '
+    mydate = ' '
 #else
-    call time(mytime)
+    call date_and_time(mydate, mytime)
 #endif
-    call date_and_time(mydate)
 
     if(myrank == 0) then
 #ifdef LOG_MINFO

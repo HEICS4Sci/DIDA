@@ -225,7 +225,7 @@ contains
             write(*, 300) grid_lat(i), grid_lon(j)
          end do
       end do
-300   format(F10.2, " ", F10.2\)
+300   format(F10.2, " ", F10.2)
    end subroutine
 
 end module

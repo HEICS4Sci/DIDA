@@ -3,8 +3,31 @@ module purge
 module unuse /work_ssd/software/HPCKit/latest/modulefiles
 module use /work_ssd/software/modulefile
 module use /work_ssd/software/HPCKit/25.2.0/modulefiles
-module load bisheng/compiler5.0.0.2/bishengmodule bisheng/hmpi25.2.0/release bisheng/kml25.2.0/kml
 module load tool/cmake/3.28.2
-module load lib/netcdf-clang/4.8.1-hpckit25.1.0.SPC001-bisheng4.2.0.2.B002-hmpi25.1.0.SPC001-hdf51.12.0-pnetcdf1.12.1
-LD_LIBRARY_PATH=$LD_LIBRARY_PATH:/work_ssd/software/HPCKit/25.2.0/compiler/gcc/lib64/
-export NETCDF=$NETCDF_CLANG_PATH
+
+# GCC
+module load gcc/compiler12.3.1/gccmodule gcc/hmpi25.2.0/release gcc/kml25.2.0/kml
+# GCC 版 netcdf（自带 pnetcdf1.11.2 + hdf5-1.10.1）
+module load lib/netcdf/4.7.4-hpckit25.1.0.SPC001-gcc12.3.1-hmpi25.1.0.SPC001-hdf51.10.1-pnetcdf1.11.2
+# 模块设置 NETCDF_PATH；映射到 CMakeLists.txt 所需的 NETCDF_ROOT
+export NETCDF_ROOT="${NETCDF_PATH}"
+export NETCDF="${NETCDF_PATH}"
+# pnetcdf 安装路径（与 netcdf 模块配套）
+export PNETCDF_ROOT=/work_ssd/software/soft/lib/pnetcdf/1.11.2-hpckit25.1.0.SPC001-gcc12.3.1-hmpi25.1.0.SPC001
+
+# FengWu (DA/NN) 依赖：NUMA + oneDNN + CBLAS + KSVML
+# 与 fengwu_inference-C2/scripts/env_C2_gcc.sh 一致
+export NUMA_ROOT="/home/share/zhouyongxiao/share/fengwu-lib/gcc"
+export DNNL_ROOT=$NUMA_ROOT
+export DNNL_LIB_DIR="."
+
+# KML: SME kblas + SVE512 ksvml（HPCKit setvars.sh 默认给 neon，这里显式覆盖）
+export KML_ROOT="/work_ssd/software/HPCKit/25.2.0/kml/gcc/lib"
+export CBLAS_LIBRARY="${KML_ROOT}/sme/kblas/multi/libkblas.so"
+export KSVML_ROOT="${KML_ROOT}/sve512"
+
+# Bisheng (disabled)
+# module load bisheng/compiler5.0.0.2/bishengmodule bisheng/hmpi25.2.0/release bisheng/kml25.2.0/kml
+# module load lib/netcdf-clang/4.8.1-hpckit25.1.0.SPC001-bisheng4.2.0.2.B002-hmpi25.1.0.SPC001-hdf51.12.0-pnetcdf1.12.1
+# LD_LIBRARY_PATH=$LD_LIBRARY_PATH:/work_ssd/software/HPCKit/25.2.0/compiler/gcc/lib64/
+# export NETCDF=$NETCDF_CLANG_PATH

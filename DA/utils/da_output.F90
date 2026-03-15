@@ -8,7 +8,7 @@ module da_output_mod
   use flogger
   use string
   use mpi
-#ifdef DIDA_X86
+#if defined(DIDA_X86) || defined(DIDA_USE_PNETCDF)
   use pnetcdf
 #else
   use fiona
@@ -29,8 +29,8 @@ contains
     end select
   end function
 
-#ifdef DIDA_X86
-#warning "using pnetcdf on x86"
+#if defined(DIDA_X86) || defined(DIDA_USE_PNETCDF)
+#warning "using pnetcdf"
   subroutine da_output_nc(pid, MPI_DA_GROUP, latids, latide, lonids, lonide, &
                           da_2d_num, da_3d_num, da_var_name_list, date_char, axb, axa, spread_b, spread_a)
     integer, intent(in) :: pid
@@ -366,7 +366,7 @@ contains
 
   end subroutine da_output_nc
 #else
-#warning "using fiona on other platforms"
+#warning "using fiona (no pnetcdf)"
   subroutine da_output_nc(pid, MPI_DA_GROUP, latids, latide, lonids, lonide, &
                           da_2d_num, da_3d_num, da_var_name_list, date_char, axb, axa, spread_b, spread_a)
     ! type(c_ptr), intent(in) :: rc !redis connect

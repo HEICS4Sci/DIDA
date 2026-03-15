@@ -1014,7 +1014,7 @@
       st = 1
       ed = lim
       idtags = 0
-      do while(1)
+      do while(.TRUE.)
         idtags = idtags + 1
         if (st > len_total) then
           exit
@@ -1031,7 +1031,7 @@
       st = 1
       ed = lim
       idtags = 0
-      do while(1)
+      do while(.TRUE.)
         idtags = idtags + 1
         if (st > len_total) then
           exit
@@ -1103,7 +1103,7 @@
 
     rst = 1
     next_progress = 0.1
-    do while(1)
+    do while(.TRUE.)
       rp = RemoteSegPe(rst)
       do i = rst, RemoteSegs
         if (RemoteSegPe(i) == rp) then
@@ -1147,7 +1147,7 @@
           exit
         end if
 
-        do while(1)
+        do while(.TRUE.)
           if (RSegStart(rtag) <= LSegEnd(x)) then 
             overlap_seg = overlap_seg + 1
             oseg_in_proc = oseg_in_proc + 1
@@ -1218,7 +1218,7 @@
 
     rst = 1
     next_progress = 0.1
-    do while(1)
+    do while(.TRUE.)
       rp = RemoteSegPe(rst)
       do i = rst, RemoteSegs
         if (RemoteSegPe(i) == rp) then
@@ -1261,7 +1261,7 @@
           exit
         end if
 
-        do while(1)
+        do while(.TRUE.)
           if (RSegStart(rtag) <= LSegEnd(x)) then 
             overlap_seg = overlap_seg + 1
             oseg_in_proc = oseg_in_proc + 1
@@ -1474,7 +1474,7 @@
     max_overlap_segs = 0
 
     rst = 1
-    do while(1)
+    do while(.TRUE.)
       rp = RemoteSegPe(rst)
       do i = rst, RemoteSegs
         if (RemoteSegPe(i) == rp) then
@@ -1518,7 +1518,7 @@
           exit
         end if
 
-        do while(1)
+        do while(.TRUE.)
           if (RSegStart(rtag) <= LSegEnd(x)) then 
             overlap_seg = overlap_seg + 1
             oseg_in_proc = oseg_in_proc + 1
@@ -1577,7 +1577,7 @@
     overlap_proc = 0
 
     rst = 1
-    do while(1)
+    do while(.TRUE.)
       rp = RemoteSegPe(rst)
       do i = rst, RemoteSegs
         if (RemoteSegPe(i) == rp) then
@@ -1620,7 +1620,7 @@
           exit
         end if
 
-        do while(1)
+        do while(.TRUE.)
           if (RSegStart(rtag) <= LSegEnd(x)) then 
             overlap_seg = overlap_seg + 1
             oseg_in_proc = oseg_in_proc + 1

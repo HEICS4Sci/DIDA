@@ -194,7 +194,7 @@ contains
     if (skip_terminal_check) then
       show_colors = .not. disable_colors
     else
-      show_colors = isatty(stdout) .and. .not. disable_colors
+      show_colors = (isatty(stdout) /= 0) .and. .not. disable_colors
     endif
     ! This works in ifort and gfortran (log_unit is stdout here because log_lead is an internal string)
 

@@ -604,7 +604,7 @@ subroutine comm_obs_data(ntimes)
 #undef self
 #undef dest
 
-   if (obs_order == .true.) then
+   if (obs_order .eqv. .true.) then
       call QsortC(1, obs_ordered%obs_num, obs_ordered)
    end if
 

@@ -80,10 +80,10 @@ contains
 
 #ifdef DIDA_SW
     mytime = ' '
+    mydate = ' '
 #else
-    call time(mytime)
+    call date_and_time(mydate, mytime)
 #endif
-    call date_and_time(mydate)
 
     if(atm_groupmember%atm_subgid .eq. (DA_Color + 1)) then
         filename = 'da_log_' // trim(mydate) //"-"//trim(mytime) // '.log'
@@ -102,10 +102,10 @@ contains
 
 #ifdef DIDA_SW
     mytime = ' '
+    mydate = ' '
 #else
-    call time(mytime)
+    call date_and_time(mydate, mytime)
 #endif
-    call date_and_time(mydate)
 
     if(atm_groupmember%atm_subgid .eq. (DA_Color + 1)) then
         close(UNIT = fid)
@@ -124,10 +124,10 @@ contains
 
 #ifdef DIDA_SW
     mytime = ' '
+    mydate = ' '
 #else
-    call time(mytime)
+    call date_and_time(mydate, mytime)
 #endif
-    call date_and_time(mydate)
 
     if (present(file) .and. present(line)) then
 #ifdef LOG_MINFO
@@ -155,10 +155,10 @@ contains
 
 #ifdef DIDA_SW
     mytime = ' '
+    mydate = ' '
 #else
-    call time(mytime)
+    call date_and_time(mydate, mytime)
 #endif
-    call date_and_time(mydate)
 
     if (present(file) .and. present(line)) then
 #ifdef LOG_MINFO
@@ -186,10 +186,10 @@ contains
 
 #ifdef DIDA_SW
     mytime = ' '
+    mydate = ' '
 #else
-    call time(mytime)
+    call date_and_time(mydate, mytime)
 #endif
-    call date_and_time(mydate)
 
     if (present(file) .and. present(line)) then
 #ifdef LOG_MINFO
@@ -216,10 +216,10 @@ contains
 
 #ifdef DIDA_SW
     mytime = ' '
+    mydate = ' '
 #else
-    call time(mytime)
+    call date_and_time(mydate, mytime)
 #endif
-    call date_and_time(mydate)
 
 #ifdef LOG_MINFO
           write(fid, '("[", A7, "]","[", A17, "]", A)') '===> ', &

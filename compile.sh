@@ -34,14 +34,7 @@ elif [[ "$DIDA_PLATFORM" == "kp" ]]; then
   export CC=mpicc
   export CXX=mpicxx
   export FC=mpifort
-  # export FFLAGS="-fcheck=bounds -fopenmp"
-  export FFLAGS="-fopenmp"
-  # FengWu (DA/NN) 920F: NUMA、oneDNN、CBLAS(KBLAS)、可选 KSVML；路径与 fengwu_inference-pxy/scripts 一致
-  export NUMA_ROOT=${NUMA_ROOT:-/usr}
-  export DNNL_ROOT=${DNNL_ROOT:-/usr/local}
-  # 仅当存在时设默认，否则由 CMake find_library 查找
-  [[ -z "$CBLAS_LIBRARY" ]] && [[ -e /root/HPCKit/25.2.0/kml/gcc/lib/sme/kblas/multi/libkblas.so ]] && export CBLAS_LIBRARY=/root/HPCKit/25.2.0/kml/gcc/lib/sme/kblas/multi/libkblas.so
-  [[ -z "$KSVML_ROOT" ]] && [[ -d /root/HPCKit/25.2.0/kml/gcc/lib/sve ]] && export KSVML_ROOT=/root/HPCKit/25.2.0/kml/gcc/lib/sve
+  export FFLAGS="-fopenmp -ffree-line-length-none -fallow-argument-mismatch"
 elif [[ "$DIDA_PLATFORM" == "sw" ]]; then
   export CC=mpicc
   export CXX=mpicxx
@@ -80,11 +73,14 @@ else
     [[ -n "$DNNL_ROOT" ]] && CMAKE_EXTRA="$CMAKE_EXTRA -DDNNL_ROOT=$DNNL_ROOT"
     [[ -n "${ENABLE_ASAN}" ]] && [[ "${ENABLE_ASAN}" != "0" ]] && CMAKE_EXTRA="$CMAKE_EXTRA -DENABLE_ASAN=ON"
   elif [[ "$DIDA_PLATFORM" == "kp" ]]; then
-    # FengWu (DA/NN) 920F: NUMA、oneDNN、CBLAS、KSVML
-    [[ -n "$NUMA_ROOT" ]] && CMAKE_EXTRA="$CMAKE_EXTRA -DNUMA_ROOT=$NUMA_ROOT"
-    [[ -n "$DNNL_ROOT" ]] && CMAKE_EXTRA="$CMAKE_EXTRA -DDNNL_ROOT=$DNNL_ROOT"
+    # FengWu (DA/NN) 920F: 与 fengwu_inference-C2/scripts/C2_gcc_build.sh 一致
+    [[ -n "$NUMA_ROOT" ]]    && CMAKE_EXTRA="$CMAKE_EXTRA -DNUMA_ROOT=$NUMA_ROOT"
+    [[ -n "$DNNL_ROOT" ]]    && CMAKE_EXTRA="$CMAKE_EXTRA -DDNNL_ROOT=$DNNL_ROOT"
+    [[ -n "$DNNL_LIB_DIR" ]] && CMAKE_EXTRA="$CMAKE_EXTRA -DDNNL_LIB_DIR=$DNNL_LIB_DIR"
     [[ -n "$CBLAS_LIBRARY" ]] && [[ -e "$CBLAS_LIBRARY" ]] && CMAKE_EXTRA="$CMAKE_EXTRA -DCBLAS_LIBRARY=$CBLAS_LIBRARY"
-    [[ -n "$KSVML_ROOT" ]] && [[ -d "$KSVML_ROOT" ]] && CMAKE_EXTRA="$CMAKE_EXTRA -DKSVML_ROOT=$KSVML_ROOT"
+    [[ -n "$KSVML_ROOT" ]]   && [[ -d "$KSVML_ROOT" ]]    && CMAKE_EXTRA="$CMAKE_EXTRA -DKSVML_ROOT=$KSVML_ROOT"
+    [[ -n "$KML_ROOT" ]]     && [[ -d "$KML_ROOT" ]]      && CMAKE_EXTRA="$CMAKE_EXTRA -DKML_ROOT=$KML_ROOT"
+    CMAKE_EXTRA="$CMAKE_EXTRA -DUSE_ONEDNN=${USE_ONEDNN:-ON}"
   fi
   cmake .. -DDIDA_PLATFORM=$DIDA_PLATFORM $CMAKE_EXTRA
   make -j $threads
