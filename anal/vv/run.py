@@ -1,4 +1,13 @@
+#!/usr/bin/env python3
+"""
+Unified launcher for DIDA verification and visualization.
+Replaces launch.sh and integrates all platform-specific logic.
+"""
+
 import os
+import sys
+import re
+import subprocess
 import f90nml
 import configparser
 import shutil
@@ -27,23 +36,173 @@ def update_ini(ini_path, section, updates):
         config.write(f)
 
 
+def get_platform():
+    """
+    检测当前平台
+    Returns: 'kp', 'x86', 'sw', or raises error
+    """
+    platform = os.environ.get("DIDA_PLATFORM", "")
+    if not platform:
+        print("ERROR: DIDA_PLATFORM is not set.")
+        print("Please run 'source sourceme' to set up the environment.")
+        sys.exit(1)
+    
+    if platform not in ["kp", "x86", "sw"]:
+        print(f"ERROR: Unknown platform: {platform}")
+        sys.exit(1)
+    
+    return platform
+
+
+def parse_config_value(config_path, pattern_str):
+    """从 ini/namelist 文件中解析配置值"""
+    with open(config_path, 'r') as f:
+        content = f.read()
+    
+    pattern = re.compile(pattern_str, re.IGNORECASE)
+    result = pattern.findall(content)
+    if not result:
+        return None
+    
+    value = result[0].strip().strip("'\"")
+    return value
+
+
+def calculate_process_count(namelist_path):
+    """
+    计算需要的 MPI 进程数
+    与 consumer-level-nc-update-corun.py 中的逻辑保持一致
+    
+    Returns: (num_processes, calculation_details)
+    """
+    # 读取配置
+    mpas_num_lev_end = int(parse_config_value(namelist_path, r'mpas_num_lev_end\s*=\s*(.*)'))
+    mpas_num_lev_start = int(parse_config_value(namelist_path, r'mpas_num_lev_start\s*=\s*(.*)'))
+    stat_interval_vertical = int(parse_config_value(namelist_path, r'stat_interval_vertical\s*=\s*(.*)'))
+    numblock = int(parse_config_value(namelist_path, r'numblock\s*=\s*(.*)'))
+    
+    # 读取变量列表
+    obsstat_var_name = parse_config_value(namelist_path, r'obsstat_var_name\s*=\s*(.*)')
+    variables = [v.strip() for v in obsstat_var_name.split(',')]
+    
+    # 计算层数
+    length_norm_lev = (mpas_num_lev_end - mpas_num_lev_start) // stat_interval_vertical + 1
+    
+    # 计算变量数（ps 是 surface 变量）
+    vari_surf = ["ps"]
+    length_surf_vari = sum(1 for v in variables if v in vari_surf)
+    length_norm_vari = len(variables) - length_surf_vari
+    
+    # 计算进程数
+    n = length_norm_lev * length_norm_vari + length_surf_vari
+    num_processes = n * numblock
+    
+    # 生成详细信息
+    details = {
+        "mpas_num_lev_end": mpas_num_lev_end,
+        "mpas_num_lev_start": mpas_num_lev_start,
+        "stat_interval_vertical": stat_interval_vertical,
+        "numblock": numblock,
+        "variables": variables,
+        "length_norm_lev": length_norm_lev,
+        "length_norm_vari": length_norm_vari,
+        "length_surf_vari": length_surf_vari,
+        "n": n,
+        "num_processes": num_processes,
+    }
+    
+    return num_processes, details
+
+
+def launch_verification(output_path, use_nc, namelist_path, platform, num_processes):
+    """
+    根据平台和配置启动验证任务
+
+    Args:
+        output_path: 输出路径（相对于 vv/）
+        use_nc: 是否使用 NetCDF 文件 (True/False)
+        namelist_path: namelist 文件路径（相对于 vv/）
+        platform: 平台类型 ('kp', 'x86', 'sw')
+        num_processes: 需要的进程数
+    """
+    ntasks_per_node = 16
+
+    if use_nc:
+        script = "vv_nc.py"
+
+        if platform == "kp":
+            num_nodes = (num_processes + ntasks_per_node - 1) // ntasks_per_node
+            os.environ["vv_num_proc"] = str(num_processes)
+            os.environ["vv_script"] = script
+            os.environ["vv_output_path"] = output_path
+            os.environ["vv_namelist_path"] = namelist_path
+            cmd = [
+                "dsub", "-q", "q_ky_perf",
+                "-nn", str(num_nodes), "--replica", str(num_nodes),
+                "-n", "dida_vv", "-x", "job",
+                "-oo", "log.out", "-eo", "log.err",
+                "./submit/vv_kp.sh"
+            ]
+        elif platform == "x86":
+            cmd = [
+                "srun", "-n", str(num_processes),
+                "python", script,
+                output_path, namelist_path, "1234"
+            ]
+        elif platform == "sw":
+            print("ERROR: SW platform does not support USE_NC=1")
+            sys.exit(1)
+        else:
+            print(f"ERROR: Unknown platform: {platform}")
+            sys.exit(1)
+    else:
+        script = "vv_bin.py"
+
+        if platform in ["kp", "x86", "sw"]:
+            cmd = [
+                "python", script,
+                output_path, namelist_path, "1234"
+            ]
+        else:
+            print(f"ERROR: Unknown platform: {platform}")
+            sys.exit(1)
+
+    print(f"\n{'='*70}")
+    print(f"Launching verification on {platform.upper()} platform")
+    print(f"{'='*70}")
+    print(f"Command: {' '.join(cmd)}")
+    print(f"{'='*70}\n")
+
+    try:
+        result = subprocess.run(cmd, check=True)
+        return result.returncode
+    except subprocess.CalledProcessError as e:
+        print(f"ERROR: Command failed with exit code {e.returncode}")
+        sys.exit(e.returncode)
+
+
 if __name__ == "__main__":
     # ===== 基础路径（DIDA test路径）=====
-    base_root = "/home/share/zhouyongxiao/DIDA/test/"
     base_root = "/home/thdida_group/zhouyx/data/DIDA/test/"
+    base_root = "/home/share/zhouyongxiao/DIDA-bak/test/"
+    base_root = "/home/share/zhouyongxiao/DIDA/test/"
     cases = ["20260227"]
     cases = ["fuxi_153mem"]
     cases = ["validate"]
-    cases = ["L1-100km-cfengwu-new"]
-    cases = ["L1-cfengwu-new-gt"]
+    cases = ["kp-16mem"]
+    cases = ["L1-cfengwu-C2-mct"]
+
+    # 检测平台
+    platform = get_platform()
+    print(f"\n{'='*70}")
+    print(f"Platform: {platform.upper()}")
+    print(f"{'='*70}\n")
 
     for case in cases:
         # 若指定则优先使用，不读 namelist 的 end_time；否则从 namelist 读
         end_time_override = None
         # end_time_override = "2018,01,01,06,00" # fengwu
         # end_time_override = "2024,09,12,06,00" # fuxi
-        use_nc = 0  # binary files
-        use_nc = 1  # nc files
 
         # ===== 文件路径 =====
         pwdcase = os.path.join(base_root, case)
@@ -54,6 +213,7 @@ if __name__ == "__main__":
         # ===== 读取 namelist =====
         nl = f90nml.read(namelist_file)
         nt = nl.get("namelist_total", {})
+        use_nc = bool(nt.get("da_nc_enabled", False))
         std_path = nt.get("obs_root_path", "")
         # case_name：与 namelist 一致，用于 consumer 拼 axbfield/ambfield 文件名
         case_name_nl = nt.get("case_name", "")
@@ -117,6 +277,29 @@ if __name__ == "__main__":
                 "bin_da_start": str(bin_da_start),  # 真值 bin 中 DA 变量起始槽位（Fuxi 5 / Fengwu 4）
             },
         )
+        
+        # ===== 计算进程数 =====
+        num_processes, details = calculate_process_count(ini)
+        
+        print(f"\n{'='*70}")
+        print(f"Case: {case}")
+        print(f"{'='*70}")
+        print(f"Configuration:")
+        print(f"  use_nc:                  {use_nc}")
+        print(f"  mpas_num_lev_end:        {details['mpas_num_lev_end']}")
+        print(f"  mpas_num_lev_start:      {details['mpas_num_lev_start']}")
+        print(f"  stat_interval_vertical:  {details['stat_interval_vertical']}")
+        print(f"  numblock:                {details['numblock']}")
+        print(f"  variables:               {', '.join(details['variables'])}")
+        print(f"\nCalculation:")
+        print(f"  length_norm_lev:         {details['length_norm_lev']}")
+        print(f"  length_norm_vari:        {details['length_norm_vari']}")
+        print(f"  length_surf_vari:        {details['length_surf_vari']}")
+        print(f"  n (vars to process):     {details['n']}")
+        print(f"  MPI processes needed:    {num_processes}")
+        print(f"  verification mode:       {'NetCDF (nc)' if use_nc else 'Binary (bin)'}")
+        print(f"{'='*70}\n")
+        
         # ===== 输出目录 =====
         out_dir = os.path.join("output", case)
         os.system(f"rm -rf {out_dir}")
@@ -128,6 +311,11 @@ if __name__ == "__main__":
 
         print(f"[INFO] namelist & ini saved to {out_dir}", flush=True)
 
-        # ===== 启动任务（只保留一次）=====
-        cmd = f"sh launch.sh {out_dir} {use_nc}"
-        os.system(cmd)
+        # ===== 启动任务 =====
+        launch_verification(
+            output_path=out_dir,
+            use_nc=use_nc,
+            namelist_path=ini,
+            platform=platform,
+            num_processes=num_processes
+        )

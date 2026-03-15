@@ -5,6 +5,9 @@
 build
 .vscode
 anal/vv/output/
+anal/vv/log.err
+anal/vv/log.out
+anal/vv/vv-rankfile
 test/*
 !test/namelists
 !test/submit

@@ -11,11 +11,11 @@ draw_single = 0
 draw_global = 0
 obs_open = 1
 numblock = 1
-path_nc = '/home/thdida_group/zhouyx/data/DIDA/test/L1-cfengwu-new-gt/'
+path_nc = '/home/share/zhouyongxiao/DIDA/test/L1-cfengwu-C2-mct/'
 mpas_or_gmcore = 0
 nc_or_redis = 0
-namelist_file = '/home/thdida_group/zhouyx/data/DIDA/test/L1-cfengwu-new-gt/namelists.input'
-std_path = '/home/thdida_group/thdida/data/share_data/jiaqilong/bin/'
+namelist_file = '/home/share/zhouyongxiao/DIDA/test/L1-cfengwu-C2-mct/namelists.input'
+std_path = '/home/share/eapp_data/202601071527/datacopy_20260103/era5_13level_201801/'
 bin_num_lev = 69
 bin_da_start = 4
 

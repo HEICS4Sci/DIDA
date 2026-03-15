@@ -5,7 +5,7 @@
 # source /work_ssd/software/HPCKit/latest/setvars.sh --use-bisheng --force
 #echo `/usr/bin/env`
 
-export OMP_NUM_THREADS=38  # 根据需要设置
+export OMP_NUM_THREADS=36  # 根据需要设置
 export OMP_PROC_BIND=close
 export OMP_PLACES=cores
 export OMP_MAX_ACTIVE_LEVELS=1
@@ -41,7 +41,7 @@ while [ $da_count -lt $num_proc_da ]; do
     
     for (( i=0; i<$ntasks_per_node_da && $da_count<$num_proc_da; i++ )); do
         TARGET_NUMA=$(( i * STEP ))
-        echo "rank $GLOBAL_RANK=$NODE slot=$(($TARGET_NUMA * 38))-$((TARGET_NUMA * 38 + 37))" >> ${LETKF_RFPATH}
+        echo "rank $GLOBAL_RANK=$NODE slot=$(($TARGET_NUMA * 38))-$((TARGET_NUMA * 38 + 35))" >> ${LETKF_RFPATH}
         GLOBAL_RANK=$((GLOBAL_RANK + 1))
         da_count=$((da_count + 1))
     done
@@ -57,7 +57,7 @@ while [ $ai_count -lt $num_proc_ai ]; do
     
     for (( i=0; i<$ntasks_per_node_ai && $ai_count<$num_proc_ai; i++ )); do
         TARGET_NUMA=$(( i * STEP ))
-        echo "rank $GLOBAL_RANK=$NODE slot=$(($TARGET_NUMA * 38))-$((TARGET_NUMA * 38 + 37))" >> ${AI_RFPATH}
+        echo "rank $GLOBAL_RANK=$NODE slot=$(($TARGET_NUMA * 38))-$((TARGET_NUMA * 38 + 35))" >> ${AI_RFPATH}
         GLOBAL_RANK=$((GLOBAL_RANK + 1))
         ai_count=$((ai_count + 1))
     done
@@ -76,17 +76,22 @@ COMMON_ARGS="--mca rmaps_rank_file_physical true \
     -x DIDA_TEST_MXN=0 \
     -x PATH \
     -x LD_LIBRARY_PATH \
-    -x UCX_TLS=rc \
+    -x UCX_TLS=sm,rc \
     -x UCX_RC_VERBS_ROCE_LOCAL_SUBNET=y \
     -x UCX_UD_VERBS_ROCE_LOCAL_SUBNET=y \
     -x UCX_RNDV_THRESH=512K \
     -x UCX_UD_VERBS_TX_QUEUE_LEN=1024 \
     -x UCX_UD_VERBS_RX_QUEUE_LEN=32768 \
     -x UCX_UD_VERBS_TIMEOUT=2400s \
-    -x OMP_NUM_THREADS \
     -x UCX_RC_TIMEOUT=2400s \
     -x UCX_RC_RETRY_COUNT=6 \
     -x OMP_NUM_THREADS \
+    -x OMP_PROC_BIND \
+    -x OMP_PLACES \
+    -x OMP_MAX_ACTIVE_LEVELS \
+    -x OMP_DYNAMIC \
+    -x OMP_SCHEDULE \
+    -x OMP_DISPLAY_AFFINITY \
     -x BINDPROCNIC_NOSHOW=1"
 
 LETKF_MPI_RUN_ARGS=""
