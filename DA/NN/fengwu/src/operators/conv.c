@@ -8,6 +8,7 @@
 
 #if defined(USE_ONEDNN)
 // ===================== 920F平台：oneDNN实现 =====================
+#pragma message("[conv] backend: oneDNN")
 #include <dnnl.h>
 
 // 全局oneDNN引擎和流（单例模式）
@@ -580,6 +581,7 @@ void op_conv_transpose2d(const Tensor* input, const Tensor* weight, const Tensor
 
 #elif defined(USE_SWDNN)
 // ===================== SW平台：swdnn实现 =====================
+#pragma message("[conv] backend: swdnn")
 #include "../../c_model/include/swdnn.h"
 #include <stdint.h>
 #include <assert.h>
@@ -881,10 +883,8 @@ void op_conv2d(const Tensor *input, const Tensor *weight, const Tensor *bias,
     int Co = (int)weight->shape[0];
     int Kh = (int)weight->shape[2];
     int Kw = (int)weight->shape[3];
-    assert(Kh == Kw);
-    int Khw = Kh;
-    int Ho, Wo;
-    comp_outshape(Hi, Wi, Khw, pad_h, stride_h, &Ho, &Wo);
+    int Ho = (Hi + pad_h * 2 - CONV_DILATION * (Kh - 1) - 1) / stride_h + 1;
+    int Wo = (Wi + pad_w * 2 - CONV_DILATION * (Kw - 1) - 1) / stride_w + 1;
 
     ConvPara p;
     p.N = N;
@@ -929,7 +929,7 @@ void op_conv2d(const Tensor *input, const Tensor *weight, const Tensor *bias,
         return;
     }
     /* 与 layers.c：wDesc 为 Co, Ci/Group, Khw, Khw，注意参数顺序是 (filterDesc, format, dataType, ...) */
-    status = swdnnSetFilter4dDescriptor(g_wDesc, format, dataType, Co, Ci / CONV_GROUP, Khw, Khw);
+    status = swdnnSetFilter4dDescriptor(g_wDesc, format, dataType, Co, Ci / CONV_GROUP, Kh, Kw);
     if (status != SWDNN_STATUS_SUCCESS) {
         fengwu_free(buffer_ptr);
         memset(output->data, 0, output->size * sizeof(float));
@@ -1135,6 +1135,176 @@ void op_conv_transpose2d(const Tensor *input, const Tensor *weight, const Tensor
     }
 }
 
+#elif defined(ARCH_920F) || defined(ARCH_X86)
+// ===================== 920F/X86平台：im2col + sgemm_ 实现（无 oneDNN） =====================
+#pragma message("[conv] backend: im2col + sgemm (no oneDNN)")
+#include <omp.h>
+#include <math.h>
+
+extern void sgemm_(const char* transa, const char* transb,
+                   const int* m, const int* n, const int* k,
+                   const float* alpha, const float* a, const int* lda,
+                   const float* b, const int* ldb,
+                   const float* beta, float* c, const int* ldc);
+
+void cleanup_conv_onednn(void) { (void)0; }
+void op_onednn_warmup_conv(void) { (void)0; }
+
+static void im2col(const float* data_im, int C, int H, int W,
+                   int KH, int KW, int pad_h, int pad_w,
+                   int stride_h, int stride_w,
+                   int OH, int OW, float* data_col) {
+    int channels_col = C * KH * KW;
+    #pragma omp parallel for
+    for (int c = 0; c < channels_col; c++) {
+        int w_offset = c % KW;
+        int h_offset = (c / KW) % KH;
+        int c_im = c / KH / KW;
+        for (int h = 0; h < OH; h++) {
+            int h_pad = h * stride_h - pad_h + h_offset;
+            for (int w = 0; w < OW; w++) {
+                int w_pad = w * stride_w - pad_w + w_offset;
+                if (h_pad >= 0 && h_pad < H && w_pad >= 0 && w_pad < W)
+                    data_col[(c * OH + h) * OW + w] = data_im[(c_im * H + h_pad) * W + w_pad];
+                else
+                    data_col[(c * OH + h) * OW + w] = 0.0f;
+            }
+        }
+    }
+}
+
+void op_conv2d(const Tensor* input, const Tensor* weight, const Tensor* bias,
+               Tensor* output, int32_t stride_h, int32_t stride_w,
+               int32_t pad_h, int32_t pad_w, OpContext* ctx) {
+    TIMING_FUNC_START();
+    int N  = (int)input->shape[0];
+    int Ci = (int)input->shape[1];
+    int Hi = (int)input->shape[2];
+    int Wi = (int)input->shape[3];
+    int Co = (int)weight->shape[0];
+    int KH = (int)weight->shape[2];
+    int KW = (int)weight->shape[3];
+    int OH = (int)output->shape[2];
+    int OW = (int)output->shape[3];
+
+    int col_h = Ci * KH * KW;
+    int col_w = OH * OW;
+    float* col_buf = (float*)malloc((size_t)col_h * col_w * sizeof(float));
+    if (!col_buf) {
+        fengwu_eprintf("ERROR: conv2d im2col buffer alloc failed\n");
+        memset(output->data, 0, output->size * sizeof(float));
+        TIMING_FUNC_END();
+        return;
+    }
+
+    const float* W_data = (const float*)weight->data;
+    float* out_data = (float*)output->data;
+
+    for (int n = 0; n < N; n++) {
+        const float* in_n = (const float*)input->data + (int64_t)n * Ci * Hi * Wi;
+        float* out_n = out_data + (int64_t)n * Co * OH * OW;
+
+        im2col(in_n, Ci, Hi, Wi, KH, KW, pad_h, pad_w, stride_h, stride_w, OH, OW, col_buf);
+
+        char tr_n = 'N';
+        int m_blas = col_w, n_blas = Co, k_blas = col_h;
+        float alpha = 1.0f, beta_v = 0.0f;
+        sgemm_(&tr_n, &tr_n, &m_blas, &n_blas, &k_blas,
+               &alpha, col_buf, &m_blas, W_data, &k_blas,
+               &beta_v, out_n, &m_blas);
+
+        if (bias) {
+            const float* b_data = (const float*)bias->data;
+            #pragma omp parallel for num_threads(ctx->num_threads)
+            for (int c = 0; c < Co; c++) {
+                float bv = b_data[c];
+                float* row = out_n + (int64_t)c * OH * OW;
+                for (int i = 0; i < OH * OW; i++)
+                    row[i] += bv;
+            }
+        }
+    }
+    free(col_buf);
+    TIMING_FUNC_END();
+}
+
+static void col2im(const float* data_col, int C, int H, int W,
+                   int KH, int KW, int pad_h, int pad_w,
+                   int stride_h, int stride_w,
+                   int IH, int IW, float* data_im) {
+    memset(data_im, 0, (size_t)C * IH * IW * sizeof(float));
+    int channels_col = C * KH * KW;
+    for (int c = 0; c < channels_col; c++) {
+        int w_offset = c % KW;
+        int h_offset = (c / KW) % KH;
+        int c_im = c / KH / KW;
+        for (int h = 0; h < H; h++) {
+            int h_pad = h * stride_h - pad_h + h_offset;
+            for (int w = 0; w < W; w++) {
+                int w_pad = w * stride_w - pad_w + w_offset;
+                if (h_pad >= 0 && h_pad < IH && w_pad >= 0 && w_pad < IW)
+                    data_im[(c_im * IH + h_pad) * IW + w_pad] += data_col[(c * H + h) * W + w];
+            }
+        }
+    }
+}
+
+void op_conv_transpose2d(const Tensor* input, const Tensor* weight, const Tensor* bias,
+                         Tensor* output, int32_t stride_h, int32_t stride_w,
+                         int32_t pad_h, int32_t pad_w, OpContext* ctx) {
+    TIMING_FUNC_START();
+    int N   = (int)input->shape[0];
+    int Ci  = (int)input->shape[1];
+    int Hi  = (int)input->shape[2];
+    int Wi  = (int)input->shape[3];
+    int Co  = (int)weight->shape[1];
+    int KH  = (int)weight->shape[2];
+    int KW  = (int)weight->shape[3];
+    int OH  = (int)output->shape[2];
+    int OW  = (int)output->shape[3];
+
+    int col_h = Co * KH * KW;
+    int col_w = Hi * Wi;
+    float* col_buf = (float*)malloc((size_t)col_h * col_w * sizeof(float));
+    if (!col_buf) {
+        fengwu_eprintf("ERROR: conv_transpose2d col buffer alloc failed\n");
+        memset(output->data, 0, output->size * sizeof(float));
+        TIMING_FUNC_END();
+        return;
+    }
+
+    const float* W_data = (const float*)weight->data;
+    float* out_data = (float*)output->data;
+
+    for (int n = 0; n < N; n++) {
+        const float* in_n = (const float*)input->data + (int64_t)n * Ci * Hi * Wi;
+        float* out_n = out_data + (int64_t)n * Co * OH * OW;
+
+        char tr_t = 'T', tr_n = 'N';
+        int m_blas = col_h, n_blas = col_w, k_blas = Ci;
+        float alpha = 1.0f, beta_v = 0.0f;
+        int lda = col_h, ldb = col_w, ldc = col_h;
+        sgemm_(&tr_n, &tr_t, &m_blas, &n_blas, &k_blas,
+               &alpha, W_data, &lda, in_n, &ldb,
+               &beta_v, col_buf, &ldc);
+
+        col2im(col_buf, Co, Hi, Wi, KH, KW, pad_h, pad_w, stride_h, stride_w, OH, OW, out_n);
+
+        if (bias) {
+            const float* b_data = (const float*)bias->data;
+            #pragma omp parallel for num_threads(ctx->num_threads)
+            for (int c = 0; c < Co; c++) {
+                float bv = b_data[c];
+                float* row = out_n + (int64_t)c * OH * OW;
+                for (int i = 0; i < OH * OW; i++)
+                    row[i] += bv;
+            }
+        }
+    }
+    free(col_buf);
+    TIMING_FUNC_END();
+}
+
 #else
-#error "No conv implementation selected. Please define USE_ONEDNN or USE_SWDNN"
+#error "No conv implementation selected. Please define USE_ONEDNN, USE_SWDNN, ARCH_920F, or ARCH_X86"
 #endif

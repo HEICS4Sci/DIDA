@@ -20,14 +20,14 @@
 #include <omp.h>
 #endif
 
-#if defined(USE_ONEDNN)
+#if defined(ARCH_920F) || defined(ARCH_X86)
 #include <sched.h>
 #include <numa.h>
 #endif
 
 #if defined(ARCH_SW)
-#include "swdnn.h"
-#include "layers.h"
+#include "../../c_model/include/swdnn.h"
+#include "../../c_model/include/layers.h"
 #ifdef __sw_64__
 #include <athread.h>
 #include <crts.h>
@@ -67,7 +67,6 @@ typedef struct {
 static FengWuState g_state = {NULL, 0};
 
 int fengwu_detect_numa_node(void) {
-#if defined(USE_ONEDNN)
     int cpu = sched_getcpu();
     if (cpu >= 0) {
         int node = numa_node_of_cpu(cpu);
@@ -77,7 +76,6 @@ int fengwu_detect_numa_node(void) {
         }
     }
     fengwu_printf("WARNING: Failed to detect NUMA node, defaulting to 0\n");
-#endif
     return 0;
 }
 

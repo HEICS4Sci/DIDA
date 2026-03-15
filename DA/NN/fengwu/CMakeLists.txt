@@ -1,12 +1,11 @@
 # FengWu inference library for DIDA NN coupler.
-# Built as subproject from DA/utils; DIDA_PLATFORM is set by parent (x86, kp, sw).
-# Adapted from fengwu_inference-pxy: arch 920F/X86/SW, MTO/EXO/CONVO/OGELU/ELO/EPO options.
+# Built as subproject; DIDA_PLATFORM is set by parent (x86, kp, sw).
 cmake_minimum_required(VERSION 3.10)
 project(fengwu C)
 
 set(CMAKE_C_STANDARD 11)
 
-# Map DIDA platform to FengWu architecture (pxy: 920F, X86, SW)
+# Map DIDA platform to FengWu architecture
 if(DIDA_PLATFORM STREQUAL "sw")
   set(FENGWU_ARCH "SW")
   set(IS_ARM FALSE)
@@ -19,7 +18,7 @@ else()
 endif()
 message(STATUS "FengWu: DIDA_PLATFORM=${DIDA_PLATFORM} -> FENGWU_ARCH=${FENGWU_ARCH}")
 
-# Architecture compile definitions (与 fengwu_inference-C2 一致：USE_ONEDNN 由 option 控制)
+# Architecture compile definitions
 if(FENGWU_ARCH STREQUAL "SW")
   add_compile_definitions(ARCH_SW USE_SWDNN USE_SWBLAS)
   message(STATUS "FengWu: Sunway (swdnn/swblas)")
@@ -39,7 +38,7 @@ else()
   message(STATUS "FengWu: oneDNN backend DISABLED (using CBLAS/scalar fallbacks)")
 endif()
 
-# ===================== Optimization options (pxy defaults for X86/920F) =====================
+# ===================== Optimization options =====================
 set(_OPT_DEFAULT OFF)
 if(FENGWU_ARCH STREQUAL "X86" OR FENGWU_ARCH STREQUAL "920F")
   set(_OPT_DEFAULT ON)
@@ -90,14 +89,12 @@ endif()
 
 set(FENGWU_ROOT ${CMAKE_CURRENT_SOURCE_DIR})
 
-# ===================== Source files (pxy + DIDA memory/parallel) =====================
+# ===================== Source files =====================
 set(CORE_SOURCES
   src/core/tensor.c
   src/core/timing.c
   src/core/memtrack.c
   src/core/fengwu_mem.c
-  src/core/memory.c
-  src/core/parallel.c
 )
 
 set(OPERATOR_SOURCES
@@ -113,14 +110,23 @@ set(MODEL_SOURCES
   src/model/swin_block.c
 )
 
-# ===================== SW: Athread and c_model-sw =====================
+# ===================== SW: Athread and swdnn/swblas =====================
 if(FENGWU_ARCH STREQUAL "SW")
-  set(SWDNN_ROOT ${FENGWU_ROOT}/../c_model-sw)
-  set(SWDNN_INCLUDE ${SWDNN_ROOT}/include)
-  set(SWDNN_LIBS_DIR ${SWDNN_ROOT}/libs)
-  if(EXISTS "${SWDNN_ROOT}/include")
-    message(STATUS "FengWu SW: using c_model-sw at ${SWDNN_ROOT}")
+  if(NOT DEFINED SWDNN_ROOT)
+    set(SWDNN_ROOT ${FENGWU_ROOT}/../c_model-sw/libs CACHE PATH "swdnn/swblas install root")
   endif()
+  include_directories(${SWDNN_ROOT}/include)
+
+  set(CBLAS_LIB /usr/sw/yyzlib/lapack-3.8.0/libcblas.a)
+  set(BLAS_LIB  /usr/sw/yyzlib/lapack-3.8.0/librefblas.a)
+
+  add_library(swdnn STATIC IMPORTED)
+  set_target_properties(swdnn PROPERTIES IMPORTED_LOCATION ${SWDNN_ROOT}/libswdnn.a)
+  add_library(swblas STATIC IMPORTED)
+  set_target_properties(swblas PROPERTIES IMPORTED_LOCATION ${SWDNN_ROOT}/libswblas2.a)
+
+  message(STATUS "FengWu SW: using swdnn from ${SWDNN_ROOT}")
+
   add_compile_definitions(__sw_64__ USE_ATHREAD)
   list(APPEND CORE_SOURCES
     src/core/athread_spawn.c
@@ -146,7 +152,6 @@ if(FENGWU_ARCH STREQUAL "SW")
 endif()
 
 # ===================== X86/920F: OpenMP, NUMA, oneDNN, CBLAS, KSVML =====================
-# 依赖发现逻辑与 fengwu_inference-C2/CMakeLists.txt 保持一致
 if(FENGWU_ARCH STREQUAL "X86" OR FENGWU_ARCH STREQUAL "920F")
   set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -g -O3 -fopenmp -ffast-math -Wall -funroll-loops -ftree-vectorize")
   if(ENABLE_ASAN)
@@ -161,7 +166,7 @@ if(FENGWU_ARCH STREQUAL "X86" OR FENGWU_ARCH STREQUAL "920F")
 
   find_package(OpenMP REQUIRED COMPONENTS C)
 
-  # NUMA: -DNUMA_ROOT > ENV{NUMA_ROOT} > 系统路径；搜索含 ${NUMA_ROOT} 本身
+  # NUMA: -DNUMA_ROOT > ENV{NUMA_ROOT} > 系统路径
   if(DEFINED ENV{NUMA_ROOT} AND NOT NUMA_ROOT)
     set(NUMA_ROOT "$ENV{NUMA_ROOT}" CACHE PATH "NUMA install prefix (from env)")
   endif()
@@ -177,9 +182,12 @@ if(FENGWU_ARCH STREQUAL "X86" OR FENGWU_ARCH STREQUAL "920F")
     message(WARNING "FengWu: NUMA not found, using malloc fallback")
   endif()
 
-  # CBLAS: -DCBLAS_LIBRARY > ENV{CBLAS_LIBRARY} > 自动搜索（含 kblas）
+  # CBLAS: -DCBLAS_LIBRARY > ENV{CBLAS_LIBRARY} > 自动搜索
   if(DEFINED ENV{CBLAS_LIBRARY} AND NOT CBLAS_LIBRARY)
     set(CBLAS_LIBRARY "$ENV{CBLAS_LIBRARY}" CACHE FILEPATH "CBLAS library (from env)")
+  endif()
+  if(DEFINED ENV{CBLAS_ROOT} AND NOT CBLAS_ROOT)
+    set(CBLAS_ROOT "$ENV{CBLAS_ROOT}" CACHE PATH "CBLAS install prefix (from env)")
   endif()
   if(CBLAS_LIBRARY)
     message(STATUS "FengWu: CBLAS ${CBLAS_LIBRARY}")
@@ -187,6 +195,10 @@ if(FENGWU_ARCH STREQUAL "X86" OR FENGWU_ARCH STREQUAL "920F")
     set(_CBLAS_HINTS)
     if(FENGWU_ARCH STREQUAL "X86" AND DEFINED ENV{MKLROOT})
       list(APPEND _CBLAS_HINTS $ENV{MKLROOT}/lib $ENV{MKLROOT}/lib/intel64)
+      message(STATUS "FengWu: MKL (x86) MKLROOT=$ENV{MKLROOT}")
+    endif()
+    if(DEFINED ENV{KMLROOT})
+      message(STATUS "FengWu: KMLROOT=$ENV{KMLROOT} (from HPCKit setvars.sh)")
     endif()
     if(DEFINED ENV{LIBRARY_PATH})
       string(REPLACE ":" ";" _lib_path_list "$ENV{LIBRARY_PATH}")
@@ -195,16 +207,21 @@ if(FENGWU_ARCH STREQUAL "X86" OR FENGWU_ARCH STREQUAL "920F")
     if(DEFINED DNNL_ROOT)
       list(APPEND _CBLAS_HINTS ${DNNL_ROOT}/lib ${DNNL_ROOT}/lib64)
     endif()
+    if(CBLAS_ROOT)
+      list(APPEND _CBLAS_HINTS ${CBLAS_ROOT}/lib ${CBLAS_ROOT} ${CBLAS_ROOT}/lib64)
+      message(STATUS "FengWu: CBLAS_ROOT=${CBLAS_ROOT}")
+    endif()
     list(APPEND _CBLAS_HINTS /usr/lib /usr/lib/x86_64-linux-gnu /usr/lib/aarch64-linux-gnu /usr/local/lib /usr/local/lib64)
     find_library(CBLAS_LIBRARY NAMES kblas mkl_rt openblas cblas blas HINTS ${_CBLAS_HINTS})
     if(CBLAS_LIBRARY)
       message(STATUS "FengWu: CBLAS ${CBLAS_LIBRARY}")
     else()
       message(WARNING "FengWu: CBLAS not found; window_attention may fail at link.")
+      message(WARNING "  Please set CBLAS_ROOT or CBLAS_LIBRARY, or install OpenBLAS/MKL/system BLAS.")
     endif()
   endif()
 
-  # KML 数学库（920F）: libkm（标量）、libksvml（SVE 向量）
+  # KML (920F): libkm + libksvml
   if(FENGWU_ARCH STREQUAL "920F")
     set(_KML_HINTS)
     if(DEFINED ENV{LIBRARY_PATH})
@@ -238,7 +255,7 @@ if(FENGWU_ARCH STREQUAL "X86" OR FENGWU_ARCH STREQUAL "920F")
     endif()
   endif()
 
-  # oneDNN（仅 USE_ONEDNN=ON 时创建 imported target）
+  # oneDNN (USE_ONEDNN=ON)
   if(USE_ONEDNN)
     if(NOT DEFINED DNNL_ROOT OR "${DNNL_ROOT}" STREQUAL "")
       message(FATAL_ERROR "USE_ONEDNN=ON but DNNL_ROOT is not set. Specify -DDNNL_ROOT=...")
@@ -266,7 +283,6 @@ endif()
 add_library(fengwu_core STATIC ${CORE_SOURCES})
 target_include_directories(fengwu_core PRIVATE ${FENGWU_ROOT}/include)
 if(FENGWU_ARCH STREQUAL "SW")
-  target_include_directories(fengwu_core PRIVATE ${SWDNN_INCLUDE})
   target_compile_options(fengwu_core PRIVATE -mhost)
   target_link_libraries(fengwu_core PUBLIC m)
   if(TARGET athread_slave_obj)
@@ -285,9 +301,8 @@ add_library(fengwu_operators STATIC ${OPERATOR_SOURCES})
 target_include_directories(fengwu_operators PRIVATE ${FENGWU_ROOT}/include)
 target_link_libraries(fengwu_operators PUBLIC fengwu_core)
 if(FENGWU_ARCH STREQUAL "SW")
-  target_include_directories(fengwu_operators PRIVATE ${SWDNN_INCLUDE})
   target_compile_options(fengwu_operators PRIVATE -mhost)
-  target_link_libraries(fengwu_operators PUBLIC swdnn swblas2)
+  target_link_libraries(fengwu_operators PUBLIC m swdnn swblas)
   if(TARGET athread_slave_obj)
     add_dependencies(fengwu_operators athread_slave_obj)
   endif()
@@ -322,13 +337,11 @@ add_library(fengwu_api STATIC src/fengwu_api.c)
 target_include_directories(fengwu_api PUBLIC ${FENGWU_ROOT}/include)
 target_link_libraries(fengwu_api PUBLIC fengwu_model)
 if(FENGWU_ARCH STREQUAL "SW")
-  target_include_directories(fengwu_api PRIVATE ${SWDNN_INCLUDE})
   target_compile_options(fengwu_api PRIVATE -mhost)
   if(TARGET athread_slave_obj)
     add_dependencies(fengwu_api athread_slave_obj)
   endif()
-  target_link_libraries(fengwu_api PUBLIC swdnn swblas2 m_slave pthread gfortran m)
-  link_directories(${SWDNN_LIBS_DIR})
+  target_link_libraries(fengwu_api PUBLIC swdnn swblas ${CBLAS_LIB} ${BLAS_LIB} m_slave pthread gfortran m)
 else()
   target_link_libraries(fengwu_api PUBLIC fengwu_model OpenMP::OpenMP_C m)
   if(USE_ONEDNN)

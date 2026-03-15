@@ -16,7 +16,7 @@
 #include <string.h>
 #include <stdio.h>
 
-#if defined(USE_ONEDNN)
+#if defined(ARCH_920F) || defined(ARCH_X86)
 #include <numa.h>
 #endif
 
@@ -26,6 +26,7 @@
 
 #define FENGWU_MEM_ALIGN 64
 #define FENGWU_MEM_DEFAULT_SIZE ((size_t)8ULL * 1024 * 1024 * 1024)  /* 8 GB */
+// #define FENGWU_MEM_DEFAULT_SIZE ((size_t)16ULL * 1024 * 1024 * 1024)  /* 16 GB */
 #define BLOCK_MAGIC 0xFE9A7B3C  /* 用于检测内存损坏 */
 
 /* 内存块头部结构 - 放在每个分配块的前面 */
@@ -176,7 +177,7 @@ int fengwu_mem_init(size_t pool_size_bytes, int numa_node) {
     void* base = NULL;
     g_pool.numa_node = numa_node;
 
-#if defined(USE_ONEDNN)
+#if defined(ARCH_920F) || defined(ARCH_X86)
     if (numa_node >= 0) {
         base = numa_alloc_onnode(alloc_size, numa_node);
     } else {
@@ -321,7 +322,7 @@ void fengwu_mem_destroy(void) {
     fengwu_printf("[MEMPOOL] Stats: allocs=%zu, frees=%zu, coalesces=%zu\n",
                   g_pool.alloc_count, g_pool.free_count, g_pool.coalesce_count);
 
-#if defined(USE_ONEDNN)
+#if defined(ARCH_920F) || defined(ARCH_X86)
     if (g_pool.numa_node >= 0) {
         numa_free(g_pool.base, g_pool.total_size + FENGWU_MEM_ALIGN);
     } else {

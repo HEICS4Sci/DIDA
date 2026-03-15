@@ -56,11 +56,6 @@ int fengwu_run_ptrs(const float* input_data, float* output_buffer,
 int fengwu_apply_input_normalization(float* data, int in_channels, int height, int width);
 
 /**
- * 对推理输出做反归一化：data = data * std + mean（使用已加载的 mean/std，按输出通道）
- */
-int fengwu_apply_output_denormalization(float* data, int out_channels, int height, int width);
-
-/**
  * 获取模型维度，用于分配输出或解析 shape。
  *
  * @param in_channels  输出：输入通道数（可传 NULL）

@@ -50,7 +50,7 @@ void timing_print_to_file(const char* filename);
 void timing_cleanup(void);
 
 // 每包含本头的 .c 文件拥有一个静态变量，避免同一函数内多处 TIMING_START 重定义
-static double _timing_t0;
+static double _timing_t0 __attribute__((unused));
 
 // 宏定义：自动计时（函数入口和出口）；name 可为字符串字面量；不可嵌套多对
 #define TIMING_START(name) \

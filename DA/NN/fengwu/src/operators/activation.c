@@ -9,6 +9,7 @@
 
 #if defined(USE_ONEDNN)
 // ===================== 920F平台：oneDNN实现 =====================
+#pragma message("[activation] GELU backend: oneDNN")
 #include <dnnl.h>
 #include <omp.h>
 
@@ -230,6 +231,7 @@ fallback: {
 
 #elif defined(USE_SWDNN)
 // ===================== SW平台：swdnn实现 =====================
+#pragma message("[activation] GELU backend: swdnn")
 #include <omp.h>
 #include "../../c_model/include/swdnn.h"
 
@@ -410,13 +412,42 @@ fallback: {
 }
 }
 
+#elif defined(ARCH_920F) || defined(ARCH_X86)
+// ===================== 920F/X86平台：纯标量/OpenMP 实现（无 oneDNN） =====================
+#pragma message("[activation] GELU backend: scalar/OpenMP (no oneDNN)")
+#include <omp.h>
+
+void cleanup_act_onednn(void) { (void)0; }
+void op_onednn_warmup_activation(void) { (void)0; }
+
+void op_gelu(const Tensor* input, Tensor* output, OpContext* ctx) {
+    TIMING_FUNC_START();
+    if (!input || !output || !input->data || !output->data) {
+        fengwu_eprintf("ERROR: NULL pointer in op_gelu!\n");
+        TIMING_FUNC_END();
+        return;
+    }
+    const float* in_data = (const float*)input->data;
+    float* out_data = (float*)output->data;
+    int64_t size = input->size;
+    const float sqrt_2 = 1.4142135623730951f;
+
+    #pragma omp parallel for num_threads(ctx->num_threads)
+    for (int64_t i = 0; i < size; i++) {
+        float x = in_data[i];
+        float erf_val = erff(x / sqrt_2);
+        out_data[i] = 0.5f * x * (1.0f + erf_val);
+    }
+    TIMING_FUNC_END();
+}
+
 #else
-#error "No activation implementation selected. Please define USE_ONEDNN or USE_SWDNN"
+#error "No activation implementation selected. Please define USE_ONEDNN, USE_SWDNN, ARCH_920F, or ARCH_X86"
 #endif
 
 // ===================== Softmax实现 =====================
 #if defined(USE_ONEDNN)
-// 920F/X86平台：使用oneDNN优化
+#pragma message("[activation] Softmax backend: oneDNN")
 void op_softmax(const Tensor* input, Tensor* output, int32_t dim, OpContext* ctx) {
     TIMING_FUNC_START();
     if (!input || !output || !input->data || !output->data) {
@@ -546,9 +577,15 @@ softmax_fallback: {
 }
 }
 
-#elif defined(USE_SWDNN)
-// SW平台：保留原始实现（double精度 + Kahan求和）
+#elif defined(USE_SWDNN) || defined(ARCH_920F) || defined(ARCH_X86)
+#pragma message("[activation] Softmax backend: scalar expf (no oneDNN)")
+// SW/920F/X86平台：单精度 expf 实现
+// 注意：不使用 glibc exp(double)，因为其查找表在某些 NUMA 节点上
+// 会与数据数组产生 L1 cache set 冲突，导致 5-24x 性能劣化。
+// expf(float) 使用不同的实现路径，不受此问题影响。
+// 精度差异 < 2.4e-7，对推理完全可接受。
 void op_softmax(const Tensor* input, Tensor* output, int32_t dim, OpContext* ctx) {
+    TIMING_FUNC_START();
     const float* in_data = (const float*)input->data;
     float* out_data = (float*)output->data;
     int64_t outer_size = 1;
@@ -559,24 +596,21 @@ void op_softmax(const Tensor* input, Tensor* output, int32_t dim, OpContext* ctx
     for (int64_t i = 0; i < outer_size; i++) {
         const float* in_ptr = in_data + i * inner_size;
         float* out_ptr = out_data + i * inner_size;
-        double max_val = (double)in_ptr[0];
+        float max_val = in_ptr[0];
         for (int64_t j = 1; j < inner_size; j++) {
-            double val = (double)in_ptr[j];
-            if (val > max_val) max_val = val;
+            if (in_ptr[j] > max_val) max_val = in_ptr[j];
         }
-        double sum = 0.0, c_sum = 0.0;
+        float sum = 0.0f;
         for (int64_t j = 0; j < inner_size; j++) {
-            double exp_val = exp((double)in_ptr[j] - max_val);
-            out_ptr[j] = (float)exp_val;
-            double y = exp_val - c_sum;
-            double t = sum + y;
-            c_sum = (t - sum) - y;
-            sum = t;
+            float exp_val = expf(in_ptr[j] - max_val);
+            out_ptr[j] = exp_val;
+            sum += exp_val;
         }
-        double inv_sum = 1.0 / sum;
+        float inv_sum = 1.0f / sum;
         for (int64_t j = 0; j < inner_size; j++)
-            out_ptr[j] = (float)((double)out_ptr[j] * inv_sum);
+            out_ptr[j] *= inv_sum;
     }
+    TIMING_FUNC_END();
 }
 #endif
 
@@ -590,7 +624,7 @@ void op_dropout(const Tensor* input, Tensor* output, float p, OpContext* ctx) {
 
 // 融合的Linear + GELU
 void op_linear_gelu(const Tensor* input, const Tensor* weight, const Tensor* bias,
-                    Tensor* output, OpContext* ctx) {
+                    const Tensor* weight_T, Tensor* output, OpContext* ctx) {
     TIMING_FUNC_START();
     // 先做Linear
     int64_t B = input->shape[0];
@@ -599,22 +633,26 @@ void op_linear_gelu(const Tensor* input, const Tensor* weight, const Tensor* bia
         L *= input->shape[i];
     }
     int64_t C_in = input->shape[input->ndim - 1];
-    int64_t C_out = weight->shape[0];
+    // weight: [C_out, C_in] (PyTorch格式), weight_T: [C_in, C_out] (预转置)
+    // 如果 weight 为 NULL（已被预转置释放），从 weight_T 推导 C_out
+    int64_t C_out = weight ? weight->shape[0] : weight_T->shape[1];
     
-    // weight实际shape: [C_out, C_in] (PyTorch格式)
-    // 需要转置为 [C_in, C_out] 才能用于matmul
+    Tensor* weight_T_alloc = NULL;
+    const Tensor* w_T_use = weight_T;
     
-    // 创建转置后的权重
-    Tensor* weight_T = tensor_create((int64_t[]){C_in, C_out}, 2, DTYPE_FP32, ctx->numa_node);
-    const float* w_src = (const float*)weight->data;
-    float* w_dst = (float*)weight_T->data;
-    
-    // 转置: W[i, j] -> W_T[j, i]
-    #pragma omp parallel for collapse(2) num_threads(ctx->num_threads)
-    for (int64_t i = 0; i < C_out; i++) {
-        for (int64_t j = 0; j < C_in; j++) {
-            w_dst[j * C_out + i] = w_src[i * C_in + j];
+    if (!w_T_use) {
+        // 回退路径：动态转置（兼容旧调用路径）
+        weight_T_alloc = tensor_create((int64_t[]){C_in, C_out}, 2, DTYPE_FP32, ctx->numa_node);
+        const float* w_src = (const float*)weight->data;
+        float* w_dst = (float*)weight_T_alloc->data;
+        
+        #pragma omp parallel for collapse(2) num_threads(ctx->num_threads)
+        for (int64_t i = 0; i < C_out; i++) {
+            for (int64_t j = 0; j < C_in; j++) {
+                w_dst[j * C_out + i] = w_src[i * C_in + j];
+            }
         }
+        w_T_use = weight_T_alloc;
     }
     
     // Reshape为2D
@@ -623,13 +661,15 @@ void op_linear_gelu(const Tensor* input, const Tensor* weight, const Tensor* bia
     int64_t matmul_shape_c[] = {B * L, C_out};
     
     Tensor temp_a = {(void*)input->data, matmul_shape_a, NULL, 2, DTYPE_FP32, B * L * C_in, -1, 0};
-    Tensor temp_b = {weight_T->data, matmul_shape_b, NULL, 2, DTYPE_FP32, C_in * C_out, -1, 0};
+    Tensor temp_b = {(void*)w_T_use->data, matmul_shape_b, NULL, 2, DTYPE_FP32, C_in * C_out, -1, 0};
     Tensor temp_c = {output->data, matmul_shape_c, NULL, 2, DTYPE_FP32, B * L * C_out, -1, 0};
     
     op_matmul(&temp_a, &temp_b, &temp_c, ctx);
     
-    // 释放转置后的权重
-    tensor_destroy(weight_T);
+    // 仅在回退路径时释放动态转置的权重
+    if (weight_T_alloc) {
+        tensor_destroy(weight_T_alloc);
+    }
     
 #if defined(OGELU)
     // 加bias
@@ -640,8 +680,7 @@ void op_linear_gelu(const Tensor* input, const Tensor* weight, const Tensor* bia
         #pragma omp parallel for num_threads(ctx->num_threads)
         for (int64_t i = 0; i < B * L; i++) {
             for (int64_t c = 0; c < C_out; c++) {
-                double x_d = (double)out_data[i * C_out + c] + (double)bias_data[c];
-                out_data[i * C_out + c] = (float)x_d;
+                out_data[i * C_out + c] += bias_data[c];
             }
         }
     }
@@ -661,8 +700,7 @@ void op_linear_gelu(const Tensor* input, const Tensor* weight, const Tensor* bia
         #pragma omp parallel for num_threads(ctx->num_threads)
         for (int64_t i = 0; i < B * L; i++) {
             for (int64_t c = 0; c < C_out; c++) {
-                double x_d = (double)out_data[i * C_out + c] + (double)bias_data[c];
-                float x = (float)x_d;
+                float x = out_data[i * C_out + c] + bias_data[c];
                 float erf_arg = x / sqrt_2;
                 float erf_val = erff(erf_arg);  // 使用erf函数，与PyTorch一致
                 out_data[i * C_out + c] = 0.5f * x * (1.0f + erf_val);

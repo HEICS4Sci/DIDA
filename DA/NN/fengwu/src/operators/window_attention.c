@@ -21,6 +21,7 @@ extern svfloat32_t _ZGVsMxv_expf(svfloat32_t x, svbool_t pg);
 
 // ==================== BLAS 支持（920F/X86平台） ====================
 #if defined(ARCH_920F) || defined(ARCH_X86)
+#pragma message("[window_attention] backend: sgemm + KSVML expf")
 // 使用 Fortran 风格的 sgemm_ 接口（与 gemm.c 一致）
 extern void sgemm_(const char* transa, const char* transb,
                    const int* m, const int* n, const int* k,
@@ -29,6 +30,7 @@ extern void sgemm_(const char* transa, const char* transb,
                    const float* beta, float* c, const int* ldc);
 #define USE_CBLAS_FOR_WINDOW_ATTENTION 1
 #else
+#pragma message("[window_attention] backend: naive (no BLAS)")
 #define USE_CBLAS_FOR_WINDOW_ATTENTION 0
 #endif
 
@@ -41,7 +43,10 @@ extern void sgemm_(const char* transa, const char* transb,
 // RoPE 2D位置编码 (与Python rope2实现一致)
 // 输入: q/k shape [B*num_windows, num_heads, N, head_dim]
 // 需要reshape到 [B*num_windows*num_heads, window_h, window_w, head_dim] 应用RoPE
-void op_rope_2d_window(Tensor* q, Tensor* k, int32_t window_h, int32_t window_w, OpContext* ctx) {
+void op_rope_2d_window(Tensor* q, Tensor* k, int32_t window_h, int32_t window_w, OpContext* ctx,
+                       const float* pre_sin1, const float* pre_cos1,
+                       const float* pre_sin2, const float* pre_cos2,
+                       int32_t dim1_size_hint, int32_t dim2_size_hint) {
     int64_t B_nW = q->shape[0];  // B * num_windows
     int64_t num_heads = q->shape[1];
     int64_t N = q->shape[2];
@@ -59,145 +64,109 @@ void op_rope_2d_window(Tensor* q, Tensor* k, int32_t window_h, int32_t window_w,
     int32_t dim1_size = half_size / 2;
     int32_t dim2_size = half_size - dim1_size;
     
-    // 预计算sin/cos表 [window_h, window_w, dim1_size/dim2_size]
-    // 使用double精度存储，提高计算精度
-    double* sin1 = (double*)fengwu_malloc(window_h * window_w * dim1_size * sizeof(double));
-    double* cos1 = (double*)fengwu_malloc(window_h * window_w * dim1_size * sizeof(double));
-    double* sin2 = (double*)fengwu_malloc(window_h * window_w * dim2_size * sizeof(double));
-    double* cos2 = (double*)fengwu_malloc(window_h * window_w * dim2_size * sizeof(double));
+    // 使用预计算表或动态计算
+    const float* sin1_f = pre_sin1;
+    const float* cos1_f = pre_cos1;
+    const float* sin2_f = pre_sin2;
+    const float* cos2_f = pre_cos2;
     
-    // 生成坐标和频率
-    // 修复：使用double精度计算，并且频率计算与Python一致
-    // Python: freq_seq = torch.arange(0, dim_size) / dim_size
-    // 所以 freq_seq 范围是 [0, (dim_size-1)/dim_size]，不包括1.0
-    for (int32_t h = 0; h < window_h; h++) {
-        for (int32_t w = 0; w < window_w; w++) {
-            int32_t pos = h * window_w + w;
-            
-            // 维度1的sin/cos (对应h坐标)
-            for (int32_t d = 0; d < dim1_size; d++) {
-                double freq_seq = (double)d / (double)dim1_size;
-                double inv_freq = pow(10000.0, -freq_seq);
-                double angle = (double)h * inv_freq;
-                sin1[pos * dim1_size + d] = sin(angle);
-                cos1[pos * dim1_size + d] = cos(angle);
-            }
-            
-            // 维度2的sin/cos (对应w坐标)
-            for (int32_t d = 0; d < dim2_size; d++) {
-                double freq_seq = (double)d / (double)dim2_size;
-                double inv_freq = pow(10000.0, -freq_seq);
-                double angle = (double)w * inv_freq;
-                sin2[pos * dim2_size + d] = sin(angle);
-                cos2[pos * dim2_size + d] = cos(angle);
+    float* sin1_alloc = NULL;
+    float* cos1_alloc = NULL;
+    float* sin2_alloc = NULL;
+    float* cos2_alloc = NULL;
+    
+    if (!sin1_f) {
+        // 回退：动态计算（兼容旧调用路径）
+        sin1_alloc = (float*)fengwu_malloc(window_h * window_w * dim1_size * sizeof(float));
+        cos1_alloc = (float*)fengwu_malloc(window_h * window_w * dim1_size * sizeof(float));
+        sin2_alloc = (float*)fengwu_malloc(window_h * window_w * dim2_size * sizeof(float));
+        cos2_alloc = (float*)fengwu_malloc(window_h * window_w * dim2_size * sizeof(float));
+        
+        for (int32_t h = 0; h < window_h; h++) {
+            for (int32_t w = 0; w < window_w; w++) {
+                int32_t pos = h * window_w + w;
+                for (int32_t d = 0; d < dim1_size; d++) {
+                    double freq_seq = (double)d / (double)dim1_size;
+                    double inv_freq = pow(10000.0, -freq_seq);
+                    double angle = (double)h * inv_freq;
+                    sin1_alloc[pos * dim1_size + d] = (float)sin(angle);
+                    cos1_alloc[pos * dim1_size + d] = (float)cos(angle);
+                }
+                for (int32_t d = 0; d < dim2_size; d++) {
+                    double freq_seq = (double)d / (double)dim2_size;
+                    double inv_freq = pow(10000.0, -freq_seq);
+                    double angle = (double)w * inv_freq;
+                    sin2_alloc[pos * dim2_size + d] = (float)sin(angle);
+                    cos2_alloc[pos * dim2_size + d] = (float)cos(angle);
+                }
             }
         }
+        sin1_f = sin1_alloc;
+        cos1_f = cos1_alloc;
+        sin2_f = sin2_alloc;
+        cos2_f = cos2_alloc;
     }
-    
-    // 应用RoPE到Q和K
-    // Python: q.reshape(-1, window_h, window_w, head_dim)
-    // 这里 -1 = B_nW * num_heads
-    // 所以我们需要遍历: [B_nW, num_heads, N, head_dim]
-    // 其中 N 的索引 n 对应 window中的位置 (h, w)，其中 h = n / window_w, w = n % window_w
     
     float* q_data = (float*)q->data;
     float* k_data = (float*)k->data;
     
-    // 使用 schedule(static) 确保负载均衡
+    // In-place RoPE: 融合 part1+part3 和 part2+part4，避免 memcpy 整个 head_dim 向量
+    // 向量布局: [x11(0..dim1-1) | x21(dim1..dim1+dim2-1) | x12(half..half+dim1-1) | x22(half+dim1..head_dim-1)]
+    // Part1: out[d]        = x11[d]*c1 - x12[d]*s1    (读 slot 0 和 slot 2)
+    // Part3: out[half+d]   = x12[d]*c1 + x11[d]*s1    (读 slot 2 和 slot 0)
+    // → 融合: 只需 2 个 scalar 暂存 x11, x12，原地写回两个位置
+    // Part2 和 Part4 同理，暂存 x21, x22
+    
     #pragma omp parallel for collapse(3) schedule(static) num_threads(ctx->num_threads)
     for (int64_t b = 0; b < B_nW; b++) {
         for (int64_t h_idx = 0; h_idx < num_heads; h_idx++) {
             for (int64_t n = 0; n < N; n++) {
-                // 计算window内的位置
-                int32_t h_pos = n / window_w;
-                int32_t w_pos = n % window_w;
-                int32_t pos = h_pos * window_w + w_pos;
+                int32_t pos = (int32_t)n;
                 
-                // Q的指针
                 float* q_ptr = q_data + ((b * num_heads + h_idx) * N + n) * head_dim;
                 float* k_ptr = k_data + ((b * num_heads + h_idx) * N + n) * head_dim;
                 
-                // 创建临时数组保存原始值
-                float temp_q[head_dim];
-                float temp_k[head_dim];
-                memcpy(temp_q, q_ptr, head_dim * sizeof(float));
-                memcpy(temp_k, k_ptr, head_dim * sizeof(float));
+                const int32_t half = dim1_size + dim2_size;  // == half_size
                 
-                // 应用RoPE变换
-                // Python: x.split([dim1_size, dim2_size, dim1_size, dim2_size], dim=-1)
-                // 分割: x11, x21, x12, x22
-                // x11: [0:dim1_size]
-                // x21: [dim1_size:dim1_size+dim2_size]
-                // x12: [dim1_size+dim2_size:dim1_size+dim2_size+dim1_size]
-                // x22: [dim1_size+dim2_size+dim1_size:head_dim]
-                
-                // Python: res = [x11*cos1 - x12*sin1, x21*cos2 - x22*sin2,
-                //                x12*cos1 + x11*sin1, x22*cos2 + x21*sin2]
-                
-                // 使用double精度计算，减少累积误差
-                // 第一部分: x11*cos1 - x12*sin1
+                // 融合 Part1 + Part3: 处理 dim1 维度（slot 0 和 slot 2 互相依赖）
                 for (int32_t d = 0; d < dim1_size; d++) {
-                    double s1 = sin1[pos * dim1_size + d];
-                    double c1 = cos1[pos * dim1_size + d];
+                    float s1 = sin1_f[pos * dim1_size + d];
+                    float c1 = cos1_f[pos * dim1_size + d];
                     
-                    double q11 = (double)temp_q[d];
-                    double q12 = (double)temp_q[dim1_size + dim2_size + d];
-                    q_ptr[d] = (float)(q11 * c1 - q12 * s1);
+                    float q11 = q_ptr[d];
+                    float q12 = q_ptr[half + d];
+                    q_ptr[d]        = q11 * c1 - q12 * s1;
+                    q_ptr[half + d] = q12 * c1 + q11 * s1;
                     
-                    double k11 = (double)temp_k[d];
-                    double k12 = (double)temp_k[dim1_size + dim2_size + d];
-                    k_ptr[d] = (float)(k11 * c1 - k12 * s1);
+                    float k11 = k_ptr[d];
+                    float k12 = k_ptr[half + d];
+                    k_ptr[d]        = k11 * c1 - k12 * s1;
+                    k_ptr[half + d] = k12 * c1 + k11 * s1;
                 }
                 
-                // 第二部分: x21*cos2 - x22*sin2
+                // 融合 Part2 + Part4: 处理 dim2 维度（slot 1 和 slot 3 互相依赖）
                 for (int32_t d = 0; d < dim2_size; d++) {
-                    double s2 = sin2[pos * dim2_size + d];
-                    double c2 = cos2[pos * dim2_size + d];
+                    float s2 = sin2_f[pos * dim2_size + d];
+                    float c2 = cos2_f[pos * dim2_size + d];
                     
-                    double q21 = (double)temp_q[dim1_size + d];
-                    double q22 = (double)temp_q[dim1_size + dim2_size + dim1_size + d];
-                    q_ptr[dim1_size + d] = (float)(q21 * c2 - q22 * s2);
+                    float q21 = q_ptr[dim1_size + d];
+                    float q22 = q_ptr[half + dim1_size + d];
+                    q_ptr[dim1_size + d]        = q21 * c2 - q22 * s2;
+                    q_ptr[half + dim1_size + d] = q22 * c2 + q21 * s2;
                     
-                    double k21 = (double)temp_k[dim1_size + d];
-                    double k22 = (double)temp_k[dim1_size + dim2_size + dim1_size + d];
-                    k_ptr[dim1_size + d] = (float)(k21 * c2 - k22 * s2);
-                }
-                
-                // 第三部分: x12*cos1 + x11*sin1
-                for (int32_t d = 0; d < dim1_size; d++) {
-                    double s1 = sin1[pos * dim1_size + d];
-                    double c1 = cos1[pos * dim1_size + d];
-                    
-                    double q11 = (double)temp_q[d];
-                    double q12 = (double)temp_q[dim1_size + dim2_size + d];
-                    q_ptr[dim1_size + dim2_size + d] = (float)(q12 * c1 + q11 * s1);
-                    
-                    double k11 = (double)temp_k[d];
-                    double k12 = (double)temp_k[dim1_size + dim2_size + d];
-                    k_ptr[dim1_size + dim2_size + d] = (float)(k12 * c1 + k11 * s1);
-                }
-                
-                // 第四部分: x22*cos2 + x21*sin2
-                for (int32_t d = 0; d < dim2_size; d++) {
-                    double s2 = sin2[pos * dim2_size + d];
-                    double c2 = cos2[pos * dim2_size + d];
-                    
-                    double q21 = (double)temp_q[dim1_size + d];
-                    double q22 = (double)temp_q[dim1_size + dim2_size + dim1_size + d];
-                    q_ptr[dim1_size + dim2_size + dim1_size + d] = (float)(q22 * c2 + q21 * s2);
-                    
-                    double k21 = (double)temp_k[dim1_size + d];
-                    double k22 = (double)temp_k[dim1_size + dim2_size + dim1_size + d];
-                    k_ptr[dim1_size + dim2_size + dim1_size + d] = (float)(k22 * c2 + k21 * s2);
+                    float k21 = k_ptr[dim1_size + d];
+                    float k22 = k_ptr[half + dim1_size + d];
+                    k_ptr[dim1_size + d]        = k21 * c2 - k22 * s2;
+                    k_ptr[half + dim1_size + d] = k22 * c2 + k21 * s2;
                 }
             }
         }
     }
     
-    fengwu_free(sin1);
-    fengwu_free(cos1);
-    fengwu_free(sin2);
-    fengwu_free(cos2);
+    if (sin1_alloc) fengwu_free(sin1_alloc);
+    if (cos1_alloc) fengwu_free(cos1_alloc);
+    if (sin2_alloc) fengwu_free(sin2_alloc);
+    if (cos2_alloc) fengwu_free(cos2_alloc);
 }
 
 // ==================== Window操作实现 ====================
@@ -216,21 +185,19 @@ void op_window_partition(const Tensor* input, Tensor* output, int32_t window_h, 
     const float* in_data = (const float*)input->data;
     float* out_data = (float*)output->data;
     
-    // schedule(static) 保证与 Python 一致的遍历顺序，避免最小值位置偏移
-    #pragma omp parallel for collapse(4) schedule(static)
+    // 优化: collapse(2)减少线程同步开销，内层循环保持串行以提高缓存局部性
+    #pragma omp parallel for collapse(2) schedule(static)
     for (int64_t b = 0; b < B; b++) {
         for (int64_t nh = 0; nh < num_h; nh++) {
             for (int64_t nw = 0; nw < num_w; nw++) {
                 for (int64_t wh = 0; wh < window_h; wh++) {
-                    for (int64_t ww = 0; ww < window_w; ww++) {
-                        int64_t h = nh * window_h + wh;
-                        int64_t w = nw * window_w + ww;
-                        
-                        int64_t in_idx = ((b * H + h) * W + w) * C;
-                        int64_t out_idx = (((b * num_h + nh) * num_w + nw) * window_h + wh) * window_w * C + ww * C;
-                        
-                        memcpy(&out_data[out_idx], &in_data[in_idx], C * sizeof(float));
-                    }
+                    // 计算输入输出基地址，内层ww循环连续访问
+                    int64_t h = nh * window_h + wh;
+                    int64_t in_base = ((b * H + h) * W + nw * window_w) * C;
+                    int64_t out_base = (((b * num_h + nh) * num_w + nw) * window_h + wh) * window_w * C;
+                    
+                    // 整行拷贝，利用连续内存访问
+                    memcpy(&out_data[out_base], &in_data[in_base], window_w * C * sizeof(float));
                 }
             }
         }
@@ -251,21 +218,19 @@ void op_window_reverse(const Tensor* input, Tensor* output, int32_t window_h, in
     const float* in_data = (const float*)input->data;
     float* out_data = (float*)output->data;
     
-    // schedule(static) 保证与 Python 一致的遍历顺序，避免最小值位置偏移
-    #pragma omp parallel for collapse(4) schedule(static)
+    // 优化: collapse(2)减少线程同步开销，内层循环保持串行以提高缓存局部性
+    #pragma omp parallel for collapse(2) schedule(static)
     for (int64_t b = 0; b < B; b++) {
         for (int64_t nh = 0; nh < num_h; nh++) {
             for (int64_t nw = 0; nw < num_w; nw++) {
                 for (int64_t wh = 0; wh < window_h; wh++) {
-                    for (int64_t ww = 0; ww < window_w; ww++) {
-                        int64_t h = nh * window_h + wh;
-                        int64_t w = nw * window_w + ww;
-                        
-                        int64_t in_idx = (((b * num_h + nh) * num_w + nw) * window_h + wh) * window_w * C + ww * C;
-                        int64_t out_idx = ((b * H + h) * W + w) * C;
-                        
-                        memcpy(&out_data[out_idx], &in_data[in_idx], C * sizeof(float));
-                    }
+                    // 计算输入输出基地址，内层ww循环连续访问
+                    int64_t h = nh * window_h + wh;
+                    int64_t in_base = (((b * num_h + nh) * num_w + nw) * window_h + wh) * window_w * C;
+                    int64_t out_base = ((b * H + h) * W + nw * window_w) * C;
+                    
+                    // 整行拷贝，利用连续内存访问
+                    memcpy(&out_data[out_base], &in_data[in_base], window_w * C * sizeof(float));
                 }
             }
         }
@@ -285,13 +250,15 @@ void op_cyclic_shift(const Tensor* input, Tensor* output, int32_t shift_h, int32
     const float* in_data = (const float*)input->data;
     float* out_data = (float*)output->data;
     
-    #pragma omp parallel for collapse(3) schedule(static)
+    // 优化: collapse(2)减少线程同步开销
+    #pragma omp parallel for collapse(2) schedule(static)
     for (int64_t b = 0; b < B; b++) {
         for (int64_t h = 0; h < H; h++) {
+            // torch.roll(x, shifts=s) 表示 output[i] = input[i - s]
+            // 所以 src_h = (h - shift_h + H) % H
+            int64_t src_h = (h - shift_h + H) % H;
+            
             for (int64_t w = 0; w < W; w++) {
-                // torch.roll(x, shifts=s) 表示 output[i] = input[i - s]
-                // 所以 src_h = (h - shift_h + H) % H
-                int64_t src_h = (h - shift_h + H) % H;
                 int64_t src_w = (w - shift_w + W) % W;
                 
                 int64_t src_idx = ((b * H + src_h) * W + src_w) * C;
@@ -318,7 +285,6 @@ void op_window_attention(const Tensor* input, const Tensor* qkv_weight, const Te
     int32_t window_size_w = config->window_size[1];
     int32_t num_heads = config->num_heads;
     int32_t head_dim = C / num_heads;
-    float scale = config->scale;
     
     // 计算需要填充多少才能使H和W被window_size整除
     int64_t pad_h = (window_size_h - H % window_size_h) % window_size_h;
@@ -401,56 +367,51 @@ void op_window_attention(const Tensor* input, const Tensor* qkv_weight, const Te
     // 4. QKV projection
     // qkv_weight: [3*C, C], qkv_bias: [3*C]
     TIMING_START("op_window_attention::qkv_projection");
-    int64_t qkv_shape[] = {B * num_windows, N, 3 * C};
-    Tensor* qkv = tensor_create(qkv_shape, 3, DTYPE_FP32, ctx->numa_node);
     
-    // Linear: qkv = x @ qkv_weight.T + qkv_bias
-    // qkv_weight实际shape: [3*C, C] (PyTorch格式)
+    // 直接分配 Q, K, V 目标 tensor: [nW*B, num_heads, N, head_dim]
+    Tensor* q = tensor_create((int64_t[]){B * num_windows, num_heads, N, head_dim}, 4, DTYPE_FP32, ctx->numa_node);
+    Tensor* k = tensor_create((int64_t[]){B * num_windows, num_heads, N, head_dim}, 4, DTYPE_FP32, ctx->numa_node);
+    Tensor* v = tensor_create((int64_t[]){B * num_windows, num_heads, N, head_dim}, 4, DTYPE_FP32, ctx->numa_node);
+    
+    float* q_data = (float*)q->data;
+    float* k_data = (float*)k->data;
+    float* v_data = (float*)v->data;
+    
+    // qkv_weight: [3C, C] (PyTorch格式), 拆分为 Wq[0:C,:], Wk[C:2C,:], Wv[2C:3C,:]
+    // qkv_bias: [3C], 拆分为 bq[0:C], bk[C:2C], bv[2C:3C]
+    const float* qkv_w_data = (const float*)qkv_weight->data;
+    const float* bias_data = (const float*)qkv_bias->data;
+    const float* x_data = (const float*)x_reshaped.data;
+    
+    const float* w_ptrs[3] = { qkv_w_data, qkv_w_data + C * C, qkv_w_data + 2 * C * C };
+    const float* b_ptrs[3] = { bias_data, bias_data + C, bias_data + 2 * C };
+    float* out_ptrs[3] = { q_data, k_data, v_data };
+    
+    int64_t M_total = B * num_windows * N;
+    
+    // 分配一个可复用的临时缓冲区 [M_total, C]，用于 sgemm_ 输出
+    float* proj_tmp = (float*)fengwu_malloc(M_total * C * sizeof(float));
     
 #if USE_CBLAS_FOR_WINDOW_ATTENTION && defined(MTO1)
-    // 使用 sgemm_ (Fortran接口) 优化：与 gemm.c 调用方式一致
-    // 行主序 C = A * B^T 等价于列主序 sgemm_('T', 'N', n, m, k, ...)
-    const float* x_data = (const float*)x_reshaped.data;
-    const float* qkv_w_data = (const float*)qkv_weight->data;
-    float* qkv_data = (float*)qkv->data;
-    
-    // A: [M, K] = [B*num_windows*N, C]
-    // B: [N_qkv, K] = [3*C, C]
-    // C: [M, N_qkv] = [B*num_windows*N, 3*C]
-    int M_i = (int)(B * num_windows * N);
+    {
+    int M_i = (int)M_total;
     int K_i = (int)C;
-    int N_qkv_i = (int)(3 * C);
-    int64_t M = B * num_windows * N;
-    int64_t K = C;
-    int64_t N_qkv = 3 * C;
+    int N_i = (int)C;  // 每次投影输出维度为 C（不再是 3C）
     float alpha_val = 1.0f;
     float beta_val = 0.0f;
     
-    // 初始化输出为0
-    memset(qkv_data, 0, M * N_qkv * sizeof(float));
-    
-    // 打印 sgemm_ 参数信息
-    fengwu_printf("[QKV_PROJECTION] sgemm_ parameters:\n");
-    fengwu_printf("  M: %d (B*num_windows*N = %ld*%ld*%ld)\n", M_i, B, num_windows, N);
-    fengwu_printf("  N: %d (3*C = 3*%ld)\n", N_qkv_i, C);
-    fengwu_printf("  K: %d (C)\n", K_i);
-    
-    // 记录调用时间
-    double sgemm_start = omp_get_wtime();
-    
-    // 根据矩阵规模选择单线程或多线程并行策略
-    int64_t qkv_mnk = (int64_t)M_i * N_qkv_i * K_i;
-    if (qkv_mnk > SGEMM_PARALLEL_THRESHOLD) {
-        // 大矩阵：动态获取线程数并行，每个线程计算一部分行
-        int max_th_qkv = omp_get_max_threads();
-        if (max_th_qkv <= 0) max_th_qkv = 8;
-        fengwu_printf(" [INFO] Using %d threads to parallelize sgemm_ along M dimension (M*N*K=%ld > %lld)\n",
-               max_th_qkv, qkv_mnk, SGEMM_PARALLEL_THRESHOLD);
-        // 行主序 C[M,N_qkv] = A[M,K] * B[N_qkv,K]^T
-        // 等价于列主序 sgemm_('T', 'N', N_qkv, M_chunk, K, alpha, B, K, A_chunk, K, beta, C_chunk, N_qkv)
-        {
-            int num_par_threads = max_th_qkv;
-            #pragma omp parallel num_threads(num_par_threads)
+    for (int qkv_idx = 0; qkv_idx < 3; qkv_idx++) {
+        const float* w_ptr = w_ptrs[qkv_idx];
+        const float* b_ptr = b_ptrs[qkv_idx];
+        float* dst_data = out_ptrs[qkv_idx];
+        
+        // sgemm_: 行主序 proj_tmp[M,C] = x_data[M,C] * w_ptr[C,C]^T
+        // 等价于列主序 sgemm_('T', 'N', C, M, C, alpha, W, C, X, C, beta, out, C)
+        int64_t mnk = (int64_t)M_i * N_i * K_i;
+        if (mnk > SGEMM_PARALLEL_THRESHOLD) {
+            int max_th = omp_get_max_threads();
+            if (max_th <= 0) max_th = 8;
+            #pragma omp parallel num_threads(max_th)
             {
                 int tid = omp_get_thread_num();
                 int nthreads = omp_get_num_threads();
@@ -461,144 +422,89 @@ void op_window_attention(const Tensor* input, const Tensor* qkv_weight, const Te
                 
                 if (my_rows > 0) {
                     const float* a_chunk = x_data + (int64_t)my_start * K_i;
-                    float* c_chunk = qkv_data + (int64_t)my_start * N_qkv_i;
+                    float* c_chunk = proj_tmp + (int64_t)my_start * N_i;
                     char transa = 'T';
                     char transb = 'N';
-                    sgemm_(&transa, &transb, &N_qkv_i, &my_rows, &K_i,
-                           &alpha_val, qkv_w_data, &K_i,
+                    sgemm_(&transa, &transb, &N_i, &my_rows, &K_i,
+                           &alpha_val, w_ptr, &K_i,
                            a_chunk, &K_i,
-                           &beta_val, c_chunk, &N_qkv_i);
+                           &beta_val, c_chunk, &N_i);
+                }
+            }
+        } else {
+            char transa = 'T';
+            char transb = 'N';
+            sgemm_(&transa, &transb, &N_i, &M_i, &K_i,
+                   &alpha_val, w_ptr, &K_i,
+                   x_data, &K_i,
+                   &beta_val, proj_tmp, &N_i);
+        }
+        
+        // 融合 bias + transpose: proj_tmp[nW*B, N, C] → dst[nW*B, num_heads, N, head_dim]
+        // proj_tmp 布局: [b][n][h*head_dim + d]
+        // dst 布局:      [b][h][n][d]
+        #pragma omp parallel for collapse(2) schedule(static) num_threads(ctx->num_threads)
+        for (int64_t b = 0; b < B * num_windows; b++) {
+            for (int64_t h = 0; h < num_heads; h++) {
+                for (int64_t n = 0; n < N; n++) {
+                    int64_t src_base = (b * N + n) * C + h * head_dim;
+                    int64_t dst_base = ((b * num_heads + h) * N + n) * head_dim;
+                    for (int64_t d = 0; d < head_dim; d++) {
+                        dst_data[dst_base + d] = proj_tmp[src_base + d] + b_ptr[h * head_dim + d];
+                    }
                 }
             }
         }
-    } else {
-        // 小矩阵：单线程调用 sgemm_，避免多线程开销
-        fengwu_printf(" [INFO] Using single-thread sgemm_ (M*N*K=%ld <= %lld)\n",
-               qkv_mnk, SGEMM_PARALLEL_THRESHOLD);
-        char transa = 'T';
-        char transb = 'N';
-        sgemm_(&transa, &transb, &N_qkv_i, &M_i, &K_i,
-               &alpha_val, qkv_w_data, &K_i,
-               x_data, &K_i,
-               &beta_val, qkv_data, &N_qkv_i);
     }
-    
-    // 计算并打印调用时间
-    double sgemm_end = omp_get_wtime();
-    double sgemm_elapsed = sgemm_end - sgemm_start;
-    fengwu_printf("  [TIMING] sgemm_ call time: %.6f seconds (%.3f ms)\n", sgemm_elapsed, sgemm_elapsed * 1000.0);
-    fengwu_printf("  [TIMING] Performance: %.2f GFLOPS (assuming 2*M*N*K operations)\n", 
-           (2.0 * M * N_qkv * K) / (sgemm_elapsed * 1e9));
-    fflush(stdout);
+    }
 #else
-    // SW平台：保留原始实现（需要转置权重）
-    // 创建转置后的权重
-    Tensor* qkv_weight_T = tensor_create((int64_t[]){C, 3 * C}, 2, DTYPE_FP32, ctx->numa_node);
-    const float* w_src = (const float*)qkv_weight->data;
-    float* w_dst = (float*)qkv_weight_T->data;
-    
-    // 转置: W[i, j] -> W_T[j, i]
-    // 使用 schedule(static) 确保负载均衡
-    #pragma omp parallel for collapse(2) schedule(static) num_threads(ctx->num_threads)
-    for (int64_t i = 0; i < 3 * C; i++) {
-        for (int64_t j = 0; j < C; j++) {
-            w_dst[j * (3 * C) + i] = w_src[i * C + j];
+    // SW平台：使用 op_matmul + 转置权重
+    {
+    for (int qkv_idx = 0; qkv_idx < 3; qkv_idx++) {
+        const float* w_ptr = w_ptrs[qkv_idx];
+        const float* b_ptr = b_ptrs[qkv_idx];
+        float* dst_data = out_ptrs[qkv_idx];
+        
+        // 转置权重: W[C, C] -> W_T[C, C]
+        float* w_T = (float*)fengwu_malloc(C * C * sizeof(float));
+        #pragma omp parallel for collapse(2) schedule(static) num_threads(ctx->num_threads)
+        for (int64_t i = 0; i < C; i++) {
+            for (int64_t j = 0; j < C; j++) {
+                w_T[j * C + i] = w_ptr[i * C + j];
+            }
+        }
+        
+        int64_t matmul_shape_a[] = {M_total, C};
+        int64_t matmul_shape_b[] = {C, C};
+        int64_t matmul_shape_c[] = {M_total, C};
+        
+        Tensor temp_a = {(void*)x_reshaped.data, matmul_shape_a, NULL, 2, DTYPE_FP32, M_total * C, -1, 0};
+        Tensor temp_b = {w_T, matmul_shape_b, NULL, 2, DTYPE_FP32, C * C, -1, 0};
+        Tensor temp_c = {proj_tmp, matmul_shape_c, NULL, 2, DTYPE_FP32, M_total * C, -1, 0};
+        
+        op_matmul(&temp_a, &temp_b, &temp_c, ctx);
+        fengwu_free(w_T);
+        
+        // 融合 bias + transpose
+        #pragma omp parallel for collapse(2) schedule(static) num_threads(ctx->num_threads)
+        for (int64_t b = 0; b < B * num_windows; b++) {
+            for (int64_t h = 0; h < num_heads; h++) {
+                for (int64_t n = 0; n < N; n++) {
+                    int64_t src_base = (b * N + n) * C + h * head_dim;
+                    int64_t dst_base = ((b * num_heads + h) * N + n) * head_dim;
+                    for (int64_t d = 0; d < head_dim; d++) {
+                        dst_data[dst_base + d] = proj_tmp[src_base + d] + b_ptr[h * head_dim + d];
+                    }
+                }
+            }
         }
     }
-    
-    int64_t matmul_shape_a[] = {B * num_windows * N, C};
-    int64_t matmul_shape_b[] = {C, 3 * C};
-    int64_t matmul_shape_c[] = {B * num_windows * N, 3 * C};
-    
-    Tensor temp_a = {x_reshaped.data, matmul_shape_a, NULL, 2, DTYPE_FP32, B * num_windows * N * C, -1, 0};
-    Tensor temp_b = {qkv_weight_T->data, matmul_shape_b, NULL, 2, DTYPE_FP32, C * 3 * C, -1, 0};
-    Tensor temp_c = {qkv->data, matmul_shape_c, NULL, 2, DTYPE_FP32, B * num_windows * N * 3 * C, -1, 0};
-    
-    op_matmul(&temp_a, &temp_b, &temp_c, ctx);
-    
-    // 释放转置后的权重
-    tensor_destroy(qkv_weight_T);
-#endif
-    
-    // 加bias
-    // 使用double累加提高精度，减少累计误差
-    const float* bias_data = (const float*)qkv_bias->data;
-#if !(USE_CBLAS_FOR_WINDOW_ATTENTION && defined(MTO1))
-    // SW平台：qkv_data 在 else 分支中未定义，需要在这里定义
-    float* qkv_data = (float*)qkv->data;
-#else
-    // 920F/X86平台：qkv_data 已在上面定义
-#endif
-    #pragma omp parallel for schedule(static) num_threads(ctx->num_threads)
-    for (int64_t i = 0; i < B * num_windows * N; i++) {
-        for (int64_t c = 0; c < 3 * C; c++) {
-            double val = (double)qkv_data[i * 3 * C + c] + (double)bias_data[c];
-            qkv_data[i * 3 * C + c] = (float)val;
-        }
     }
+#endif
+    
+    fengwu_free(proj_tmp);
+    proj_tmp = NULL;
     TIMING_END("op_window_attention::qkv_projection");
-    
-    // 5. Reshape和permute: [nW*B, N, 3*C] -> 分离Q, K, V
-    TIMING_START("op_window_attention::qkv_split");
-    // 分离Q, K, V: [nW*B, num_heads, N, head_dim]
-    Tensor* q = tensor_create((int64_t[]){B * num_windows, num_heads, N, head_dim}, 4, DTYPE_FP32, ctx->numa_node);
-    Tensor* k = tensor_create((int64_t[]){B * num_windows, num_heads, N, head_dim}, 4, DTYPE_FP32, ctx->numa_node);
-    Tensor* v = tensor_create((int64_t[]){B * num_windows, num_heads, N, head_dim}, 4, DTYPE_FP32, ctx->numa_node);
-    
-    float* q_data = (float*)q->data;
-    float* k_data = (float*)k->data;
-    float* v_data = (float*)v->data;
-    
-    // 优化的分离方式：直接从qkv_data中提取
-    // 优化：改变循环顺序，提高cache命中率，使用循环展开
-    // 使用 schedule(static) 确保负载均衡
-    #pragma omp parallel for collapse(2) schedule(static) num_threads(ctx->num_threads)
-    for (int64_t b = 0; b < B * num_windows; b++) {
-        for (int64_t h = 0; h < num_heads; h++) {
-            int64_t q_base = ((b * num_heads + h) * N) * head_dim;
-            int64_t k_base = q_base;
-            int64_t v_base = q_base;
-            int64_t qkv_base_offset = h * head_dim;
-            
-            for (int64_t n = 0; n < N; n++) {
-                int64_t qkv_src_base = (b * N + n) * 3 * C + qkv_base_offset;
-                int64_t q_dst_base = q_base + n * head_dim;
-                int64_t k_dst_base = k_base + n * head_dim;
-                int64_t v_dst_base = v_base + n * head_dim;
-                
-                // 循环展开（4路），提高性能
-                int64_t d = 0;
-                for (; d + 3 < head_dim; d += 4) {
-                    q_data[q_dst_base + d] = qkv_data[qkv_src_base + d];
-                    k_data[k_dst_base + d] = qkv_data[qkv_src_base + C + d];
-                    v_data[v_dst_base + d] = qkv_data[qkv_src_base + 2 * C + d];
-                    
-                    q_data[q_dst_base + d + 1] = qkv_data[qkv_src_base + d + 1];
-                    k_data[k_dst_base + d + 1] = qkv_data[qkv_src_base + C + d + 1];
-                    v_data[v_dst_base + d + 1] = qkv_data[qkv_src_base + 2 * C + d + 1];
-                    
-                    q_data[q_dst_base + d + 2] = qkv_data[qkv_src_base + d + 2];
-                    k_data[k_dst_base + d + 2] = qkv_data[qkv_src_base + C + d + 2];
-                    v_data[v_dst_base + d + 2] = qkv_data[qkv_src_base + 2 * C + d + 2];
-                    
-                    q_data[q_dst_base + d + 3] = qkv_data[qkv_src_base + d + 3];
-                    k_data[k_dst_base + d + 3] = qkv_data[qkv_src_base + C + d + 3];
-                    v_data[v_dst_base + d + 3] = qkv_data[qkv_src_base + 2 * C + d + 3];
-                }
-                // 处理剩余元素
-                for (; d < head_dim; d++) {
-                    q_data[q_dst_base + d] = qkv_data[qkv_src_base + d];
-                    k_data[k_dst_base + d] = qkv_data[qkv_src_base + C + d];
-                    v_data[v_dst_base + d] = qkv_data[qkv_src_base + 2 * C + d];
-                }
-            }
-        }
-    }
-    TIMING_END("op_window_attention::qkv_split");
-    
-    // P1优化：qkv在Q/K/V分离完成后不再需要，提前释放
-    tensor_destroy(qkv);
-    qkv = NULL;
     
     // P1优化：x_windows在QKV projection完成后不再需要，提前释放
     tensor_destroy(x_windows);
@@ -618,7 +524,10 @@ void op_window_attention(const Tensor* input, const Tensor* qkv_weight, const Te
     // 关键修复：根据配置选择位置编码方式
     if (config->use_rope) {
         // 使用RoPE位置编码 (1440x721模式)
-        op_rope_2d_window(q, k, window_size_h, window_size_w, ctx);
+        op_rope_2d_window(q, k, window_size_h, window_size_w, ctx,
+                          config->rope_sin1, config->rope_cos1,
+                          config->rope_sin2, config->rope_cos2,
+                          config->rope_dim1_size, config->rope_dim2_size);
         
         // Q已经在RoPE中缩放过了吗？不，Python中是先RoPE再scale
         // 所以这里需要缩放Q
@@ -760,7 +669,6 @@ void op_window_attention(const Tensor* input, const Tensor* qkv_weight, const Te
     }
     }
 #endif
-    TIMING_END("op_window_attention::qk_matmul");
     TIMING_END("op_window_attention::qk_matmul");
 
     // --- 6.5. relative position bias for head cur_h ---
@@ -1034,10 +942,7 @@ void op_window_attention(const Tensor* input, const Tensor* qkv_weight, const Te
     #pragma omp parallel for schedule(static) num_threads(ctx->num_threads)
     for (int64_t i = 0; i < B * num_windows * N; i++) {
         for (int64_t c = 0; c < C; c++) {
-            if ((i * C + c) < B * num_windows * N * C && c < C) {
-                double val = (double)proj_out_data[i * C + c] + (double)proj_bias_data[c];
-                proj_out_data[i * C + c] = (float)val;
-            }
+            proj_out_data[i * C + c] += proj_bias_data[c];
         }
     }
     TIMING_END("op_window_attention::projection");
@@ -1050,85 +955,78 @@ void op_window_attention(const Tensor* input, const Tensor* qkv_weight, const Te
     Tensor* merged = tensor_create(padded_input->shape, padded_input->ndim, DTYPE_FP32, ctx->numa_node);
     op_window_reverse(&proj_windows, merged, window_size_h, window_size_w, pH, pW);
     
-    // 13. Reverse cyclic shift
+    // 13. Reverse cyclic shift + 14. Crop（融合优化）
     TIMING_START("op_window_attention::reverse_cyclic_shift");
-    Tensor* unshifted = NULL;
-    if (config->shift_size[0] > 0) {
-        unshifted = tensor_create(padded_input->shape, padded_input->ndim, DTYPE_FP32, ctx->numa_node);
-        // 反向shift：Python中使用正数shift，所以这里也传入正数
-        op_cyclic_shift(merged, unshifted, config->shift_size[0], config->shift_size[1]);
-        tensor_destroy(merged);
-    } else {
-        unshifted = merged;
-    }
-    TIMING_END("op_window_attention::reverse_cyclic_shift");
-    TIMING_END("op_window_attention::window_reverse");
     
-    // 14. 如果进行了填充，则裁剪回原始尺寸
-    TIMING_START("op_window_attention::crop");
-    if (pad_h > 0 || pad_w > 0) {
-        // 将未填充部分的数据复制到最终输出
-        float* final_data = (float*)unshifted->data;
+    if (config->shift_size[0] > 0 && (pad_h > 0 || pad_w > 0)) {
+        // 融合：reverse_cyclic_shift + crop 一步完成，直接写入 output
+        // 避免分配 unshifted 中间 tensor
+        const float* merged_data = (const float*)merged->data;
         float* output_data = (float*)output->data;
+        int32_t shift_h = config->shift_size[0];
+        int32_t shift_w = config->shift_size[1];
         
-        // 使用 schedule(static) 确保负载均衡
         #pragma omp parallel for collapse(3) schedule(static) num_threads(ctx->num_threads)
         for (int64_t b = 0; b < B; b++) {
             for (int64_t h = 0; h < H; h++) {
                 for (int64_t w = 0; w < W; w++) {
-                    for (int64_t c = 0; c < C; c++) {
-                        int64_t out_idx = ((b * H + h) * W + w) * C + c;
-                        int64_t padded_idx = ((b * pH + h) * pW + w) * C + c;
-                        
-                        if (out_idx < output->size && padded_idx < unshifted->size) {
-                            output_data[out_idx] = final_data[padded_idx];
-                        }
-                    }
+                    // reverse shift: src = (h - shift_h + pH) % pH
+                    int64_t src_h = (h - shift_h + pH) % pH;
+                    int64_t src_w = (w - shift_w + pW) % pW;
+                    
+                    int64_t src_idx = ((b * pH + src_h) * pW + src_w) * C;
+                    int64_t dst_idx = ((b * H + h) * W + w) * C;
+                    
+                    memcpy(&output_data[dst_idx], &merged_data[src_idx], C * sizeof(float));
                 }
             }
         }
-        
-        tensor_destroy(unshifted);
+        tensor_destroy(merged);
         tensor_destroy(padded_input);
-    } else {
-        // 没有填充，直接复制数据，但要确保输出张量足够大
-        if (output->size >= unshifted->size) {
-            memcpy(output->data, unshifted->data, unshifted->size * sizeof(float));
-        } else {
-            fengwu_eprintf( "Error: Output tensor is smaller than required\n");
-        }
+        
+    } else if (config->shift_size[0] > 0) {
+        // 只需要 reverse shift，无 padding
+        Tensor* unshifted = tensor_create(padded_input->shape, padded_input->ndim, DTYPE_FP32, ctx->numa_node);
+        op_cyclic_shift(merged, unshifted, config->shift_size[0], config->shift_size[1]);
+        tensor_destroy(merged);
+        memcpy(output->data, unshifted->data, unshifted->size * sizeof(float));
         tensor_destroy(unshifted);
+        
+    } else if (pad_h > 0 || pad_w > 0) {
+        // 只需要 crop，无 shift
+        float* final_data = (float*)merged->data;
+        float* output_data = (float*)output->data;
+        
+        if (pad_w == 0) {
+            #pragma omp parallel for schedule(static) num_threads(ctx->num_threads)
+            for (int64_t b = 0; b < B; b++) {
+                float* out_batch = output_data + b * H * W * C;
+                float* src_batch = final_data + b * pH * pW * C;
+                memcpy(out_batch, src_batch, H * W * C * sizeof(float));
+            }
+        } else {
+            #pragma omp parallel for collapse(2) schedule(static) num_threads(ctx->num_threads)
+            for (int64_t b = 0; b < B; b++) {
+                for (int64_t h = 0; h < H; h++) {
+                    float* out_row = output_data + (b * H + h) * W * C;
+                    float* src_row = final_data + (b * pH + h) * pW * C;
+                    memcpy(out_row, src_row, W * C * sizeof(float));
+                }
+            }
+        }
+        tensor_destroy(merged);
+        tensor_destroy(padded_input);
+        
+    } else {
+        // 无 shift 无 padding，直接复制
+        memcpy(output->data, merged->data, merged->size * sizeof(float));
+        tensor_destroy(merged);
     }
-    TIMING_END("op_window_attention::crop");
+    TIMING_END("op_window_attention::reverse_cyclic_shift");
     
-    // 清理（qkv, x_windows, shifted_x, q, k, v, attn 已在上面提前释放）
+    // 清理（x_windows, shifted_x, q, k, v, attn 已在上面提前释放）
     tensor_destroy(attn_out);
     tensor_destroy(attn_reshaped);
     tensor_destroy(proj_out);
-    return;
-
-cleanup_and_return:
-    // 错误清理路径
-    fengwu_eprintf( "ERROR: Cleaning up after error in window_attention\n");
-    fflush(stderr);
-    
-    // 清理已分配的资源（需要检查是否已分配，部分可能已提前释放）
-    if (shifted_x && shifted_x != padded_input) tensor_destroy(shifted_x);
-    if (x_windows) tensor_destroy(x_windows);
-    if (qkv) tensor_destroy(qkv);
-    if (q) tensor_destroy(q);
-    if (k) tensor_destroy(k);
-    if (v) tensor_destroy(v);
-    if (attn_1h) tensor_destroy(attn_1h);
-    if (rel_bias_all) fengwu_free(rel_bias_all);
-    if (attn_out) tensor_destroy(attn_out);
-    if (attn_reshaped) tensor_destroy(attn_reshaped);
-    if (proj_out) tensor_destroy(proj_out);
-    if (pad_h > 0 || pad_w > 0) {
-        if (padded_input) tensor_destroy(padded_input);
-    }
-    
-    // 填充输出为零
-    memset(output->data, 0, output->size * sizeof(float));
     TIMING_FUNC_END();
 }

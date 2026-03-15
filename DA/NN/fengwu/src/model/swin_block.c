@@ -93,8 +93,7 @@ void swin_block_forward(const WindowAttnBlock* block, const Tensor* input, Tenso
     
     #pragma omp parallel for num_threads(ctx->num_threads)
     for (int64_t i = 0; i < input->size; i++) {
-        double val = (double)input_data[i] + (double)attn_data[i];
-        attn_data[i] = (float)val;  // in-place写回attn_out
+        attn_data[i] += input_data[i];
     }
     TIMING_END("swin_block_forward::residual1");
     
@@ -131,8 +130,7 @@ void swin_block_forward(const WindowAttnBlock* block, const Tensor* input, Tenso
     float* output_data = (float*)output->data;
     #pragma omp parallel for num_threads(ctx->num_threads)
     for (int64_t i = 0; i < output->size; i++) {
-        double val = (double)output_data[i] + (double)residual1_data[i];
-        output_data[i] = (float)val;
+        output_data[i] += residual1_data[i];
     }
     TIMING_END("swin_block_forward::residual2");
     
@@ -150,10 +148,10 @@ void mlp_forward(const MLP* mlp, const Tensor* input, Tensor* output, OpContext*
     // GELU
     // fc2: hidden_features -> C
     
-    if (!mlp->fc1_weight || !mlp->fc1_bias || (!mlp->fc2_weight && !mlp->fc2_weight_T) || !mlp->fc2_bias) {
+    if ((!mlp->fc1_weight && !mlp->fc1_weight_T) || !mlp->fc1_bias || (!mlp->fc2_weight && !mlp->fc2_weight_T) || !mlp->fc2_bias) {
         fengwu_eprintf( "ERROR: MLP weights are NULL!\n");
-        fengwu_eprintf( "  fc1_weight: %p, fc1_bias: %p, fc2_weight: %p, fc2_weight_T: %p, fc2_bias: %p\n",
-                (void*)mlp->fc1_weight, (void*)mlp->fc1_bias,
+        fengwu_eprintf( "  fc1_weight: %p, fc1_weight_T: %p, fc1_bias: %p, fc2_weight: %p, fc2_weight_T: %p, fc2_bias: %p\n",
+                (void*)mlp->fc1_weight, (void*)mlp->fc1_weight_T, (void*)mlp->fc1_bias,
                 (void*)mlp->fc2_weight, (void*)mlp->fc2_weight_T, (void*)mlp->fc2_bias);
         fflush(stderr);
         // 填充输出为零并返回
@@ -176,7 +174,7 @@ void mlp_forward(const MLP* mlp, const Tensor* input, Tensor* output, OpContext*
     
     Tensor* hidden = tensor_create(hidden_shape, input->ndim, DTYPE_FP32, ctx->numa_node);
     TIMING_START("mlp_forward::op_linear_gelu");
-    op_linear_gelu(input, mlp->fc1_weight, mlp->fc1_bias, hidden, ctx);
+    op_linear_gelu(input, mlp->fc1_weight, mlp->fc1_bias, mlp->fc1_weight_T, hidden, ctx);
     TIMING_END("mlp_forward::op_linear_gelu");
     
     // fc2
@@ -227,8 +225,7 @@ void mlp_forward(const MLP* mlp, const Tensor* input, Tensor* output, OpContext*
     #pragma omp parallel for num_threads(ctx->num_threads)
     for (int64_t i = 0; i < batch_size * spatial_size; i++) {
         for (int64_t c = 0; c < in_features; c++) {
-            double val = (double)out_data[i * in_features + c] + (double)bias_data[c];
-            out_data[i * in_features + c] = (float)val;
+            out_data[i * in_features + c] += bias_data[c];
         }
     }
     

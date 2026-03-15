@@ -3,34 +3,43 @@ module fengwu_fortran
   use, intrinsic :: iso_c_binding
   implicit none
 
-  ! BIND(C) 直接对应 fengwu_api.h 中的 C 接口
+  ! BIND(C) 对应 fengwu_api.h；interface 内用 import 使 iso_c_binding 类型对编译器可见
   interface
-    integer(c_int) function fengwu_init(config_file, checkpoint_path, mean_file, std_file) bind(c, name="fengwu_init")
-      use iso_c_binding
+    function fengwu_init(config_file, checkpoint_path, mean_file, std_file) bind(c, name="fengwu_init")
+      import :: c_int, c_char
+      integer(c_int) :: fengwu_init
       character(kind=c_char), intent(in) :: config_file(*), checkpoint_path(*), mean_file(*), std_file(*)
     end function fengwu_init
 
-    integer(c_int) function fengwu_run(input_data, output_buffer, batch_size, in_channels, height, width) bind(c, name="fengwu_run_ptrs")
-      use iso_c_binding
+    function fengwu_run(input_data, output_buffer, batch_size, in_channels, height, width) &
+        bind(c, name="fengwu_run_ptrs")
+      import :: c_int, c_ptr
+      integer(c_int) :: fengwu_run
       type(c_ptr), value :: input_data
       type(c_ptr), value :: output_buffer
       integer(c_int), value :: batch_size, in_channels, height, width
     end function fengwu_run
 
-    integer(c_int) function fengwu_apply_input_normalization(data, in_channels, height, width) bind(c, name="fengwu_apply_input_normalization")
-      use iso_c_binding
+    function fengwu_apply_input_normalization(data, in_channels, height, width) &
+        bind(c, name="fengwu_apply_input_normalization")
+      import :: c_int, c_ptr
+      integer(c_int) :: fengwu_apply_input_normalization
       type(c_ptr), value :: data
       integer(c_int), value :: in_channels, height, width
     end function fengwu_apply_input_normalization
 
-    integer(c_int) function fengwu_apply_output_denormalization(data, out_channels, height, width) bind(c, name="fengwu_apply_output_denormalization")
-      use iso_c_binding
+    function fengwu_apply_output_denormalization(data, out_channels, height, width) &
+        bind(c, name="fengwu_apply_output_denormalization")
+      import :: c_int, c_ptr
+      integer(c_int) :: fengwu_apply_output_denormalization
       type(c_ptr), value :: data
       integer(c_int), value :: out_channels, height, width
     end function fengwu_apply_output_denormalization
 
-    integer(c_int) function fengwu_get_model_info(in_channels, out_channels, height, width) bind(c, name="fengwu_get_model_info")
-      use iso_c_binding
+    function fengwu_get_model_info(in_channels, out_channels, height, width) &
+        bind(c, name="fengwu_get_model_info")
+      import :: c_int
+      integer(c_int) :: fengwu_get_model_info
       integer(c_int), intent(out) :: in_channels, out_channels, height, width
     end function fengwu_get_model_info
 

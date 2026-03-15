@@ -9,6 +9,7 @@
 
 #if defined(ARCH_920F)
 // ===================== ARM 920F：SVE 向量化实现 =====================
+#pragma message("[layernorm] backend: SVE vectorized")
 #include <arm_sve.h>
 #include <omp.h>
 
@@ -88,6 +89,7 @@ void op_layer_norm(const Tensor* input, const Tensor* gamma, const Tensor* beta,
 
 #elif defined(ARCH_X86)
 // ===================== x86：Intel oneDNN LayerNorm 实现 =====================
+#pragma message("[layernorm] backend: oneDNN (x86)")
 #include <dnnl.h>
 #include <omp.h>
 
@@ -268,6 +270,7 @@ cleanup_mem:
 
 #elif defined(USE_SWDNN)
 // ===================== SW平台：手动实现（swdnn没有LayerNorm API） =====================
+#pragma message("[layernorm] backend: scalar (SW)")
 #include <omp.h>
 
 // LayerNorm实现 (手动实现，swdnn没有LayerNorm API)
@@ -431,17 +434,8 @@ void op_layernorm_linear(const Tensor* input, const Tensor* gamma, const Tensor*
         
         #pragma omp parallel for num_threads(ctx->num_threads)
         for (int64_t i = 0; i < B * L; i++) {
-            // 循环展开（4路）
-            int64_t c = 0;
-            for (; c + 3 < C_out; c += 4) {
-                out_data[i * C_out + c] = (float)((double)out_data[i * C_out + c] + (double)bias_data[c]);
-                out_data[i * C_out + c + 1] = (float)((double)out_data[i * C_out + c + 1] + (double)bias_data[c + 1]);
-                out_data[i * C_out + c + 2] = (float)((double)out_data[i * C_out + c + 2] + (double)bias_data[c + 2]);
-                out_data[i * C_out + c + 3] = (float)((double)out_data[i * C_out + c + 3] + (double)bias_data[c + 3]);
-            }
-            // 处理剩余元素
-            for (; c < C_out; c++) {
-                out_data[i * C_out + c] = (float)((double)out_data[i * C_out + c] + (double)bias_data[c]);
+            for (int64_t c = 0; c < C_out; c++) {
+                out_data[i * C_out + c] += bias_data[c];
             }
         }
     }

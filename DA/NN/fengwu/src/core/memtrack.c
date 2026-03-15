@@ -206,7 +206,7 @@ void memtrack_print_report(void) {
             fmt_bytes(s->peak_during, buf1, sizeof(buf1));
 
             int64_t net_delta = (int64_t)s->alloc_bytes - (int64_t)s->free_bytes;
-            char delta_buf[64];
+            char delta_buf[80];
             if (net_delta >= 0) {
                 fmt_bytes((size_t)net_delta, buf2, sizeof(buf2));
                 snprintf(delta_buf, sizeof(delta_buf), "+%s", buf2);

@@ -59,9 +59,8 @@ int save_tensor_to_file(const Tensor* tensor, const char* filename) {
     return 0;
 }
 
-#if defined(USE_ONEDNN)
-// ===================== 920F平台：使用NUMA =====================
-#include <numa.h>
+#if defined(USE_ONEDNN) || defined(ARCH_920F) || defined(ARCH_X86)
+// ===================== 920F/X86平台 =====================
 
 Tensor* tensor_create(int64_t* shape, int32_t ndim, DataType dtype, int32_t numa_node) {
     Tensor* tensor = (Tensor*)fengwu_malloc(sizeof(Tensor));
@@ -228,5 +227,5 @@ void tensor_destroy(Tensor* tensor) {
 }
 
 #else
-#error "No tensor implementation selected. Please define USE_ONEDNN or USE_SWDNN"
+#error "No tensor implementation selected. Please define USE_ONEDNN, USE_SWDNN, ARCH_920F, or ARCH_X86"
 #endif

@@ -65,6 +65,16 @@ typedef struct {
     const Tensor* relative_position_index;       // 相对位置索引 (Swin模式)
     const Tensor* attn_mask;  // [num_windows, N, N] - attention mask for shifted windows
     int32_t use_rope;        // 0: 使用relative position bias (Swin), 1: 使用RoPE
+
+    // 预计算的RoPE sin/cos表 (use_rope=1时使用)
+    // 在模型初始化时由 model_precompute_rope_tables() 填充
+    // shape: [window_h * window_w, dim_size]，float精度
+    float* rope_sin1;        // [N, dim1_size]
+    float* rope_cos1;        // [N, dim1_size]
+    float* rope_sin2;        // [N, dim2_size]
+    float* rope_cos2;        // [N, dim2_size]
+    int32_t rope_dim1_size;  // head_dim / 4
+    int32_t rope_dim2_size;  // head_dim / 4 (或 head_dim/2 - dim1_size)
 } WindowAttnConfig;
 
 void op_window_attention(const Tensor* input, const Tensor* qkv_weight, const Tensor* qkv_bias,
@@ -78,7 +88,11 @@ void op_rope_2d(Tensor* q, Tensor* k, int32_t dim, OpContext* ctx);
 // 输入: q/k shape [B*num_windows, num_heads, N, head_dim]
 // 需要先reshape到[B*num_windows*num_heads, window_h, window_w, head_dim]应用RoPE
 // 然后reshape回[B*num_windows, num_heads, N, head_dim]
-void op_rope_2d_window(Tensor* q, Tensor* k, int32_t window_h, int32_t window_w, OpContext* ctx);
+// 预计算表参数: 如果 pre_sin1 != NULL，使用预计算的 float 表；否则动态计算
+void op_rope_2d_window(Tensor* q, Tensor* k, int32_t window_h, int32_t window_w, OpContext* ctx,
+                       const float* pre_sin1, const float* pre_cos1,
+                       const float* pre_sin2, const float* pre_cos2,
+                       int32_t dim1_size_hint, int32_t dim2_size_hint);
 
 // ==================== 窗口操作 ====================
 
@@ -94,8 +108,10 @@ void op_layernorm_linear(const Tensor* input, const Tensor* gamma, const Tensor*
                          Tensor* output, float eps, OpContext* ctx);
 
 // Linear + GELU (融合)
+// weight: [C_out, C_in] (PyTorch格式), weight_T: [C_in, C_out] (预转置，可选)
+// 如果 weight_T 非 NULL，直接使用预转置权重，跳过动态转置
 void op_linear_gelu(const Tensor* input, const Tensor* weight, const Tensor* bias,
-                    Tensor* output, OpContext* ctx);
+                    const Tensor* weight_T, Tensor* output, OpContext* ctx);
 
 // QKV投影 (融合三个Linear)
 void op_qkv_projection(const Tensor* input, const Tensor* weight, const Tensor* bias,

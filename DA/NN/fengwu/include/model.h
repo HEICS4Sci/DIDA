@@ -19,6 +19,7 @@ typedef struct {
 typedef struct {
     Tensor* fc1_weight;
     Tensor* fc1_bias;
+    Tensor* fc1_weight_T;    // 预转置的fc1权重 [in_features, hidden_features]，避免推理时重复转置
     Tensor* fc2_weight;
     Tensor* fc2_bias;
     Tensor* fc2_weight_T;    // 预转置的fc2权重 [hidden_features, in_features]，避免推理时重复转置
@@ -208,5 +209,8 @@ void decoder_forward(const DecoderNet* decoder, const Tensor* input, Tensor*** s
 
 // 预转置所有MLP的fc2权重，在模型加载后调用一次
 void model_pretranspose_mlp_weights(FengWuModel* model);
+
+// 预计算所有WindowAttnBlock的RoPE sin/cos表，在模型加载后调用一次
+void model_precompute_rope_tables(FengWuModel* model);
 
 #endif // FENGWU_MODEL_H
