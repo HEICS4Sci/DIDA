@@ -348,6 +348,8 @@ add_subdirectory(LIB/fortran-datetime/)
 add_subdirectory(LIB/fiona/)
 add_subdirectory(LIB/unit-test/)
 add_subdirectory(ATM)
+add_subdirectory(LIB/GTC)
+include_directories(${CMAKE_BINARY_DIR}/LIB/GTC)
 add_subdirectory(DA/utils)
 
 ####################################################################################

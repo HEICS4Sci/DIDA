@@ -28,8 +28,8 @@ contains
     read (10, nml=namelist_total)
     close (10)
 
-    if (trim(comm_middleware) /= 'gt' .and. trim(comm_middleware) /= 'mct') then
-      call log_error_root("comm_middleware must be 'gt' or 'mct', got: '"//trim(comm_middleware)//"'")
+    if (trim(comm_middleware) /= 'gt' .and. trim(comm_middleware) /= 'mct' .and. trim(comm_middleware) /= 'gtc') then
+      call log_error_root("comm_middleware must be 'gt', 'gtc', or 'mct', got: '"//trim(comm_middleware)//"'")
       call MPI_Abort(MPI_COMM_WORLD, 1, ierr)
     end if
 

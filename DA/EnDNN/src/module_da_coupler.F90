@@ -43,12 +43,14 @@ module da_coupler
   use var_info_mod
   use flogger
   use grid_transfer  ! grid_transfer 模块提供 gt_* 类型和子程序
+  use gtc             ! GTC (C++ grid transfer)
+  use iso_c_binding
   use check_nan_mod
   use, intrinsic :: ieee_arithmetic
 
   implicit none
 
-  ! ==================== 共用 (MCT / GT 均用) ====================
+  ! ==================== 共用 (MCT / GT / GTC 均用) ====================
   integer :: myid, nc_memst, nc_memed, nc_sec, nc_res, nc_mem
 
   ! ==================== MCT 专用 (comm_middleware == 'mct') ====================
@@ -69,6 +71,14 @@ module da_coupler
   type(gt_transfer_t), save        :: gt_nn2da_naive, gt_nn2da_2stage, gt_io_da2nn
   yb_type, allocatable             :: gt_send_data(:,:,:,:), gt_recv_data_reverse_2stage(:,:,:,:)
   yb_type, allocatable             :: gt_io_send(:,:,:,:), gt_io_recv(:,:,:,:)
+
+  ! ==================== GTC 专用 (comm_middleware == 'gtc') ====================
+  type(c_ptr), save :: c_grid_ptr     = c_null_ptr
+  type(c_ptr), save :: c_grid_io_ptr  = c_null_ptr
+  type(c_ptr), save :: c_da2nn_ptr    = c_null_ptr
+  type(c_ptr), save :: c_nn2da_ptr    = c_null_ptr
+  type(c_ptr), save :: c_io_da2nn_ptr = c_null_ptr
+  yb_type, allocatable :: c_io_send(:,:,:,:)
 
 contains
 
@@ -283,6 +293,21 @@ subroutine init_da_coupler(MPI_DA_GROUP)
                            1, num_lon, 1, num_lat, nc_memst, nc_memed, n_max)
       call gt_io_da2nn%init(gt_grid_io, GT_MODE_NAIVE, DA_Color, NN_Color)
       call log_notice("grid_transfer: DA IO grid initialized, num_peers="//to_str(gt_grid_io%num_peers))
+    else if (trim(comm_middleware) == 'gtc') then
+      call log_notice("comm_middleware: DA coupler using GTC (C++)")
+      c_grid_ptr = gtc_grid_create(MPI_COMM_WORLD, DA_Color, NN_Color, &
+                                   xst, xed, yst, yed, 1, n_max, 1, svr_ensemble)
+      c_da2nn_ptr = gtc_trans_create(c_grid_ptr, "2stage", DA_Color, NN_Color)
+      call gtc_trans_2stage_set_style(c_da2nn_ptr, 2)
+      call gtc_trans_setup(c_da2nn_ptr)
+      c_nn2da_ptr = gtc_trans_create(c_grid_ptr, "2stage", NN_Color, DA_Color)
+      call gtc_trans_2stage_set_style(c_nn2da_ptr, 2)
+      call gtc_trans_setup(c_nn2da_ptr)
+      c_grid_io_ptr = gtc_grid_create(MPI_COMM_WORLD, DA_Color, NN_Color, &
+                                      1, num_lon, 1, num_lat, 1, n_max, nc_memst, nc_memed)
+      c_io_da2nn_ptr = gtc_trans_create(c_grid_io_ptr, "naive", DA_Color, NN_Color)
+      call gtc_trans_setup(c_io_da2nn_ptr)
+      call log_notice("GTC: DA grid and transfers initialized")
     end if
 
   end subroutine
@@ -457,6 +482,14 @@ subroutine init_da_coupler(MPI_DA_GROUP)
       end if
       allocate(gt_send_data(local_nlon, local_nlat, dnn_max, svr_ensemble))
       allocate(gt_recv_data_reverse_2stage(local_nlon, local_nlat, dnn_max, svr_ensemble))
+    else if (trim(comm_middleware) == 'gtc') then
+      if (.not. init_from_nn) then
+        if (nc_mem > 0) then
+          allocate(c_io_send(num_lon, num_lat, dnn_max, nc_mem))
+        else
+          allocate(c_io_send(1, 1, 1, 1))
+        end if
+      end if
     end if
 
     allocate (da_data(svr_ensemble, da_nmax, &
@@ -702,6 +735,33 @@ subroutine init_da_coupler(MPI_DA_GROUP)
               end do
             end do
           end do
+        else if (trim(comm_middleware) == 'gtc') then
+          if (nc_mem > 0) then
+            if (online_perlin_enabled) then
+              debug_int = 0
+              do iz = 1, dnn_max
+                do iy = 1, num_lat
+                  do ix = 1, num_lon
+                    c_io_send(ix, iy, iz, 1) = real(perlin_data(debug_int + 1), kind=kind(c_io_send))
+                    debug_int = debug_int + 1
+                  end do
+                end do
+              end do
+            else
+              do mem_i = 1, nc_mem
+                do iz = 1, dnn_max
+                  do iy = 1, num_lat
+                    do ix = 1, num_lon
+                      c_io_send(ix, iy, iz, mem_i) = real(nc_data(ix, iy, iz, mem_i), kind=kind(c_io_send))
+                    end do
+                  end do
+                end do
+              end do
+            end if
+          end if
+          call gtc_trans_run(c_io_da2nn_ptr, c_io_send, "x:y:z:w")
+          data_from_svr = 0.0
+          call gtc_trans_run(c_nn2da_ptr, data_from_svr, "w:z:y:x")
         end if
       end if
     end subroutine letkf_init_members
@@ -747,6 +807,11 @@ subroutine init_da_coupler(MPI_DA_GROUP)
             end do
           end do
         end do
+      else if (trim(comm_middleware) == 'gtc') then
+        call GPTLstart("letkf_gtc_recv")
+        data_from_svr = 0.0
+        call gtc_trans_run(c_nn2da_ptr, data_from_svr, "w:z:y:x")
+        call GPTLstop("letkf_gtc_recv")
       end if
     end subroutine letkf_recv_from_nn
 
@@ -772,6 +837,10 @@ subroutine init_da_coupler(MPI_DA_GROUP)
                                order=[4, 3, 2, 1])
         call gt_da2nn_2stage%execute(MPI_COMM_WORLD, gt_send_data, gt_tag)
         call GPTLstop("letkf_grid_transfer_send")
+      else if (trim(comm_middleware) == 'gtc') then
+        call GPTLstart("letkf_gtc_send")
+        call gtc_trans_run(c_da2nn_ptr, data_to_svr, "w:z:y:x")
+        call GPTLstop("letkf_gtc_send")
       end if
     end subroutine letkf_send_to_nn
 
@@ -951,7 +1020,7 @@ subroutine init_da_coupler(MPI_DA_GROUP)
           end do
           n_start = n_start + da_var_lev(i)
         end do
-      else if (trim(comm_middleware) == 'gt') then
+      else if (trim(comm_middleware) == 'gt' .or. trim(comm_middleware) == 'gtc') then
         n_start = 0
         do i = 1, da_nvar
           do iz = 1, da_var_lev(i)
@@ -1026,6 +1095,15 @@ subroutine init_da_coupler(MPI_DA_GROUP)
       call gt_nn2da_naive%cleanup()
       call gt_nn2da_2stage%cleanup()
       call gt_grid%cleanup()
+    end if
+
+    if (trim(comm_middleware) == 'gtc') then
+      if (allocated(c_io_send)) deallocate(c_io_send)
+      call gtc_trans_destroy(c_io_da2nn_ptr)
+      call gtc_trans_destroy(c_da2nn_ptr)
+      call gtc_trans_destroy(c_nn2da_ptr)
+      call gtc_grid_destroy(c_grid_io_ptr)
+      call gtc_grid_destroy(c_grid_ptr)
     end if
 
   end subroutine

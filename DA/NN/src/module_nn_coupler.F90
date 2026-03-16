@@ -77,6 +77,9 @@ module nn_coupler
   real(4), allocatable, dimension(:,:,:), target  :: data_in_slice_fp32, data_out_slice_fp32
   yb_type, allocatable, dimension(:,:,:,:)        :: gt_io_recv_data, gt_recv_data_2stage, gt_send_data_reverse
 
+  ! GTC 专用缓冲区（替代 GT 的 gt_io_recv_data + gt_recv_data_2stage + gt_send_data_reverse）
+  yb_type, allocatable, dimension(:,:,:,:) :: c_send_buf
+
 contains
 
   subroutine nn_init(MPI_NN_GROUP)
@@ -157,6 +160,20 @@ contains
       allocate(gt_io_recv_data(local_nlon, local_nlat, dnn_max, local_nmem))
       allocate(gt_recv_data_2stage(local_nlon, local_nlat, dnn_max, local_nmem))
       allocate(gt_send_data_reverse(local_nlon, local_nlat, dnn_max, local_nmem))
+    else if (trim(comm_middleware) == 'gtc') then
+      call log_notice("comm_middleware: NN coupler using GTC (C++)")
+      c_grid_ptr = gtc_grid_create(MPI_COMM_WORLD, NN_Color, DA_Color, &
+                                   lon_st, lon_ed, lat_st, lat_ed, 1, dnn_max, mem_st, mem_ed)
+      c_da2nn_ptr = gtc_trans_create(c_grid_ptr, "2stage", DA_Color, NN_Color)
+      call gtc_trans_2stage_set_style(c_da2nn_ptr, 2)
+      call gtc_trans_setup(c_da2nn_ptr)
+      c_nn2da_ptr = gtc_trans_create(c_grid_ptr, "2stage", NN_Color, DA_Color)
+      call gtc_trans_2stage_set_style(c_nn2da_ptr, 2)
+      call gtc_trans_setup(c_nn2da_ptr)
+      c_io_da2nn_ptr = gtc_trans_create(c_grid_ptr, "naive", DA_Color, NN_Color)
+      call gtc_trans_setup(c_io_da2nn_ptr)
+      allocate(c_send_buf(local_nlon, local_nlat, dnn_max, local_nmem))
+      call log_notice("GTC: NN grid and transfers initialized")
     end if
 
     ! cfengwu 时先 init 并取模型通道数，再按模型 in/out 分配 buffer（out 可为 138）；否则用 dnn_max
@@ -283,6 +300,8 @@ contains
                 idx = (iz - 1)*num_lat*num_lon + (iy - 1)*num_lon + ix
                 if (trim(comm_middleware) == 'gt') then
                   gt_io_recv_data(ix, iy, iz, 1) = real(perlin_out_1d(idx), kind=kind(gt_io_recv_data))
+                else if (trim(comm_middleware) == 'gtc') then
+                  c_send_buf(ix, iy, iz, 1) = real(perlin_out_1d(idx), kind=kind(c_send_buf))
                 else if (trim(comm_middleware) == 'mct') then
                   recvdata_4dview(iz, ix, iy, 1) = real(perlin_out_1d(idx), kind=kind(recvdata_4dview))
                 end if
@@ -317,6 +336,14 @@ contains
                   end do
                 end do
               end do
+            else if (trim(comm_middleware) == 'gtc') then
+              do iz = 1, dnn_max
+                do iy = 1, local_nlat
+                  do ix = 1, local_nlon
+                    c_send_buf(ix, iy, iz, im) = real(temp_data(ix, iy, iz), kind=kind(c_send_buf))
+                  end do
+                end do
+              end do
             else if (trim(comm_middleware) == 'mct') then
               do iz = 1, dnn_max
                 do iy = 1, local_nlat
@@ -334,6 +361,10 @@ contains
         if (trim(comm_middleware) == 'gt') then
           gt_io_recv_data = 0.0
           call gt_io_da2nn%execute(MPI_COMM_WORLD, gt_io_recv_data, 9001)
+          call nn_send_to_letkf(9002, .true.)
+        else if (trim(comm_middleware) == 'gtc') then
+          c_send_buf = 0.0
+          call gtc_trans_run(c_io_da2nn_ptr, c_send_buf, "x:y:z:w")
           call nn_send_to_letkf(9002, .true.)
         end if
       end if
@@ -419,6 +450,11 @@ contains
         call gt_da2nn_2stage%execute(MPI_COMM_WORLD, gt_recv_data_2stage, gt_tag)
         data_in = gt_recv_data_2stage
         call GPTLstop("nn_grid_transfer_recv")
+      else if (trim(comm_middleware) == 'gtc') then
+        call GPTLstart("nn_gtc_recv")
+        data_in = 0.0
+        call gtc_trans_run(c_da2nn_ptr, data_in, "x:y:z:w")
+        call GPTLstop("nn_gtc_recv")
       end if
     end subroutine nn_recv_from_letkf
 
@@ -450,6 +486,15 @@ contains
         end if
         call gt_nn2da_2stage%execute(MPI_COMM_WORLD, gt_send_data_reverse, gt_tag)
         call GPTLstop("nn_grid_transfer_reverse_send")
+      else if (trim(comm_middleware) == 'gtc') then
+        call GPTLstart("nn_gtc_send")
+        if (send_init) then
+          call gtc_trans_run(c_nn2da_ptr, c_send_buf, "x:y:z:w")
+        else
+          c_send_buf(:,:,:,:) = data_out(:,:,1:dnn_max,:)
+          call gtc_trans_run(c_nn2da_ptr, c_send_buf, "x:y:z:w")
+        end if
+        call GPTLstop("nn_gtc_send")
       end if
     end subroutine nn_send_to_letkf
   end subroutine nn_run
@@ -473,6 +518,12 @@ contains
       call gt_nn2da_naive%cleanup()
       call gt_nn2da_2stage%cleanup()
       call gt_grid%cleanup()
+    else if (trim(comm_middleware) == 'gtc') then
+      if (allocated(c_send_buf)) deallocate(c_send_buf)
+      call gtc_trans_destroy(c_io_da2nn_ptr)
+      call gtc_trans_destroy(c_da2nn_ptr)
+      call gtc_trans_destroy(c_nn2da_ptr)
+      call gtc_grid_destroy(c_grid_ptr)
     end if
     if (allocated(data_in)) deallocate(data_in)
     if (allocated(data_out)) deallocate(data_out)
