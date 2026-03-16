@@ -22,7 +22,8 @@ module log_mod
   end interface
 
   integer :: fid=6
-  character*8, mytime, mydate
+  character*8  :: mydate
+  character*10 :: mytime
   integer  :: myrank
   integer :: ierr
   private
@@ -135,15 +136,15 @@ contains
       if (is_redirected) then
 #ifdef LOG_MINFO
         if(atm_groupmember%atm_subgid .eq. (DA_Color + 1)) then
-          write(fid, '("[", A7, "]","[", A17, "]",  A, ":", I0, A)') 'Notice', mydate // "/"//mytime, trim(file), line, &
+          write(fid, '("[", A7, "]","[", A19, "]",  A, ":", I0, A)') 'Notice', mydate // "/"//mytime, trim(file), line, &
               "[M: DA"// "][RANK: " // to_str(atm_groupmember%atm_subrank) // &
               "/" // to_str(atm_groupmember%atm_subsize) //"] "// trim(message)
         else if(atm_groupmember%atm_subgid .eq. (NN_Color + 1)) then
-          write(fid, '("[", A7, "]","[", A17, "]",  A, ":", I0, A)') 'Notice', mydate // "/"//mytime, trim(file), line, &
+          write(fid, '("[", A7, "]","[", A19, "]",  A, ":", I0, A)') 'Notice', mydate // "/"//mytime, trim(file), line, &
               "[M: NN"// "][RANK: " // to_str(atm_groupmember%atm_subrank) // &
               "/" // to_str(atm_groupmember%atm_subsize) //"] "// trim(message)
         else
-          write(fid, '("[", A7, "]","[", A17, "]",  A, ":", I0, A)') 'Notice', mydate // "/"//mytime, trim(file), line, &
+          write(fid, '("[", A7, "]","[", A19, "]",  A, ":", I0, A)') 'Notice', mydate // "/"//mytime, trim(file), line, &
               "[M: ATMGROUP"// " " //to_str(atm_groupmember%atm_subgid) // &
               "/" // to_str(atm_ensemble_group) //")"// "]" // &
               "[RANK: " // to_str(atm_groupmember%atm_subrank) // &
@@ -159,15 +160,15 @@ contains
       if (is_redirected) then
 #ifdef LOG_MINFO
         if(atm_groupmember%atm_subgid .eq. (DA_Color + 1)) then
-          write(fid, '("[", A7, "]","[", A17, "]",  A)') 'Notice', mydate // "/"//mytime,&
+          write(fid, '("[", A7, "]","[", A19, "]",  A)') 'Notice', mydate // "/"//mytime,&
               "[M: DA"// "][RANK: " // to_str(atm_groupmember%atm_subrank) // &
                           "/" // to_str(atm_groupmember%atm_subsize) //"] "// trim(message)
         else if(atm_groupmember%atm_subgid .eq. (NN_Color + 1)) then
-          write(fid, '("[", A7, "]","[", A17, "]",  A)') 'Notice', mydate // "/"//mytime,&
+          write(fid, '("[", A7, "]","[", A19, "]",  A)') 'Notice', mydate // "/"//mytime,&
               "[M: NN"// "][RANK: " // to_str(atm_groupmember%atm_subrank) // &
                           "/" // to_str(atm_groupmember%atm_subsize) //"] "// trim(message)
         else
-          write(fid, '("[", A7, "]","[", A17, "]",  A)') 'Notice', mydate // "/"//mytime, &
+          write(fid, '("[", A7, "]","[", A19, "]",  A)') 'Notice', mydate // "/"//mytime, &
               "[M: ATMGROUP"// " " //to_str(atm_groupmember%atm_subgid) // &
                                           "/" // to_str(atm_ensemble_group) //")"// "]" // &
                           "[RANK: " // to_str(atm_groupmember%atm_subrank) // &
@@ -203,11 +204,11 @@ contains
       if (is_redirected) then
 #ifdef LOG_MINFO
         if(atm_groupmember%atm_subgid .eq. (DA_Color + 1)) then
-          write(fid, '("[", A7, "]","[", A17, "]",  A, ":", I0, A)') 'Warning', mydate // "/"//mytime, trim(file), line, &
+          write(fid, '("[", A7, "]","[", A19, "]",  A, ":", I0, A)') 'Warning', mydate // "/"//mytime, trim(file), line, &
               "[M: DA"// "][RANK: " // to_str(atm_groupmember%atm_subrank) // &
               "/" // to_str(atm_groupmember%atm_subsize) //"] "// trim(message)
         else
-          write(fid, '("[", A7, "]","[", A17, "]",  A, ":", I0, A)') 'Warning', mydate // "/"//mytime, trim(file), line, &
+          write(fid, '("[", A7, "]","[", A19, "]",  A, ":", I0, A)') 'Warning', mydate // "/"//mytime, trim(file), line, &
               "[M: ATMGROUP"// " " //to_str(atm_groupmember%atm_subgid) // &
               "/" // to_str(atm_ensemble_group) //")"// "]" // &
               "[RANK: " // to_str(atm_groupmember%atm_subrank) // &
@@ -223,11 +224,11 @@ contains
       if (is_redirected) then
 #ifdef LOG_MINFO
         if(atm_groupmember%atm_subgid .eq. (DA_Color + 1)) then
-          write(fid, '("[", A7, "]","[", A17, "]",  A)') 'Warning', mydate // "/"//mytime, &
+          write(fid, '("[", A7, "]","[", A19, "]",  A)') 'Warning', mydate // "/"//mytime, &
               "[M: DA"// "][RANK: " // to_str(atm_groupmember%atm_subrank) // &
                           "/" // to_str(atm_groupmember%atm_subsize) //"] "// trim(message)
         else
-          write(fid, '("[", A7, "]","[", A17, "]",  A)') 'Warning', mydate // "/"//mytime, &
+          write(fid, '("[", A7, "]","[", A19, "]",  A)') 'Warning', mydate // "/"//mytime, &
               "[M: ATMGROUP"// " " //to_str(atm_groupmember%atm_subgid) // &
                                           "/" // to_str(atm_ensemble_group) //")"// "]" // &
                           "[RANK: " // to_str(atm_groupmember%atm_subrank) // &
@@ -264,11 +265,11 @@ contains
       if (is_redirected) then
 #ifdef LOG_MINFO
         if(atm_groupmember%atm_subgid .eq. (DA_Color + 1)) then
-          write(fid, '("[", A7, "]","[", A17, "]",  A, ":", I0, A)') 'Error', mydate // "/"//mytime, trim(file), line, &
+          write(fid, '("[", A7, "]","[", A19, "]",  A, ":", I0, A)') 'Error', mydate // "/"//mytime, trim(file), line, &
               "[M: DA"// "][RANK: " // to_str(atm_groupmember%atm_subrank) // &
               "/" // to_str(atm_groupmember%atm_subsize) //"] "// trim(message)
         else
-          write(fid, '("[", A7, "]","[", A17, "]",  A, ":", I0, A)') 'Error', mydate // "/"//mytime, trim(file), line, &
+          write(fid, '("[", A7, "]","[", A19, "]",  A, ":", I0, A)') 'Error', mydate // "/"//mytime, trim(file), line, &
               "[M: ATMGROUP"// " " //to_str(atm_groupmember%atm_subgid) // &
               "/" // to_str(atm_ensemble_group) //")"// "]" // &
               "[RANK: " // to_str(atm_groupmember%atm_subrank) // &
@@ -284,11 +285,11 @@ contains
       if (is_redirected) then
 #ifdef LOG_MINFO
         if(atm_groupmember%atm_subgid .eq. (DA_Color + 1)) then
-          write(fid, '("[", A7, "]","[", A17, "]",  A, ":", I0, A)') 'Error', mydate // "/"//mytime, &
+          write(fid, '("[", A7, "]","[", A19, "]",  A, ":", I0, A)') 'Error', mydate // "/"//mytime, &
               "[M: DA"// "][RANK: " // to_str(atm_groupmember%atm_subrank) // &
               "/" // to_str(atm_groupmember%atm_subsize) //"] "// trim(message)
         else
-          write(fid, '("[", A7, "]","[", A17, "]",  A)') 'Error', mydate // "/"//mytime, &
+          write(fid, '("[", A7, "]","[", A19, "]",  A)') 'Error', mydate // "/"//mytime, &
               "[M: ATMGROUP"// " " //to_str(atm_groupmember%atm_subgid) // &
               "/" // to_str(atm_ensemble_group) //")"// "]" // &
               "[RANK: " // to_str(atm_groupmember%atm_subrank) // &
@@ -355,11 +356,11 @@ contains
     if (is_redirected) then
 #ifdef LOG_MINFO
       if(atm_groupmember%atm_subgid .eq. (DA_Color + 1)) then
-        write(fid, '("[", A7, "]","[", A17, "]", A)') "===> ", mydate // "/"//mytime, &
+        write(fid, '("[", A7, "]","[", A19, "]", A)') "===> ", mydate // "/"//mytime, &
            "[M: DA"// "][RANK: " // to_str(atm_groupmember%atm_subrank) // &
               "/" // to_str(atm_groupmember%atm_subsize) //"] "// trim(message)
       else
-        write(fid, '("[", A7, "]","[", A17, "]",  A)') '===> ', mydate // "/"//mytime,  &
+        write(fid, '("[", A7, "]","[", A19, "]",  A)') '===> ', mydate // "/"//mytime,  &
               "[M: ATMGROUP"// " " //to_str(atm_groupmember%atm_subgid) // &
               "/" // to_str(atm_ensemble_group) //")"// "]" // &
               "[RANK: " // to_str(atm_groupmember%atm_subrank) // &
@@ -404,7 +405,7 @@ contains
 
     if(myrank == 0) then
 #ifdef LOG_MINFO
-          write(fid, '("[", A7, "]","[", A17, "]", A)') '===> ', &
+          write(fid, '("[", A7, "]","[", A19, "]", A)') '===> ', &
               mydate // "/"//mytime, "[M: COUPLER] " // trim(message)
 #else
       write(6, '(A)') '==> ' // trim(message)

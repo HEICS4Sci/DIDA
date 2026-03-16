@@ -6,7 +6,8 @@ module coupler_log
   implicit none
 
   integer :: fid=6
-  character*8, mytime, mydate
+  character*8  :: mydate
+  character*10 :: mytime
   integer  :: myrank
   integer :: ierr
   private
