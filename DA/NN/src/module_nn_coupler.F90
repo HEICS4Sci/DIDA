@@ -170,7 +170,9 @@ contains
       c_nn2da_ptr = gtc_trans_create(c_grid_ptr, "2stage", NN_Color, DA_Color)
       call gtc_trans_2stage_set_style(c_nn2da_ptr, 2)
       call gtc_trans_setup(c_nn2da_ptr)
-      c_io_da2nn_ptr = gtc_trans_create(c_grid_ptr, "naive", DA_Color, NN_Color)
+      c_grid_io_ptr = gtc_grid_create(MPI_COMM_WORLD, NN_Color, DA_Color, &
+                                      lon_st, lon_ed, lat_st, lat_ed, 1, dnn_max, mem_st, mem_ed)
+      c_io_da2nn_ptr = gtc_trans_create(c_grid_io_ptr, "naive", DA_Color, NN_Color)
       call gtc_trans_setup(c_io_da2nn_ptr)
       allocate(c_send_buf(local_nlon, local_nlat, dnn_max, local_nmem))
       call log_notice("GTC: NN grid and transfers initialized")
@@ -523,6 +525,7 @@ contains
       call gtc_trans_destroy(c_io_da2nn_ptr)
       call gtc_trans_destroy(c_da2nn_ptr)
       call gtc_trans_destroy(c_nn2da_ptr)
+      call gtc_grid_destroy(c_grid_io_ptr)
       call gtc_grid_destroy(c_grid_ptr)
     end if
     if (allocated(data_in)) deallocate(data_in)
