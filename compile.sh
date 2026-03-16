@@ -68,9 +68,11 @@ else
   cd ${DIDAROOT}/$build_dir
   CMAKE_EXTRA=""
   if [[ "$DIDA_PLATFORM" == "x86" ]]; then
-    # FengWu (DA/NN): NUMA、oneDNN，与 fengwu_inference-pxy/scripts/x86_build.sh 一致
+    # FengWu (DA/NN): NUMA、oneDNN；x86 下 layernorm 走 oneDNN，必须启用并链接 libdnnl
     [[ -n "$NUMA_ROOT" ]] && CMAKE_EXTRA="$CMAKE_EXTRA -DNUMA_ROOT=$NUMA_ROOT"
-    [[ -n "$DNNL_ROOT" ]] && CMAKE_EXTRA="$CMAKE_EXTRA -DDNNL_ROOT=$DNNL_ROOT"
+    if [[ -n "$DNNL_ROOT" ]]; then
+      CMAKE_EXTRA="$CMAKE_EXTRA -DDNNL_ROOT=$DNNL_ROOT -DUSE_ONEDNN=ON"
+    fi
     [[ -n "${ENABLE_ASAN}" ]] && [[ "${ENABLE_ASAN}" != "0" ]] && CMAKE_EXTRA="$CMAKE_EXTRA -DENABLE_ASAN=ON"
   elif [[ "$DIDA_PLATFORM" == "kp" ]]; then
     # FengWu (DA/NN) 920F: 与 fengwu_inference-C2/scripts/C2_gcc_build.sh 一致
