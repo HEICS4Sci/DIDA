@@ -223,17 +223,47 @@ int fengwu_run_ptrs(const float* input_data, float* output_buffer,
 
 int fengwu_apply_input_normalization(float* data, int in_channels, int height, int width) {
     if (!g_state.initialized || !g_state.model) {
-        fengwu_eprintf( "ERROR: FengWu not initialized\n");
+        fengwu_eprintf("ERROR: FengWu not initialized (initialized=%d, model=%p)\n",
+                       g_state.initialized, (void*)g_state.model);
         return -1;
     }
-    if (in_channels != g_state.model->in_channels ||
-        height != g_state.model->img_size[0] || width != g_state.model->img_size[1]) {
-        fengwu_eprintf( "ERROR: Shape mismatch for normalization\n");
+    FengWuModel* m = g_state.model;
+    // Sanity check: detect corrupted model struct
+    if (m->in_channels <= 0 || m->in_channels > 10000 ||
+        m->img_size[0] <= 0 || m->img_size[0] > 100000 ||
+        m->img_size[1] <= 0 || m->img_size[1] > 100000) {
+        fengwu_eprintf("ERROR: Model struct appears corrupted! "
+                       "in_channels=%d, img_size=[%d, %d], model ptr=%p\n",
+                       m->in_channels, m->img_size[0], m->img_size[1], (void*)m);
+        return -1;
+    }
+    if (in_channels != m->in_channels ||
+        height != m->img_size[0] || width != m->img_size[1]) {
+        fengwu_eprintf("ERROR: Shape mismatch for input normalization: "
+                       "got (%d, %d, %d), expected (%d, %d, %d)\n",
+                       in_channels, height, width,
+                       m->in_channels, m->img_size[0], m->img_size[1]);
         return -1;
     }
     const float* mean = g_state.model->mean;
     const float* std = g_state.model->std;
     int64_t spatial = (int64_t)height * width;
+    
+#if defined(ARCH_X86) || defined(ARCH_920F)
+    // OpenMP 并行化：每个 channel 独立处理
+    #pragma omp parallel for schedule(static)
+    for (int c = 0; c < in_channels; c++) {
+        float m = mean[c];
+        float s = std[c];
+        if (s == 0.0f) s = 1.0f;
+        float* channel_data = data + c * spatial;
+        // 内层循环向量化
+        for (int64_t i = 0; i < spatial; i++) {
+            channel_data[i] = (channel_data[i] - m) / s;
+        }
+    }
+#else
+    // 非 OpenMP 平台：保持原有串行实现
     for (int c = 0; c < in_channels; c++) {
         float m = mean[c];
         float s = std[c];
@@ -241,6 +271,7 @@ int fengwu_apply_input_normalization(float* data, int in_channels, int height, i
         for (int64_t i = 0; i < spatial; i++)
             data[c * spatial + i] = (data[c * spatial + i] - m) / s;
     }
+#endif
     return 0;
 }
 
@@ -250,13 +281,32 @@ int fengwu_apply_output_denormalization(float* data, int out_channels, int heigh
         return -1;
     }
     if (height != g_state.model->img_size[0] || width != g_state.model->img_size[1]) {
-        fengwu_eprintf("ERROR: Shape mismatch for output denormalization\n");
+        fengwu_eprintf("ERROR: Shape mismatch for output denormalization: "
+                       "got (out_ch=%d, %d, %d), expected (*, %d, %d)\n",
+                       out_channels, height, width,
+                       g_state.model->img_size[0], g_state.model->img_size[1]);
         return -1;
     }
     const float* mean = g_state.model->mean;
     const float* std = g_state.model->std;
     int n_mean_std = g_state.model->in_channels;
     int64_t spatial = (int64_t)height * width;
+    
+#if defined(ARCH_X86) || defined(ARCH_920F)
+    // OpenMP 并行化：每个 channel 独立处理
+    #pragma omp parallel for schedule(static)
+    for (int c = 0; c < out_channels; c++) {
+        float m = mean[c % n_mean_std];
+        float s = std[c % n_mean_std];
+        if (s == 0.0f) s = 1.0f;
+        float* channel_data = data + c * spatial;
+        // 内层循环向量化
+        for (int64_t i = 0; i < spatial; i++) {
+            channel_data[i] = channel_data[i] * s + m;
+        }
+    }
+#else
+    // 非 OpenMP 平台：保持原有串行实现
     for (int c = 0; c < out_channels; c++) {
         float m = mean[c % n_mean_std];
         float s = std[c % n_mean_std];
@@ -264,6 +314,7 @@ int fengwu_apply_output_denormalization(float* data, int out_channels, int heigh
         for (int64_t i = 0; i < spatial; i++)
             data[c * spatial + i] = data[c * spatial + i] * s + m;
     }
+#endif
     return 0;
 }
 

@@ -1,6 +1,5 @@
 #!/bin/bash
 #DSUB --mpi hmpi
-#DSUB -R "cpu=38"
 
 # source /work_ssd/software/HPCKit/latest/setvars.sh --use-bisheng --force
 #echo `/usr/bin/env`
@@ -12,11 +11,15 @@ export OMP_MAX_ACTIVE_LEVELS=1
 export OMP_DYNAMIC=false
 export OMP_SCHEDULE=static
 export OMP_DISPLAY_AFFINITY=FALSE
-
 # export OMPI_MCA_rmaps_base_mapping_policy=numa      # 映射策略按 NUMA 节点
 # export OMPI_MCA_rmaps_base_ppr=1                    # 每个 NUMA 节点一个进程
 # export OMPI_MCA_hwloc_base_binding_policy=numa      # 绑定到 NUMA 节点
 export OMPI_MCA_rmaps_base_display_map=0            # 打印绑定信息
+
+# KML BLAS 使用 HBM (需要设置大页)
+# 注意：设置为 1 会自动在作业开始时配置大页，结束时清理
+# 如果不需要 HBM 和大页，注释掉或设为 0
+export KML_BLAS_USE_HBM=1
 
 ulimit -s unlimited
 ulimit -c unlimited
@@ -92,10 +95,29 @@ COMMON_ARGS="--mca rmaps_rank_file_physical true \
     -x OMP_DYNAMIC \
     -x OMP_SCHEDULE \
     -x OMP_DISPLAY_AFFINITY \
+    -x KML_BLAS_USE_HBM \
     -x BINDPROCNIC_NOSHOW=1"
 
 LETKF_MPI_RUN_ARGS=""
 AI_MPI_RUN_ARGS=""
+
+# 大页设置工具函数：mpirun -npernode 1 在所有节点上并行执行
+HUGEPAGE_PROXY="/home/share/zhouyongxiao/share/performance_tune"
+set_hugepage_all_nodes() {
+    mpirun -npernode 1 bash -c "cd $HUGEPAGE_PROXY && ./root_proxy hugepage.sh $*"
+}
+
+# 设置大页（仅当 KML_BLAS_USE_HBM=1 时，所有节点）
+if [[ "${KML_BLAS_USE_HBM:-0}" == "1" ]]; then
+    echo "=== KML_BLAS_USE_HBM=1: Setting hugepage on ${#nodes[@]} nodes: ${nodes[*]} ==="
+    set_hugepage_all_nodes 0 0 0 0 0 2044 0 0
+    echo "=== Setting hugepage Finished ==="
+    HUGEPAGE_ENABLED=1
+else
+    echo "=== KML_BLAS_USE_HBM not set or 0: Skipping hugepage setup ==="
+    HUGEPAGE_ENABLED=0
+fi
+
 
 # --- 构造运行命令 ---
 if [[ "$ai_use_python" == "true" ]]; then
@@ -109,6 +131,15 @@ else
     CMD="mpirun --rankfile ${RFPATH} -n $num_proc $COMMON_ARGS ./dida.exe ./namelists.input"
 fi
 
+echo "=== Running Command ==="
 echo "$CMD"
 eval $CMD
+echo "=== Running Finished ==="
+
+# 关闭大页（仅当之前开启过，所有节点）
+if [[ "$HUGEPAGE_ENABLED" == "1" ]]; then
+    echo "=== Closing hugepage on ${#nodes[@]} nodes ==="
+    set_hugepage_all_nodes 0 0 0 0 0 0 0 0
+    echo "=== Closing hugepage Finished ==="
+fi
 

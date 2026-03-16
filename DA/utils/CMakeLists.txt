@@ -20,6 +20,10 @@ else()
   set(_is_sw_master 0)
 endif()
 
+# Print Fortran compiler flags for debugging
+message(STATUS "DA/utils Fortran Compiler: ${CMAKE_Fortran_COMPILER_ID} ${CMAKE_Fortran_COMPILER_VERSION}")
+message(STATUS "DA/utils CMAKE_Fortran_FLAGS: ${CMAKE_Fortran_FLAGS}")
+
 # Fortran flags for DA sources
 if(DIDA_PLATFORM STREQUAL "x86")
   set(CMAKE_Fortran_FLAGS "${CMAKE_Fortran_FLAGS} -g -traceback -fp-model precise")

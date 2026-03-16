@@ -446,7 +446,7 @@ contains
         if (send_init) then
           gt_send_data_reverse = gt_io_recv_data
         else
-          gt_send_data_reverse = data_out
+          gt_send_data_reverse(:,:,:,:) = data_out(:,:,1:dnn_max,:)
         end if
         call gt_nn2da_2stage%execute(MPI_COMM_WORLD, gt_send_data_reverse, gt_tag)
         call GPTLstop("nn_grid_transfer_reverse_send")

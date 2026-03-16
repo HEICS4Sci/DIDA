@@ -397,20 +397,20 @@ void op_conv_transpose2d(const Tensor* input, const Tensor* weight, const Tensor
     dnnl_dims_t padding = {pad_h, pad_w};
     dnnl_dims_t dilation = {0, 0};
 
-    // 调试：打印所有实际传入的维度
-    fengwu_eprintf( "DEBUG deconv: src[%lld,%lld,%lld,%lld] weight_raw[%lld,%lld,%lld,%lld] "
-            "weights_dims[%lld,%lld,%lld,%lld] dst[%lld,%lld,%lld,%lld] stride[%d,%d] pad[%d,%d]\n",
-            (long long)src_dims[0], (long long)src_dims[1], (long long)src_dims[2], (long long)src_dims[3],
-            (long long)weight->shape[0], (long long)weight->shape[1], (long long)weight->shape[2], (long long)weight->shape[3],
-            (long long)weights_dims[0], (long long)weights_dims[1], (long long)weights_dims[2], (long long)weights_dims[3],
-            (long long)dst_dims[0], (long long)dst_dims[1], (long long)dst_dims[2], (long long)dst_dims[3],
-            stride_h, stride_w, pad_h, pad_w);
-    // 验证：oneDNN deconv输出尺寸公式 H_out = (H_in-1)*stride - 2*pad + dilation*(kH-1) + 1 + output_padding
-    // dilation=0在oneDNN中表示实际dilation=1，所以: H_out = (H_in-1)*stride - 2*pad + kH
-    fengwu_eprintf( "DEBUG deconv: expected dst H=%lld W=%lld (formula: (src_H-1)*stride+kH-2*pad)\n",
-            (long long)((src_dims[2]-1)*stride_h - 2*pad_h + weights_dims[2]),
-            (long long)((src_dims[3]-1)*stride_w - 2*pad_w + weights_dims[3]));
-    fflush(stderr);
+    // // 调试：打印所有实际传入的维度
+    // fengwu_eprintf( "DEBUG deconv: src[%lld,%lld,%lld,%lld] weight_raw[%lld,%lld,%lld,%lld] "
+    //         "weights_dims[%lld,%lld,%lld,%lld] dst[%lld,%lld,%lld,%lld] stride[%d,%d] pad[%d,%d]\n",
+    //         (long long)src_dims[0], (long long)src_dims[1], (long long)src_dims[2], (long long)src_dims[3],
+    //         (long long)weight->shape[0], (long long)weight->shape[1], (long long)weight->shape[2], (long long)weight->shape[3],
+    //         (long long)weights_dims[0], (long long)weights_dims[1], (long long)weights_dims[2], (long long)weights_dims[3],
+    //         (long long)dst_dims[0], (long long)dst_dims[1], (long long)dst_dims[2], (long long)dst_dims[3],
+    //         stride_h, stride_w, pad_h, pad_w);
+    // // 验证：oneDNN deconv输出尺寸公式 H_out = (H_in-1)*stride - 2*pad + dilation*(kH-1) + 1 + output_padding
+    // // dilation=0在oneDNN中表示实际dilation=1，所以: H_out = (H_in-1)*stride - 2*pad + kH
+    // fengwu_eprintf( "DEBUG deconv: expected dst H=%lld W=%lld (formula: (src_H-1)*stride+kH-2*pad)\n",
+    //         (long long)((src_dims[2]-1)*stride_h - 2*pad_h + weights_dims[2]),
+    //         (long long)((src_dims[3]-1)*stride_w - 2*pad_w + weights_dims[3]));
+    // fflush(stderr);
 
     dnnl_primitive_desc_t deconv_pd;
     status = dnnl_deconvolution_forward_primitive_desc_create(&deconv_pd, g_conv_engine, dnnl_forward_inference,
