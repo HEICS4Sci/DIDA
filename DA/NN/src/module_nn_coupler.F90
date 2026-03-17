@@ -258,9 +258,11 @@ contains
 
     ! 初值阶段：init_from_nn 为 true 时 NN 提供初值（在线 Perlin 或离线读），不做 rearrange，经 GT/MCT 发 9002 后进入同化循环
     ! init_from_nn 为 false 时由 LETKF 提供初值，NN 仅收 9001 再发 9002（仅 GT），然后进入循环等待 LETKF
-    call GPTLstart("nn_init_members")
-    call nn_init_members()
-    call GPTLstop("nn_init_members")
+    if (init_enabled) then
+      call GPTLstart("nn_init_members")
+      call nn_init_members()
+      call GPTLstop("nn_init_members")
+    end if
 
     ! 进入同化循环：等待 LETKF 消息 (MCT_Recv / gt 6001+ts)，推理后发回 (MCT_Send / gt 8001+ts)
     do ts = 1, da_time

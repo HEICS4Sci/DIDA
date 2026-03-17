@@ -547,9 +547,11 @@ contains
       call GPTLstop("dafatm_coupling_init")
 
       ! 初值逻辑：init_from_nn 为 true 时由 NN 提供，为 false 时由 LETKF 侧 Perlin/离线读后经组件交互发 NN 再收 9002
-      call GPTLstart("letkf_init_members")
-      call letkf_init_members()
-      call GPTLstop("letkf_init_members")
+      if (init_enabled) then
+        call GPTLstart("letkf_init_members")
+        call letkf_init_members()
+        call GPTLstop("letkf_init_members")
+      end if
 
       do ts = 1, da_time
          call GPTLstart("letkf_cycles")

@@ -55,6 +55,7 @@
     da_nc_force_fp32 = .true.
     da_output_enabled = .true.
     da_run_enabled = .true.
+    init_enabled = .true.
     comm_middleware = 'gt' ! mct, gt
     vert_coord_template = 'wrf_l32'
     vert_coord_scheme = 'hybrid'

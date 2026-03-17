@@ -121,6 +121,7 @@ module coupler_config
   logical :: da_nc_force_fp32
   logical :: da_output_enabled = .true.
   logical :: da_run_enabled = .true.
+  logical :: init_enabled = .true.
   ! DA<->NN 通信中间件: 'mct' 或 'gt'，默认 mct
   character(16) :: comm_middleware = 'mct'
 
@@ -184,6 +185,7 @@ module coupler_config
     da_nc_force_fp32       , &
     da_output_enabled      , &
     da_run_enabled         , &
+    init_enabled           , &
     comm_middleware
 
 end module coupler_config 
