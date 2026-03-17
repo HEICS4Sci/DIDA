@@ -2,6 +2,7 @@
 #include <vector>
 #include <cassert>
 #include <algorithm>
+#include <cmath>
 
 #define MSTAGE_DEBUG 0
 
@@ -16,7 +17,7 @@ gtc_trans_mstage *gtc_trans_mstage_create() {
     return sm;
 }
 
-static void calc_mstage_chains_style_99(gtc_trans_mstage *sm, gtc_grid *g) {
+void calc_mstage_chains_naive(gtc_trans_mstage *sm, gtc_grid *g) {
     for (int i = 0; i < g->num_peers; i++) {
         gtc_mstage_chain c;
         c.peer_idx = i;
@@ -29,6 +30,105 @@ static void calc_mstage_chains_style_99(gtc_trans_mstage *sm, gtc_grid *g) {
     }
 }
 
+void calc_mstage_chains_2stage_xiting(gtc_trans_mstage *sm, gtc_grid *g,
+                                              int sender_color, int recv_color) {
+    int world_size = g->world_size;
+    int *all_colors = g->all_colors;
+
+    int sender_size = 0, recv_size = 0;
+    for (int i = 0; i < world_size; i++) {
+        if (all_colors[i] == sender_color) sender_size++;
+        if (all_colors[i] == recv_color)   recv_size++;
+    }
+
+    std::vector<int> sender_ranks(sender_size), recv_ranks(recv_size);
+    int si = 0, ri = 0;
+    for (int i = 0; i < world_size; i++) {
+        if (all_colors[i] == sender_color) sender_ranks[si++] = i;
+        if (all_colors[i] == recv_color)   recv_ranks[ri++]   = i;
+    }
+
+    auto calc_fwd = [&](int sender_local_idx_1, int recv_idx_1) -> int {
+        int group_size = recv_size;
+        int grp = (sender_local_idx_1 - 1) / group_size;
+        int fwd  = grp * group_size + recv_idx_1;
+        if (fwd > sender_size)
+            fwd = ((fwd - 1) % sender_size) + 1;
+        return sender_ranks[fwd - 1];
+    };
+
+    int my_idx_1 = -1;
+    for (int i = 0; i < sender_size; i++)
+        if (sender_ranks[i] == g->my_rank) { my_idx_1 = i + 1; break; }
+
+    for (int i = 0; i < g->num_peers; i++) {
+        int recv_idx_1 = -1;
+        for (int j = 0; j < recv_size; j++)
+            if (recv_ranks[j] == g->peers[i].peer_rank) { recv_idx_1 = j + 1; break; }
+        int fwd_rank = calc_fwd(my_idx_1, recv_idx_1);
+
+        gtc_mstage_chain c;
+        c.peer_idx = i;
+        c.payload_count = peer_payload_count(&g->peers[i]);
+        c.len = 3;
+        c.ranks[0] = g->my_rank;
+        c.ranks[1] = fwd_rank;
+        c.ranks[2] = g->peers[i].peer_rank;
+        memset(&c.ranks[3], 0, (GTC_MSTAGE_MAX_CHAIN_LEN - 3) * sizeof(int));
+        sm->chains.push_back(c);
+    }
+}
+
+void calc_mstage_chains_2stage_grouping(gtc_trans_mstage *sm, gtc_grid *g,
+                                                int sender_color, int recv_color) {
+    int world_size = g->world_size;
+    int *all_colors = g->all_colors;
+
+    std::vector<int> senders, recvers;
+    for (int i = 0; i < world_size; i++) {
+        if (all_colors[i] == sender_color) senders.push_back(i);
+        if (all_colors[i] == recv_color)   recvers.push_back(i);
+    }
+
+    int S = (int)senders.size();
+    int R = (int)recvers.size();
+
+    int Gs = (int)ceil(sqrt((double)S));
+    int Gr = (int)ceil(sqrt((double)R));
+    int sgrp_size = (S + Gs - 1) / Gs;
+    int rgrp_size = (R + Gr - 1) / Gr;
+    int total_fwd_slots = Gs * Gr;
+
+    std::vector<int> fwd_ranks(total_fwd_slots);
+    for (int k = 0; k < total_fwd_slots; k++)
+        fwd_ranks[k] = (int)((long long)k * world_size / total_fwd_slots);
+
+    int my_sidx = -1;
+    for (int i = 0; i < S; i++)
+        if (senders[i] == g->my_rank) { my_sidx = i; break; }
+    int my_sg = my_sidx / sgrp_size;
+
+    for (int i = 0; i < g->num_peers; i++) {
+        int ridx = -1;
+        for (int j = 0; j < R; j++)
+            if (recvers[j] == g->peers[i].peer_rank) { ridx = j; break; }
+        int rg = ridx / rgrp_size;
+        int slot = my_sg * Gr + rg;
+        assert(slot >= 0 && slot < total_fwd_slots);
+        int fwd_rank = fwd_ranks[slot];
+
+        gtc_mstage_chain c;
+        c.peer_idx = i;
+        c.payload_count = peer_payload_count(&g->peers[i]);
+        c.len = 3;
+        c.ranks[0] = g->my_rank;
+        c.ranks[1] = fwd_rank;
+        c.ranks[2] = g->peers[i].peer_rank;
+        memset(&c.ranks[3], 0, (GTC_MSTAGE_MAX_CHAIN_LEN - 3) * sizeof(int));
+        sm->chains.push_back(c);
+    }
+}
+
 void gtc_trans_mstage_set_style(gtc_trans *t, int style) {
     t->sm->style = style;
     gtc_grid *g = t->grid;
@@ -36,7 +136,7 @@ void gtc_trans_mstage_set_style(gtc_trans *t, int style) {
     if (!is_sender) return;
 
     if (style == 97 || style == 98 || style == 99) {
-        calc_mstage_chains_style_99(t->sm, g);
+        calc_mstage_chains_2stage_grouping(t->sm, g, t->sender_color, t->recv_color);
     } else {
         fprintf(stderr, "gtc_trans_mstage_set_style: unknown style %d\n", style);
         MPI_Abort(MPI_COMM_WORLD, 1);
@@ -109,7 +209,7 @@ void gtc_trans_mstage_setup(gtc_trans *t) {
             for (const auto &chain : sm->chains)
                 if (chain.len - 1 > local_max) local_max = chain.len - 1;
         }
-        MPI_Allreduce(MPI_IN_PLACE, &local_max, 1, MPI_INT, MPI_MAX, comm);
+        MPI_Allreduce(MPI_IN_PLACE, &local_max, 1, MPI_INT, MPI_MAX, comm); // FIXME in future: Allreduce is really slow in large scale parallel
         sm->num_stages = local_max;
     }
 
@@ -433,8 +533,8 @@ void gtc_trans_mstage_run(gtc_trans *t, MPI_Comm comm, T *data,
     gtc_grid *g = t->grid;
     gtc_trans_mstage *sm = t->sm;
     static int run_call_count = 0;
-    int run_id = run_call_count++;
-    int world_rank = g->my_rank;
+    int run_id __attribute__((unused)) = run_call_count++;
+    int world_rank __attribute__((unused)) = g->my_rank;
 
     double t_pack_total = 0, t_mpi_total = 0, t_unpack_total = 0;
 

@@ -41,6 +41,8 @@ struct gtc_peer {
 struct gtc_grid {
     MPI_Comm comm;
     int my_color, my_rank;
+    int world_size;
+    int *all_colors;      /* all_colors[i] = color of rank i */
     int xst, xed, yst, yed;
     int zst, zed, wst, wed;
     int nx, ny, nz, nw;

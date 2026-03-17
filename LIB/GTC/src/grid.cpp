@@ -90,6 +90,11 @@ gtc_grid *gtc_grid_create(MPI_Comm comm, int my_color, int peer_color,
         }
     }
 
+    grid->world_size = world_size;
+    grid->all_colors = (int *)malloc(world_size * sizeof(int));
+    for (int i = 0; i < world_size; i++)
+        grid->all_colors[i] = all_data[i * GATHER_SIZE + 0];
+
     free(all_data);
     return grid;
 }
@@ -113,6 +118,7 @@ int gtc_grid_peer_rank(gtc_grid *grid, int peer_idx) {
 
 void gtc_grid_destroy(gtc_grid *grid) {
     if (!grid) return;
+    free(grid->all_colors);
     free(grid->peers);
     free(grid);
 }
