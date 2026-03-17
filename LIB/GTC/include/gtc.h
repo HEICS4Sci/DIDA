@@ -32,6 +32,7 @@ gtc_trans *gtc_trans_create(gtc_grid *grid, const char *mode,
 void gtc_trans_destroy(gtc_trans *transfer);
 void gtc_trans_setup(gtc_trans *t);
 void gtc_trans_2stage_set_style(gtc_trans *t, int style);
+void gtc_trans_mstage_set_style(gtc_trans *t, int style);
 /* mstage: chain = [src_rank, hop1, ..., hopN, dst_rank], chain_len >= 2.
    Called only by the sender rank (chain[0] must be the caller's rank). */
 void gtc_trans_mstage_set_peer_chain(gtc_trans *t, const int *chain, int chain_len);

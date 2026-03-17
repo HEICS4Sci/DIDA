@@ -77,7 +77,7 @@ module da_coupler
    type(c_ptr), save :: c_grid_io_ptr  = c_null_ptr
    type(c_ptr), save :: c_da2nn_ptr    = c_null_ptr
    type(c_ptr), save :: c_nn2da_ptr    = c_null_ptr
-   type(c_ptr), save :: c_io_da2nn_ptr = c_null_ptr
+   type(c_ptr), save :: c_da2nn_io_ptr = c_null_ptr
    yb_type, allocatable :: c_io_send(:,:,:,:)
 
 contains
@@ -294,20 +294,19 @@ contains
          call gt_io_da2nn%init(gt_grid_io, GT_MODE_NAIVE, DA_Color, NN_Color)
          call log_notice("grid_transfer: DA IO grid initialized, num_peers="//to_str(gt_grid_io%num_peers))
       else if (trim(comm_middleware) == 'gtc') then
-         call log_notice("comm_middleware: DA coupler using GTC (C++)")
-         c_grid_ptr = gtc_grid_create(MPI_COMM_WORLD, DA_Color, NN_Color, &
-            xst, xed, yst, yed, 1, n_max, 1, svr_ensemble)
-         c_da2nn_ptr = gtc_trans_create(c_grid_ptr, "2stage", DA_Color, NN_Color)
-         call gtc_trans_2stage_set_style(c_da2nn_ptr, 2)
-         call gtc_trans_setup(c_da2nn_ptr)
-         c_nn2da_ptr = gtc_trans_create(c_grid_ptr, "2stage", NN_Color, DA_Color)
-         call gtc_trans_2stage_set_style(c_nn2da_ptr, 2)
-         call gtc_trans_setup(c_nn2da_ptr)
-         c_grid_io_ptr = gtc_grid_create(MPI_COMM_WORLD, DA_Color, NN_Color, &
-            1, num_lon, 1, num_lat, 1, n_max, nc_memst, nc_memed)
-         c_io_da2nn_ptr = gtc_trans_create(c_grid_io_ptr, "naive", DA_Color, NN_Color)
-         call gtc_trans_setup(c_io_da2nn_ptr)
-         call log_notice("GTC: DA grid and transfers initialized")
+        call log_notice("comm_middleware: DA coupler using GTC (C++)")
+        c_grid_io_ptr = gtc_grid_create(MPI_COMM_WORLD, DA_Color, NN_Color, 1, num_lon, 1, num_lat, 1, n_max, nc_memst, nc_memed)
+        c_grid_ptr = gtc_grid_create(MPI_COMM_WORLD, DA_Color, NN_Color, xst, xed, yst, yed, 1, n_max, 1, svr_ensemble)
+        c_da2nn_io_ptr = gtc_trans_create(c_grid_io_ptr, "mstage", DA_Color, NN_Color)
+        c_da2nn_ptr = gtc_trans_create(c_grid_ptr, "mstage", DA_Color, NN_Color)
+        c_nn2da_ptr = gtc_trans_create(c_grid_ptr, "mstage", NN_Color, DA_Color)
+        call gtc_trans_mstage_set_style(c_da2nn_io_ptr, 97)
+        call gtc_trans_mstage_set_style(c_da2nn_ptr, 98)
+        call gtc_trans_mstage_set_style(c_nn2da_ptr, 99)
+        call gtc_trans_setup(c_da2nn_ptr)
+        call gtc_trans_setup(c_nn2da_ptr)
+        call gtc_trans_setup(c_da2nn_io_ptr)
+        call log_notice("GTC: DA grid and transfers initialized")
       end if
 
    end subroutine
@@ -767,7 +766,7 @@ contains
                      end do
                   end if
                end if
-               call gtc_trans_run(c_io_da2nn_ptr, c_io_send, "x:y:z:w")
+               call gtc_trans_run(c_da2nn_io_ptr, c_io_send, "x:y:z:w")
                data_from_svr = 0.0
                call gtc_trans_run(c_nn2da_ptr, data_from_svr, "w:z:y:x")
             end if
@@ -1105,7 +1104,7 @@ contains
 
       if (trim(comm_middleware) == 'gtc') then
          if (allocated(c_io_send)) deallocate(c_io_send)
-         call gtc_trans_destroy(c_io_da2nn_ptr)
+         call gtc_trans_destroy(c_da2nn_io_ptr)
          call gtc_trans_destroy(c_da2nn_ptr)
          call gtc_trans_destroy(c_nn2da_ptr)
          call gtc_grid_destroy(c_grid_io_ptr)

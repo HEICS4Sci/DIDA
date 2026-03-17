@@ -162,18 +162,17 @@ contains
       allocate(gt_send_data_reverse(local_nlon, local_nlat, dnn_max, local_nmem))
     else if (trim(comm_middleware) == 'gtc') then
       call log_notice("comm_middleware: NN coupler using GTC (C++)")
-      c_grid_ptr = gtc_grid_create(MPI_COMM_WORLD, NN_Color, DA_Color, &
-                                   lon_st, lon_ed, lat_st, lat_ed, 1, dnn_max, mem_st, mem_ed)
-      c_da2nn_ptr = gtc_trans_create(c_grid_ptr, "2stage", DA_Color, NN_Color)
-      call gtc_trans_2stage_set_style(c_da2nn_ptr, 2)
+      c_grid_io_ptr = gtc_grid_create(MPI_COMM_WORLD, NN_Color, DA_Color, lon_st, lon_ed, lat_st, lat_ed, 1, dnn_max, mem_st, mem_ed)
+      c_grid_ptr = gtc_grid_create(MPI_COMM_WORLD, NN_Color, DA_Color, lon_st, lon_ed, lat_st, lat_ed, 1, dnn_max, mem_st, mem_ed)
+      c_da2nn_io_ptr = gtc_trans_create(c_grid_io_ptr, "mstage", DA_Color, NN_Color)
+      c_da2nn_ptr = gtc_trans_create(c_grid_ptr, "mstage", DA_Color, NN_Color)
+      c_nn2da_ptr = gtc_trans_create(c_grid_ptr, "mstage", NN_Color, DA_Color)
+      call gtc_trans_mstage_set_style(c_da2nn_io_ptr, 97)
+      call gtc_trans_mstage_set_style(c_da2nn_ptr, 98)
+      call gtc_trans_mstage_set_style(c_nn2da_ptr, 99)
       call gtc_trans_setup(c_da2nn_ptr)
-      c_nn2da_ptr = gtc_trans_create(c_grid_ptr, "2stage", NN_Color, DA_Color)
-      call gtc_trans_2stage_set_style(c_nn2da_ptr, 2)
       call gtc_trans_setup(c_nn2da_ptr)
-      c_grid_io_ptr = gtc_grid_create(MPI_COMM_WORLD, NN_Color, DA_Color, &
-                                      lon_st, lon_ed, lat_st, lat_ed, 1, dnn_max, mem_st, mem_ed)
-      c_io_da2nn_ptr = gtc_trans_create(c_grid_io_ptr, "naive", DA_Color, NN_Color)
-      call gtc_trans_setup(c_io_da2nn_ptr)
+      call gtc_trans_setup(c_da2nn_io_ptr)
       allocate(c_send_buf(local_nlon, local_nlat, dnn_max, local_nmem))
       call log_notice("GTC: NN grid and transfers initialized")
     end if
@@ -368,7 +367,7 @@ contains
           call nn_send_to_letkf(9002, .true.)
         else if (trim(comm_middleware) == 'gtc') then
           c_send_buf = 0.0
-          call gtc_trans_run(c_io_da2nn_ptr, c_send_buf, "x:y:z:w")
+          call gtc_trans_run(c_da2nn_io_ptr, c_send_buf, "x:y:z:w")
           call nn_send_to_letkf(9002, .true.)
         end if
       end if
@@ -524,7 +523,7 @@ contains
       call gt_grid%cleanup()
     else if (trim(comm_middleware) == 'gtc') then
       if (allocated(c_send_buf)) deallocate(c_send_buf)
-      call gtc_trans_destroy(c_io_da2nn_ptr)
+      call gtc_trans_destroy(c_da2nn_io_ptr)
       call gtc_trans_destroy(c_da2nn_ptr)
       call gtc_trans_destroy(c_nn2da_ptr)
       call gtc_grid_destroy(c_grid_io_ptr)

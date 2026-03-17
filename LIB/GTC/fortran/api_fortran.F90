@@ -61,6 +61,13 @@ module gtc
       integer(c_int), value :: style
     end subroutine gtc_trans_2stage_set_style
 
+    subroutine gtc_trans_mstage_set_style(transfer, style) &
+        bind(C, name="gtc_trans_mstage_set_style")
+      import :: c_ptr, c_int
+      type(c_ptr), value :: transfer
+      integer(c_int), value :: style
+    end subroutine gtc_trans_mstage_set_style
+
     subroutine gtc_trans_mstage_set_peer_chain_c(transfer, chain, chain_len) &
         bind(C, name="gtc_trans_mstage_set_peer_chain")
       import :: c_ptr, c_int

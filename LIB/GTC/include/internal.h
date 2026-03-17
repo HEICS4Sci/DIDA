@@ -122,6 +122,8 @@ struct gtc_mstage_stage_info {
 };
 
 struct gtc_trans_mstage {
+    int style;  /* -1 = unset, >=0 = auto-chain style (0=direct, future: 1=2stage, ...) */
+
     /* set_peer_chain storage (sender only) */
     std::vector<gtc_mstage_chain> chains;
 

@@ -11,15 +11,42 @@
 
 gtc_trans_mstage *gtc_trans_mstage_create() {
     auto *sm = new gtc_trans_mstage();
+    sm->style = -1;
     sm->num_stages = 0;
     return sm;
+}
+
+static void calc_mstage_chains_style_99(gtc_trans_mstage *sm, gtc_grid *g) {
+    for (int i = 0; i < g->num_peers; i++) {
+        gtc_mstage_chain c;
+        c.peer_idx = i;
+        c.payload_count = peer_payload_count(&g->peers[i]);
+        c.len = 2;
+        c.ranks[0] = g->my_rank;
+        c.ranks[1] = g->peers[i].peer_rank;
+        memset(&c.ranks[2], 0, (GTC_MSTAGE_MAX_CHAIN_LEN - 2) * sizeof(int));
+        sm->chains.push_back(c);
+    }
+}
+
+void gtc_trans_mstage_set_style(gtc_trans *t, int style) {
+    t->sm->style = style;
+    gtc_grid *g = t->grid;
+    bool is_sender = (g->my_color == t->sender_color);
+    if (!is_sender) return;
+
+    if (style == 97 || style == 98 || style == 99) {
+        calc_mstage_chains_style_99(t->sm, g);
+    } else {
+        fprintf(stderr, "gtc_trans_mstage_set_style: unknown style %d\n", style);
+        MPI_Abort(MPI_COMM_WORLD, 1);
+    }
 }
 
 void gtc_trans_mstage_set_peer_chain(gtc_trans *t, const int *chain, int chain_len) {
     gtc_trans_mstage *sm = t->sm;
     gtc_grid *g = t->grid;
     int world_rank = g->my_rank;
-    DLOG(0, "HAHAHAHAH");
 
     if (chain_len < 2 || chain_len > GTC_MSTAGE_MAX_CHAIN_LEN) {
         fprintf(stdout, "rank %d: mstage set_peer_chain: chain_len=%d out of range [2, %d]\n",
@@ -74,93 +101,126 @@ void gtc_trans_mstage_setup(gtc_trans *t) {
     bool is_sender = (g->my_color == t->sender_color);
 
     /* ============================================================ */
-    /* Phase 1: Sender distributes descriptors to hops & receiver   */
+    /* Phase 0: Sync global num_stages (before relay)               */
     /* ============================================================ */
-    std::vector<int> n_descs_per_rank(world_size, 0);
-    if (is_sender) {
-        for (const auto &chain : sm->chains) {
-            for (int pos = 1; pos < chain.len; pos++)
-                n_descs_per_rank[chain.ranks[pos]]++;
+    {
+        int local_max = 0;
+        if (is_sender) {
+            for (const auto &chain : sm->chains)
+                if (chain.len - 1 > local_max) local_max = chain.len - 1;
         }
+        MPI_Allreduce(MPI_IN_PLACE, &local_max, 1, MPI_INT, MPI_MAX, comm);
+        sm->num_stages = local_max;
     }
-    MPI_Allreduce(MPI_IN_PLACE, n_descs_per_rank.data(), world_size,
-                  MPI_INT, MPI_SUM, comm);
-    int my_n_descs = n_descs_per_rank[world_rank];
 
-    std::vector<MPI_Request> setup_reqs;
-    std::vector<int> setup_send_buf;
-    if (is_sender) {
-        int total_out = 0;
-        for (const auto &chain : sm->chains)
-            total_out += chain.len - 1;
-        setup_send_buf.resize(total_out * GTC_MSTAGE_DESC_SIZE);
-        setup_reqs.resize(total_out);
-        int di = 0;
-        for (const auto &chain : sm->chains) {
-            for (int pos = 1; pos < chain.len; pos++) {
-                int *d = &setup_send_buf[di * GTC_MSTAGE_DESC_SIZE];
-                d[0] = chain.payload_count;
-                d[1] = chain.len;
-                d[2] = pos;
-                memcpy(&d[3], chain.ranks, GTC_MSTAGE_MAX_CHAIN_LEN * sizeof(int));
-                MPI_Isend(d, GTC_MSTAGE_DESC_SIZE, MPI_INT,
-                          chain.ranks[pos], 8301, comm, &setup_reqs[di]);
-                di++;
+#if MSTAGE_DEBUG
+    fprintf(stderr, "[MSTAGE] rank %d: Phase0 done. num_stages=%d\n", world_rank, sm->num_stages);
+#endif
+
+    if (sm->num_stages > GTC_MSTAGE_MAX_STAGES) {
+        fprintf(stderr, "gtc_trans_mstage_setup: num_stages=%d exceeds max %d\n",
+                sm->num_stages, GTC_MSTAGE_MAX_STAGES);
+        MPI_Abort(MPI_COMM_WORLD, 1);
+    }
+
+    /* ============================================================ */
+    /* Phase 1: Hop-by-hop descriptor relay                         */
+    /*   Like 2-stage: each hop does Allreduce + Isend/Recv.        */
+    /*   Sender only sends to ranks[1]; fwd1 forwards to ranks[2];  */
+    /*   etc. Each rank accumulates descs in intermediate_descs.     */
+    /* ============================================================ */
+    int my_n_descs = 0;
+
+    /* Descs queued for forwarding at the next hop.
+       At hop 0 the sender populates this from sm->chains.
+       At hop h>=1 this is filled from the previous hop's received descs. */
+    std::vector<int> fwd_queue;
+
+    for (int h = 0; h < sm->num_stages; h++) {
+
+        /* --- Build fwd_queue for this hop --- */
+        if (h == 0) {
+            /* Sender creates descs with pos=1, targeting ranks[1] */
+            if (is_sender) {
+                fwd_queue.resize(sm->chains.size() * GTC_MSTAGE_DESC_SIZE);
+                for (int ci = 0; ci < (int)sm->chains.size(); ci++) {
+                    const auto &chain = sm->chains[ci];
+                    int *d = &fwd_queue[ci * GTC_MSTAGE_DESC_SIZE];
+                    d[0] = chain.payload_count;
+                    d[1] = chain.len;
+                    d[2] = 1;
+                    memcpy(&d[3], chain.ranks, GTC_MSTAGE_MAX_CHAIN_LEN * sizeof(int));
+                }
+            }
+        }
+        /* For h>=1, fwd_queue was already populated at end of previous hop */
+
+        int n_to_send = (int)fwd_queue.size() / GTC_MSTAGE_DESC_SIZE;
+
+        /* --- Allreduce: how many descs each rank will receive at this hop --- */
+        std::vector<int> hop_counts(world_size, 0);
+        for (int i = 0; i < n_to_send; i++) {
+            int *d = &fwd_queue[i * GTC_MSTAGE_DESC_SIZE];
+            int pos       = d[2];        /* receiver's position */
+            int *ranks    = &d[3];
+            hop_counts[ranks[pos]]++;
+        }
+        MPI_Allreduce(MPI_IN_PLACE, hop_counts.data(), world_size,
+                      MPI_INT, MPI_SUM, comm);
+        int n_to_recv = hop_counts[world_rank];
+
+        /* --- Isend descriptors to next hop --- */
+        std::vector<MPI_Request> hop_reqs(n_to_send);
+        for (int i = 0; i < n_to_send; i++) {
+            int *d = &fwd_queue[i * GTC_MSTAGE_DESC_SIZE];
+            int pos    = d[2];
+            int *ranks = &d[3];
+            MPI_Isend(d, GTC_MSTAGE_DESC_SIZE, MPI_INT,
+                      ranks[pos], 8301 + h, comm, &hop_reqs[i]);
+        }
+
+        /* --- Recv descriptors at this hop --- */
+        int old_n = my_n_descs;
+        my_n_descs += n_to_recv;
+        sm->intermediate_descs.resize(my_n_descs * GTC_MSTAGE_DESC_SIZE);
+        for (int i = 0; i < n_to_recv; i++) {
+            MPI_Recv(&sm->intermediate_descs[(old_n + i) * GTC_MSTAGE_DESC_SIZE],
+                     GTC_MSTAGE_DESC_SIZE, MPI_INT,
+                     MPI_ANY_SOURCE, 8301 + h, comm, MPI_STATUS_IGNORE);
+        }
+
+        if (n_to_send > 0)
+            MPI_Waitall(n_to_send, hop_reqs.data(), MPI_STATUSES_IGNORE);
+
+        /* --- Prepare fwd_queue for next hop: descs that need further relay --- */
+        fwd_queue.clear();
+        for (int i = 0; i < n_to_recv; i++) {
+            int *d = &sm->intermediate_descs[(old_n + i) * GTC_MSTAGE_DESC_SIZE];
+            int pos   = d[2];
+            int clen  = d[1];
+            if (pos < clen - 1) {
+                /* This rank is intermediate; relay to next hop with pos+1 */
+                int buf[GTC_MSTAGE_DESC_SIZE];
+                memcpy(buf, d, GTC_MSTAGE_DESC_SIZE * sizeof(int));
+                buf[2] = pos + 1;
+                fwd_queue.insert(fwd_queue.end(), buf, buf + GTC_MSTAGE_DESC_SIZE);
             }
         }
     }
 
-    sm->intermediate_descs.resize(my_n_descs * GTC_MSTAGE_DESC_SIZE);
-    for (int i = 0; i < my_n_descs; i++) {
-        MPI_Recv(&sm->intermediate_descs[i * GTC_MSTAGE_DESC_SIZE],
-                 GTC_MSTAGE_DESC_SIZE, MPI_INT,
-                 MPI_ANY_SOURCE, 8301, comm, MPI_STATUS_IGNORE);
-    }
-    if (!setup_reqs.empty())
-        MPI_Waitall((int)setup_reqs.size(), setup_reqs.data(), MPI_STATUSES_IGNORE);
-
 #if MSTAGE_DEBUG
-    fprintf(stdout, "[MSTAGE] rank %d: Phase1 done. is_sender=%d n_chains=%d my_n_descs=%d\n",
+    fprintf(stderr, "[MSTAGE] rank %d: Phase1 done. is_sender=%d n_chains=%d my_n_descs=%d\n",
             world_rank, (int)is_sender, (int)sm->chains.size(), my_n_descs);
     for (int i = 0; i < my_n_descs; i++) {
         int *descs = sm->intermediate_descs.data();
         int *ranks = MSDESC_RANKS(descs, i);
         int clen   = MSDESC_CHAINLEN(descs, i);
-        fprintf(stdout, "[MSTAGE] rank %d:   desc[%d]: payload=%d chain_len=%d my_pos=%d ranks=[",
+        fprintf(stderr, "[MSTAGE] rank %d:   desc[%d]: payload=%d chain_len=%d my_pos=%d ranks=[",
                 world_rank, i, MSDESC_PAYLOAD(descs, i), clen, MSDESC_POSITION(descs, i));
-        for (int k = 0; k < clen; k++) fprintf(stdout, "%s%d", k?",":"", ranks[k]);
-        fprintf(stdout, "]\n");
+        for (int k = 0; k < clen; k++) fprintf(stderr, "%s%d", k?",":"", ranks[k]);
+        fprintf(stderr, "]\n");
     }
 #endif
-
-    /* ============================================================ */
-    /* Phase 2: Sync global num_stages                              */
-    /* ============================================================ */
-    int local_max = 0;
-    if (is_sender) {
-        for (const auto &chain : sm->chains) {
-            int ns = chain.len - 1;
-            if (ns > local_max) local_max = ns;
-        }
-    }
-    for (int i = 0; i < my_n_descs; i++) {
-        int *descs    = sm->intermediate_descs.data();
-        int clen      = MSDESC_CHAINLEN(descs, i);
-        int ns = clen - 1;
-        if (ns > local_max) local_max = ns;
-    }
-    MPI_Allreduce(MPI_IN_PLACE, &local_max, 1, MPI_INT, MPI_MAX, comm);
-    sm->num_stages = local_max;
-
-#if MSTAGE_DEBUG
-    fprintf(stdout, "[MSTAGE] rank %d: Phase2 done. num_stages=%d\n", world_rank, sm->num_stages);
-#endif
-
-    if (sm->num_stages > GTC_MSTAGE_MAX_STAGES) {
-        fprintf(stdout, "gtc_trans_mstage_setup: num_stages=%d exceeds max %d\n",
-                sm->num_stages, GTC_MSTAGE_MAX_STAGES);
-        MPI_Abort(MPI_COMM_WORLD, 1);
-    }
 
     /* ============================================================ */
     /* Phase 3: Build per-stage action tables                       */
