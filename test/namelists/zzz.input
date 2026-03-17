@@ -51,7 +51,8 @@
     da_root = 0
     da_nc_enabled = .false.
     da_nc_force_fp32 = .false.
-    da_output_on = 1
+    da_output_enabled = .true.
+    da_run_enabled = .true.
     comm_middleware = 'mct'
     vert_coord_template = 'wrf_l32'
     vert_coord_scheme = 'hybrid'
