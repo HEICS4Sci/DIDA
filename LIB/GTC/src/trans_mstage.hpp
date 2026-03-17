@@ -436,11 +436,15 @@ void gtc_trans_mstage_run(gtc_trans *t, MPI_Comm comm, T *data,
     int run_id = run_call_count++;
     int world_rank = g->my_rank;
 
+    double t_pack_total = 0, t_mpi_total = 0, t_unpack_total = 0;
+
     for (int s = 0; s < sm->num_stages; s++) {
         auto &st = sm->stages[s];
         T *sbuf = (T *)sm->send_bufs[s];
         T *rbuf = (T *)sm->recv_bufs[s];
         int nreqs = 0;
+
+        double t0 = MPI_Wtime();
 
         /* Prepare send buffer */
         for (int i = 0; i < (int)st.sends.size(); i++) {
@@ -471,6 +475,9 @@ void gtc_trans_mstage_run(gtc_trans *t, MPI_Comm comm, T *data,
 #endif
             }
         }
+
+        double t1 = MPI_Wtime();
+        t_pack_total += (t1 - t0);
 
         /* Post Irecv */
         for (int i = 0; i < (int)st.recvs.size(); i++) {
@@ -507,6 +514,9 @@ void gtc_trans_mstage_run(gtc_trans *t, MPI_Comm comm, T *data,
         if (nreqs > 0)
             MPI_Waitall(nreqs, sm->reqs_buf.data(), MPI_STATUSES_IGNORE);
 
+        double t2 = MPI_Wtime();
+        t_mpi_total += (t2 - t1);
+
 #if MSTAGE_DEBUG
         if (run_id == 0) {
             fprintf(stdout, "[MSTAGE RUN] rank %d: stage %d Waitall done (nreqs=%d)\n",
@@ -542,5 +552,17 @@ void gtc_trans_mstage_run(gtc_trans *t, MPI_Comm comm, T *data,
 #endif
             }
         }
+
+        double t3 = MPI_Wtime();
+        t_unpack_total += (t3 - t2);
     }
+
+    // bool is_sender = (g->my_color == t->sender_color);
+    // fprintf(stdout, "[GTC PERF] rank %d run#%d %s: pack=%.3fs mpi=%.3fs unpack=%.3fs total=%.3fs strides=[%d,%d,%d,%d] n_peers=%d\n",
+    //         world_rank, run_id, is_sender ? "SEND" : "RECV",
+    //         t_pack_total, t_mpi_total, t_unpack_total,
+    //         t_pack_total + t_mpi_total + t_unpack_total,
+    //         strides[0], strides[1], strides[2], strides[3],
+    //         g->num_peers);
+    // fflush(stdout);
 }

@@ -220,32 +220,59 @@ static inline int peer_payload_count(const gtc_peer *p) {
          * (p->overlap_wed - p->overlap_wst + 1);
 }
 
+struct pack_dim_info {
+    int count;
+    int data_stride;
+    int local_offset;
+};
+
+static inline void compute_pack_dims(
+    const int strides[4], const gtc_peer *p,
+    int my_xst, int my_yst, int my_zst, int my_wst,
+    pack_dim_info dims[4], int order[4])
+{
+    dims[0] = { p->overlap_xed - p->overlap_xst + 1, strides[0], p->overlap_xst - my_xst };
+    dims[1] = { p->overlap_yed - p->overlap_yst + 1, strides[1], p->overlap_yst - my_yst };
+    dims[2] = { p->overlap_zed - p->overlap_zst + 1, strides[2], p->overlap_zst - my_zst };
+    dims[3] = { p->overlap_wed - p->overlap_wst + 1, strides[3], p->overlap_wst - my_wst };
+    order[0] = 0; order[1] = 1; order[2] = 2; order[3] = 3;
+    for (int i = 0; i < 3; i++)
+        for (int j = i + 1; j < 4; j++)
+            if (dims[order[i]].data_stride < dims[order[j]].data_stride) {
+                int tmp = order[i]; order[i] = order[j]; order[j] = tmp;
+            }
+}
+
 template <typename T>
 static void pack_overlap(const T *data,
                          int my_xst, int my_yst, int my_zst, int my_wst,
                          const int strides[4],
                          const gtc_peer *p, T *buf) {
-    int nx  = p->overlap_xed - p->overlap_xst + 1;
-    int ix1 = p->overlap_xst - my_xst;
+    pack_dim_info dims[4];
+    int order[4];
+    compute_pack_dims(strides, p, my_xst, my_yst, my_zst, my_wst, dims, order);
+
+    const pack_dim_info &d0 = dims[order[0]];
+    const pack_dim_info &d1 = dims[order[1]];
+    const pack_dim_info &d2 = dims[order[2]];
+    const pack_dim_info &d3 = dims[order[3]];
+
     int pos = 0;
-    bool x_contiguous = (strides[0] == 1);
-    for (int iw = p->overlap_wst; iw <= p->overlap_wed; iw++) {
-        int lw = iw - my_wst;
-        for (int iz = p->overlap_zst; iz <= p->overlap_zed; iz++) {
-            int lz = iz - my_zst;
-            for (int iy = p->overlap_yst; iy <= p->overlap_yed; iy++) {
-                int ly = iy - my_yst;
-                int base = lw * strides[3]
-                         + lz * strides[2]
-                         + ly * strides[1]
-                         + ix1 * strides[0];
-                if (x_contiguous) {
-                    memcpy(&buf[pos], &data[base], nx * sizeof(T));
+    bool innermost_contiguous = (d3.data_stride == 1);
+    for (int i0 = 0; i0 < d0.count; i0++) {
+        int base0 = (d0.local_offset + i0) * d0.data_stride;
+        for (int i1 = 0; i1 < d1.count; i1++) {
+            int base1 = base0 + (d1.local_offset + i1) * d1.data_stride;
+            for (int i2 = 0; i2 < d2.count; i2++) {
+                int base2 = base1 + (d2.local_offset + i2) * d2.data_stride;
+                if (innermost_contiguous) {
+                    memcpy(&buf[pos], &data[base2 + d3.local_offset], d3.count * sizeof(T));
                 } else {
-                    for (int ix = 0; ix < nx; ix++)
-                        buf[pos + ix] = data[base + ix * strides[0]];
+                    int base3 = base2 + d3.local_offset * d3.data_stride;
+                    for (int i3 = 0; i3 < d3.count; i3++)
+                        buf[pos + i3] = data[base3 + i3 * d3.data_stride];
                 }
-                pos += nx;
+                pos += d3.count;
             }
         }
     }
@@ -256,27 +283,31 @@ static void unpack_overlap(const T *buf, T *data,
                            int my_xst, int my_yst, int my_zst, int my_wst,
                            const int strides[4],
                            const gtc_peer *p) {
-    int nx  = p->overlap_xed - p->overlap_xst + 1;
-    int ix1 = p->overlap_xst - my_xst;
+    pack_dim_info dims[4];
+    int order[4];
+    compute_pack_dims(strides, p, my_xst, my_yst, my_zst, my_wst, dims, order);
+
+    const pack_dim_info &d0 = dims[order[0]];
+    const pack_dim_info &d1 = dims[order[1]];
+    const pack_dim_info &d2 = dims[order[2]];
+    const pack_dim_info &d3 = dims[order[3]];
+
     int pos = 0;
-    bool x_contiguous = (strides[0] == 1);
-    for (int iw = p->overlap_wst; iw <= p->overlap_wed; iw++) {
-        int lw = iw - my_wst;
-        for (int iz = p->overlap_zst; iz <= p->overlap_zed; iz++) {
-            int lz = iz - my_zst;
-            for (int iy = p->overlap_yst; iy <= p->overlap_yed; iy++) {
-                int ly = iy - my_yst;
-                int base = lw * strides[3]
-                         + lz * strides[2]
-                         + ly * strides[1]
-                         + ix1 * strides[0];
-                if (x_contiguous) {
-                    memcpy(&data[base], &buf[pos], nx * sizeof(T));
+    bool innermost_contiguous = (d3.data_stride == 1);
+    for (int i0 = 0; i0 < d0.count; i0++) {
+        int base0 = (d0.local_offset + i0) * d0.data_stride;
+        for (int i1 = 0; i1 < d1.count; i1++) {
+            int base1 = base0 + (d1.local_offset + i1) * d1.data_stride;
+            for (int i2 = 0; i2 < d2.count; i2++) {
+                int base2 = base1 + (d2.local_offset + i2) * d2.data_stride;
+                if (innermost_contiguous) {
+                    memcpy(&data[base2 + d3.local_offset], &buf[pos], d3.count * sizeof(T));
                 } else {
-                    for (int ix = 0; ix < nx; ix++)
-                        data[base + ix * strides[0]] = buf[pos + ix];
+                    int base3 = base2 + d3.local_offset * d3.data_stride;
+                    for (int i3 = 0; i3 < d3.count; i3++)
+                        data[base3 + i3 * d3.data_stride] = buf[pos + i3];
                 }
-                pos += nx;
+                pos += d3.count;
             }
         }
     }
