@@ -132,15 +132,16 @@ def launch_verification(output_path, use_nc, namelist_path, platform, num_proces
 
         if platform == "kp":
             num_nodes = (num_processes + ntasks_per_node - 1) // ntasks_per_node
+            vv_dir = os.path.dirname(os.path.abspath(__file__))
             os.environ["vv_num_proc"] = str(num_processes)
-            os.environ["vv_script"] = script
-            os.environ["vv_output_path"] = output_path
-            os.environ["vv_namelist_path"] = namelist_path
+            os.environ["vv_script"] = os.path.join(vv_dir, script)
+            os.environ["vv_output_path"] = os.path.join(vv_dir, output_path)
+            os.environ["vv_namelist_path"] = os.path.join(vv_dir, namelist_path)
             cmd = [
-                "dsub", "-q", "q_ky_perf",
+                "dsub", "-q", "q_ky_perf1",
                 "-nn", str(num_nodes), "--replica", str(num_nodes),
                 "-n", "dida_vv", "-x", "job",
-                "-oo", "log.out", "-eo", "log.err",
+                "-oo", f"{output_path}/log.out", "-eo", f"{output_path}/log.err",
                 "./submit/vv_kp.sh"
             ]
         elif platform == "x86":
@@ -197,14 +198,16 @@ def launch_verification(output_path, use_nc, namelist_path, platform, num_proces
 if __name__ == "__main__":
     # ===== 基础路径（DIDA test路径）=====
     base_root = "/home/thdida_group/zhouyx/data/DIDA/test/"
-    base_root = "/home/share/zhouyongxiao/DIDA-bak/test/"
-    base_root = "/home/thdida_group/zhouyx/data/DIDA-bak/test/"
+    base_root = "/home/thdida_group/zhouyx/data/DIDA/test/"
+    base_root = "/home/share/zhouyongxiao/DIDA/test/"
     cases = ["20260227"]
     cases = ["fuxi_153mem"]
     cases = ["validate"]
     cases = ["kp-16mem"]
     cases = ["L1-cfengwu-new-gt"]
-    cases = ["fuxi_16mem"]
+    cases = ["m192", "m288"]
+    # cases = ["m288"]
+    # cases = ["m192"]
 
     # 检测平台
     platform = get_platform()
@@ -319,17 +322,18 @@ if __name__ == "__main__":
         os.system(f"rm -rf {out_dir}")
         os.makedirs(out_dir, exist_ok=True)
 
-        # ===== 保存配置文件 =====
+        # ===== 保存配置文件到 case 专属目录，避免多 case 共享同一 ini =====
         shutil.copy(namelist_file, os.path.join(out_dir, "namelists.input"))
-        shutil.copy(ini, os.path.join(out_dir, "initial_for_obstat.input"))
+        case_ini = os.path.join(out_dir, "initial_for_obstat.input")
+        shutil.copy(ini, case_ini)
 
         print(f"[INFO] namelist & ini saved to {out_dir}", flush=True)
 
-        # ===== 启动任务 =====
+        # ===== 启动任务（使用 case 专属 ini，支持多 case 并行）=====
         launch_verification(
             output_path=out_dir,
             use_nc=use_nc,
-            namelist_path=ini,
+            namelist_path=case_ini,
             platform=platform,
             num_processes=num_processes
         )

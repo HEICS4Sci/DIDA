@@ -1,10 +1,11 @@
 
 # python3 calc_mem.py --from-namelist ../test/namelists/L1.input --O 32134 --M 102400 --B-mct 8
+python3 calc_mem.py --from-namelist ../test/namelists/zyx_m816.input --O 32134 --M 102400 --B-mct 8
 
 # python3 calc_mem.py --from-namelist ../test/namelists/fuxi_16mem.input --O 57122 --M 102400 --B-mct 8
 # python3 calc_mem.py --from-namelist ../test/namelists/fuxi_153mem.input --O 14365 --M 102400 --B-mct 8
 # python3 calc_mem.py --from-namelist ../test/namelists/fuxi_153mem.input --O 14365 --M 102400 --B-mct 4
-python3 calc_mem.py --from-namelist ../test/fuxi_153mem/namelists.input --O 14365 --M 102400 --B-mct 4
+# python3 calc_mem.py --from-namelist ../test/fuxi_153mem/namelists.input --O 14365 --M 102400 --B-mct 4
 # python3 calc_mem.py --from-namelist ../test/fuxi_153mem-vert/namelists.input --O 14365 --M 102400 --B-mct 4
 
 #python3 calc_mem.py --from-namelist ../test/mem-100km/namelists.input --O 1012 --M 102400 --B-mct 8

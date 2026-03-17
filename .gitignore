@@ -7,7 +7,7 @@ build
 anal/vv/output/
 anal/vv/log.err
 anal/vv/log.out
-anal/vv/vv-rankfile
+anal/vv/*rankfile
 test/*
 !test/namelists
 !test/submit

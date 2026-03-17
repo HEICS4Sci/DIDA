@@ -51,7 +51,7 @@
     da_root = 0
     da_nc_enabled = .true.
     da_nc_force_fp32 = .true.
-    da_output_enabled = .true.
+    da_output_enabled = .false.
     da_run_enabled = .true.
     init_enabled = .true.
     GPTLpr_enabled = .false.

@@ -18,7 +18,7 @@ export OMPI_MCA_rmaps_base_display_map=0            # 打印绑定信息
 nodes=($(awk '{print $1}' ${CCS_ALLOC_FILE} | sort -u))
 
 # 初始化 Rankfile
-RFPATH=vv-rankfile
+RFPATH=${CCS_JOB_ID}-rankfile
 > ${RFPATH}
 
 GLOBAL_RANK=0

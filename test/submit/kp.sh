@@ -114,7 +114,9 @@ if [[ "${KML_BLAS_USE_HBM:-0}" == "1" ]]; then
     echo "=== Setting hugepage Finished ==="
     HUGEPAGE_ENABLED=1
 else
-    echo "=== KML_BLAS_USE_HBM not set or 0: Skipping hugepage setup ==="
+    echo "=== KML_BLAS_USE_HBM not set or 0: Disabling hugepage ==="
+    set_hugepage_all_nodes 0 0 0 0 0 0 0 0
+    echo "=== Disabling hugepage Finished ==="
     HUGEPAGE_ENABLED=0
 fi
 
