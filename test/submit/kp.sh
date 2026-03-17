@@ -104,7 +104,7 @@ AI_MPI_RUN_ARGS=""
 # 大页设置工具函数：mpirun -npernode 1 在所有节点上并行执行
 HUGEPAGE_PROXY="/home/share/zhouyongxiao/share/performance_tune"
 set_hugepage_all_nodes() {
-    mpirun -npernode 1 bash -c "cd $HUGEPAGE_PROXY && ./root_proxy hugepage.sh $*"
+    mpirun -npernode 1 bash -c "cd $HUGEPAGE_PROXY && ./root_proxy hugepage.sh $* quiet"
 }
 
 # 设置大页（仅当 KML_BLAS_USE_HBM=1 时，所有节点）

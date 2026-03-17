@@ -162,8 +162,8 @@ program dida
   t1 = MPI_Wtime()
   elapsed = t1 - t0
 
-  call GPTLpr(myglobalrank)
-  if (.not. ai_use_python) then
+  if (GPTLpr_enabled) call GPTLpr(myglobalrank)
+  if (GPTLpr_summary_enabled .and. .not. ai_use_python) then
     call GPTLpr_summary_file(MPI_COMM_WORLD, "dida.summary")
   end if
   call GPTLfinalize()

@@ -277,8 +277,8 @@ contains
       call nn_send_to_letkf(8001 + ts, .false.)
       call log_notice("END: NN->LETKF, Cycle "//to_str(ts))
 
-      call GPTLpr(nn_global_rk)
-      call GPTLpr_summary_file(MPI_NN_GROUP, "nn_cycle"//to_str(ts)//".summary")
+      if (GPTLpr_enabled) call GPTLpr(nn_global_rk)
+      if (GPTLpr_summary_enabled) call GPTLpr_summary_file(MPI_NN_GROUP, "nn_cycle"//to_str(ts)//".summary")
     end do
   contains
     subroutine nn_init_members()

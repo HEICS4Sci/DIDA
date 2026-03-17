@@ -10,6 +10,7 @@ module coupler_log
   character*10 :: mytime
   integer  :: myrank
   integer :: ierr
+  logical :: log_from_root = .false.
   private
 
 #ifdef LOG_MINFO
@@ -122,6 +123,7 @@ contains
     character(*), intent(in) :: message
     character(*), intent(in), optional :: file
     integer, intent(in), optional :: line
+    if (.not. DIDA_log_enabled .and. .not. log_from_root) return
 
 #ifdef DIDA_SW
     mytime = ' '
@@ -261,7 +263,9 @@ contains
     call MPI_COMM_RANK(MPI_COMM_WORLD, myrank, ierr)
 
     if(myrank == 0) then
+      log_from_root = .true.
       call log_notice(message, file, line)
+      log_from_root = .false.
     end if
   end subroutine
 

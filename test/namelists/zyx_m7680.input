@@ -7,8 +7,8 @@
     init_from_nn = .true.   ! 若为 .false.，则 LETKF 进程数须大于等于 NN 进程数
     obs_root_path = '/home/share/eapp_data/202601071527/datacopy_20260103/era5_13level_201801/'
     forcing_path  = '/online1/thdida_group/share/fuxi_bell/test_data/forcing/d2m/'  ! Fuxi 需要海温强迫，不参与同化
-    checkpoint_path = '/home/xuewei/ddn/jxt/dida_chk/'
-    checkpoint_enabled = 0
+    checkpoint_path = '/online1/thdida_group/share/dida26_checkpoint'
+    checkpoint_enabled = .false.
     checkpoint_freq = 2
     double_checkpoint = 0
     num_lon = 1440
@@ -18,12 +18,12 @@
     atm_phase_diff = 1800
     da_endnn_in_seconds = 30
     da_start_time = 2018, 1, 1, 0, 0
-    end_time = 2018, 1, 1, 6, 0
+    end_time = 2018, 1, 1, 12, 0
     da_in_seconds = 21600
-    atm_ensemble_total = 10863
+    atm_ensemble_total = 7680
     atm_ensemble_group = 0
     da_ensemble = 1
-    svr_ensemble = 10863
+    svr_ensemble = 7680
     da_var_name = 'phi:q:u:v:pt'
     dnn_var_name = '10u:10v:T2m:msl:phi:q:u:v:pt'
     dnn_var_lev = 1, 1, 1, 1, 13, 13, 13, 13, 13
@@ -33,34 +33,37 @@
     da_asynchronous = 0
     da_mode = 0
     ai_use_python             = .false.
-    ai_share_process          = .true.
-    cfengwu_enabled            = .false.
+    ai_share_process          = .false.
     ai_model_name             = "Fengwu" ! 支持 "Fuxi" or "Fengwu"
     ai_num_lev                = 69 ! Fuxi 70 ;  Fengwu 69
-    fengwu_config_file       = "/online1/thdida_group/share/exptest/fengwu-lite/configs/model_1440x721.yaml"
-    fengwu_checkpoint_path   = "/online1/thdida_group/share/exptest/fengwu-lite/configs/weights_128x256_22.bin"
-    fengwu_mean_file         = "/online1/thdida_group/share/exptest/fengwu-lite/configs/fengwu_mean.npy"
-    fengwu_std_file          = "/online1/thdida_group/share/exptest/fengwu-lite/configs/fengwu_std.npy"
+    cfengwu_enabled            = .true.
+    fengwu_config_file       = "/home/share/zhouyongxiao/share/exptest/fengwu-lite/configs/model_1440x721.yaml"
+    fengwu_checkpoint_path   = "/home/share/zhouyongxiao/share/exptest/fengwu-lite/configs/weights_128x256_22.bin"
+    fengwu_mean_file         = "/home/share/zhouyongxiao/share/exptest/fengwu-lite/configs/fengwu_mean.npy"
+    fengwu_std_file          = "/home/share/zhouyongxiao/share/exptest/fengwu-lite/configs/fengwu_std.npy"
     atm_group = 0
     atm_group_num = 0
-    atm_stride = 11250
+    atm_stride = 262144000
     atm_root = 0
-    da_group = 11250
+    da_group = 262144000
     da_group_num = 1
-    da_stride = 11250
+    da_stride = 262144000
     da_root = 0
-    da_nc_enabled = .false.
+    da_nc_enabled = .true.
     da_nc_force_fp32 = .true.
     da_output_enabled = .true.
     da_run_enabled = .true.
     init_enabled = .true.
-    comm_middleware = 'mct'
+    GPTLpr_enabled = .false.
+    GPTLpr_summary_enabled = .true.
+    DIDA_log_enabled = .false.
+    comm_middleware = 'gtc' ! gtc,gt,mct
     vert_coord_template = 'wrf_l32'
     vert_coord_scheme = 'hybrid'
 /
 
 &namelist_atm
-    member_total = 16
+    member_total = 7680
     num_proc_total = 60
     partition_type = 'irregular'
     irr_part = 1
@@ -114,6 +117,8 @@
     obs_hrz_interval_lon = 4
     obs_hrz_interval_lat = 4
     obs_pole_lon_num = 5
+    lat_a = 50.0
+    lat_b = 85.0
     obs_vtc_interval = 1
     obs_var_name = 'phi', 'q', 'u', 'v', 'pt'
     obs_err = 0.23
@@ -151,7 +156,8 @@
     ! 待扰动的集合成员文件数(暂时只支持153)
     num_members_files = 153
     ! perlin扰动成员数量(长度等于num_members_files)
-    perlin_member_counts = 153*71 ! 4, 12, 151*2 (318 member)   
+    ! perlin_member_counts = 16, 152*0 ! 4, 12, 151*2 (318 member)   
+    perlin_member_counts = 30*51, 123*50   
     ! perlin参数
     perlin_std_profile =
         5.6104536, 4.7982206, 21.320108, 1336.2115, 3755.281, 4357.5884,              

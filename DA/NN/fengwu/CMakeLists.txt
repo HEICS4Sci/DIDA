@@ -52,7 +52,7 @@ option(OGELU "bias-then-GELU in op_linear_gelu" ${_OPT_DEFAULT})
 option(CONVO "op_conv_transpose2d in decoder" ${_OPT_DEFAULT})
 option(ELO   "op_layer_norm in encoder final norm" ${_OPT_DEFAULT})
 option(EPO   "sgemm_ for encoder projection" ${_OPT_DEFAULT})
-option(FENGWU_VERBOSE "fengwu_printf/fengwu_eprintf output" ON)
+option(FENGWU_VERBOSE "fengwu_printf/fengwu_eprintf output" OFF)
 
 if(FENGWU_VERBOSE)
   add_compile_definitions(FENGWU_VERBOSE=1)

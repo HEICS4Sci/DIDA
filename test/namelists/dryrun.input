@@ -58,6 +58,9 @@
     da_output_enabled = .false.
     da_run_enabled = .false.
     init_enabled = .false.
+    GPTLpr_enabled = .false.
+    GPTLpr_summary_enabled = .true.
+    DIDA_log_enabled = .false.
     comm_middleware = 'gtc'
     vert_coord_template = 'wrf_l32'
     vert_coord_scheme = 'hybrid'

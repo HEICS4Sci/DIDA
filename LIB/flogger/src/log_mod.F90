@@ -9,6 +9,8 @@ module log_mod
 #endif
 #ifdef LOG_MINFO
   use coupler_config
+#else
+  use coupler_config, only: DIDA_log_enabled
 #endif
 
   implicit none
@@ -26,6 +28,7 @@ module log_mod
   character*10 :: mytime
   integer  :: myrank
   integer :: ierr
+  logical :: log_from_root = .false.
   private
 
   public log_init
@@ -123,6 +126,7 @@ contains
     integer, intent(in), optional :: line
 
     logical is_redirected
+    if (.not. DIDA_log_enabled .and. .not. log_from_root) return
     is_redirected = (isatty(6) == 0)
 
 #ifdef DIDA_SW
@@ -426,7 +430,9 @@ contains
 #else
     if(myrank == 0) then
 #endif
+      log_from_root = .true.
       call log_notice(message, file, line)
+      log_from_root = .false.
     end if
   end subroutine
 

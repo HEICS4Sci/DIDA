@@ -122,6 +122,9 @@ module coupler_config
   logical :: da_output_enabled = .true.
   logical :: da_run_enabled = .true.
   logical :: init_enabled = .true.
+  logical :: GPTLpr_enabled = .true.
+  logical :: GPTLpr_summary_enabled = .true.
+  logical :: DIDA_log_enabled = .true.
   ! DA<->NN 通信中间件: 'mct' 或 'gt'，默认 mct
   character(16) :: comm_middleware = 'mct'
 
@@ -186,6 +189,9 @@ module coupler_config
     da_output_enabled      , &
     da_run_enabled         , &
     init_enabled           , &
+    GPTLpr_enabled         , &
+    GPTLpr_summary_enabled , &
+    DIDA_log_enabled       , &
     comm_middleware
 
 end module coupler_config 
