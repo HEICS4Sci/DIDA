@@ -226,6 +226,7 @@ struct pack_dim_info {
     int count;
     int data_stride;
     int local_offset;
+    int buf_stride;
 };
 
 static inline void compute_pack_dims(
@@ -233,15 +234,27 @@ static inline void compute_pack_dims(
     int my_xst, int my_yst, int my_zst, int my_wst,
     pack_dim_info dims[4], int order[4])
 {
-    dims[0] = { p->overlap_xed - p->overlap_xst + 1, strides[0], p->overlap_xst - my_xst };
-    dims[1] = { p->overlap_yed - p->overlap_yst + 1, strides[1], p->overlap_yst - my_yst };
-    dims[2] = { p->overlap_zed - p->overlap_zst + 1, strides[2], p->overlap_zst - my_zst };
-    dims[3] = { p->overlap_wed - p->overlap_wst + 1, strides[3], p->overlap_wst - my_wst };
+    dims[0] = { p->overlap_xed - p->overlap_xst + 1, strides[0], p->overlap_xst - my_xst, 0 };
+    dims[1] = { p->overlap_yed - p->overlap_yst + 1, strides[1], p->overlap_yst - my_yst, 0 };
+    dims[2] = { p->overlap_zed - p->overlap_zst + 1, strides[2], p->overlap_zst - my_zst, 0 };
+    dims[3] = { p->overlap_wed - p->overlap_wst + 1, strides[3], p->overlap_wst - my_wst, 0 };
+    /* Canonical buffer layout: x(dim0) varies fastest, then y, z, w outermost.
+       Both sender and receiver compute identical overlap counts for the same
+       peer pair, so buf_strides are guaranteed to match even when their local
+       data layouts differ. */
+    dims[0].buf_stride = 1;
+    dims[1].buf_stride = dims[0].count;
+    dims[2].buf_stride = dims[0].count * dims[1].count;
+    dims[3].buf_stride = dims[0].count * dims[1].count * dims[2].count;
+    /* Sort dimensions by data_stride descending so that the innermost loop
+       accesses memory with the smallest stride (best cache utilization).
+       The canonical buf_stride mapping (above) ensures correctness regardless
+       of loop order. */
     order[0] = 0; order[1] = 1; order[2] = 2; order[3] = 3;
     for (int i = 0; i < 3; i++)
         for (int j = i + 1; j < 4; j++)
             if (dims[order[i]].data_stride < dims[order[j]].data_stride) {
-                int tmp = order[i]; order[i] = order[j]; order[j] = tmp;
+                int t = order[i]; order[i] = order[j]; order[j] = t;
             }
 }
 
@@ -259,22 +272,22 @@ static void pack_overlap(const T *data,
     const pack_dim_info &d2 = dims[order[2]];
     const pack_dim_info &d3 = dims[order[3]];
 
-    int pos = 0;
-    bool innermost_contiguous = (d3.data_stride == 1);
+    bool use_memcpy = (d3.data_stride == 1 && d3.buf_stride == 1);
     for (int i0 = 0; i0 < d0.count; i0++) {
-        int base0 = (d0.local_offset + i0) * d0.data_stride;
+        int doff0 = (d0.local_offset + i0) * d0.data_stride;
+        int boff0 = i0 * d0.buf_stride;
         for (int i1 = 0; i1 < d1.count; i1++) {
-            int base1 = base0 + (d1.local_offset + i1) * d1.data_stride;
+            int doff1 = doff0 + (d1.local_offset + i1) * d1.data_stride;
+            int boff1 = boff0 + i1 * d1.buf_stride;
             for (int i2 = 0; i2 < d2.count; i2++) {
-                int base2 = base1 + (d2.local_offset + i2) * d2.data_stride;
-                if (innermost_contiguous) {
-                    memcpy(&buf[pos], &data[base2 + d3.local_offset], d3.count * sizeof(T));
+                int doff2 = doff1 + (d2.local_offset + i2) * d2.data_stride;
+                int boff2 = boff1 + i2 * d2.buf_stride;
+                if (use_memcpy) {
+                    memcpy(&buf[boff2], &data[doff2 + d3.local_offset], d3.count * sizeof(T));
                 } else {
-                    int base3 = base2 + d3.local_offset * d3.data_stride;
                     for (int i3 = 0; i3 < d3.count; i3++)
-                        buf[pos + i3] = data[base3 + i3 * d3.data_stride];
+                        buf[boff2 + i3 * d3.buf_stride] = data[doff2 + (d3.local_offset + i3) * d3.data_stride];
                 }
-                pos += d3.count;
             }
         }
     }
@@ -294,22 +307,22 @@ static void unpack_overlap(const T *buf, T *data,
     const pack_dim_info &d2 = dims[order[2]];
     const pack_dim_info &d3 = dims[order[3]];
 
-    int pos = 0;
-    bool innermost_contiguous = (d3.data_stride == 1);
+    bool use_memcpy = (d3.data_stride == 1 && d3.buf_stride == 1);
     for (int i0 = 0; i0 < d0.count; i0++) {
-        int base0 = (d0.local_offset + i0) * d0.data_stride;
+        int doff0 = (d0.local_offset + i0) * d0.data_stride;
+        int boff0 = i0 * d0.buf_stride;
         for (int i1 = 0; i1 < d1.count; i1++) {
-            int base1 = base0 + (d1.local_offset + i1) * d1.data_stride;
+            int doff1 = doff0 + (d1.local_offset + i1) * d1.data_stride;
+            int boff1 = boff0 + i1 * d1.buf_stride;
             for (int i2 = 0; i2 < d2.count; i2++) {
-                int base2 = base1 + (d2.local_offset + i2) * d2.data_stride;
-                if (innermost_contiguous) {
-                    memcpy(&data[base2 + d3.local_offset], &buf[pos], d3.count * sizeof(T));
+                int doff2 = doff1 + (d2.local_offset + i2) * d2.data_stride;
+                int boff2 = boff1 + i2 * d2.buf_stride;
+                if (use_memcpy) {
+                    memcpy(&data[doff2 + d3.local_offset], &buf[boff2], d3.count * sizeof(T));
                 } else {
-                    int base3 = base2 + d3.local_offset * d3.data_stride;
                     for (int i3 = 0; i3 < d3.count; i3++)
-                        data[base3 + i3 * d3.data_stride] = buf[pos + i3];
+                        data[doff2 + (d3.local_offset + i3) * d3.data_stride] = buf[boff2 + i3 * d3.buf_stride];
                 }
-                pos += d3.count;
             }
         }
     }
