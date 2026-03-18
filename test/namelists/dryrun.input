@@ -61,7 +61,7 @@
     GPTLpr_enabled = .false.
     GPTLpr_summary_enabled = .true.
     DIDA_log_enabled = .false.
-    comm_middleware = 'gtc'
+    comm_middleware = 'gt'
     vert_coord_template = 'wrf_l32'
     vert_coord_scheme = 'hybrid'
 /

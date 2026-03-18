@@ -76,6 +76,7 @@ COMMON_ARGS="--mca rmaps_rank_file_physical true \
     --mca coll_tuned_use_dynamic_rules true \
     --mca coll_tuned_alltoallv_algorithm 1\
     --mca plm_rsh_agent /usr/bin/ssh \
+    --mca plm_rsh_args \"-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null\" \
     -x DIDA_TEST_MXN=0 \
     -x PATH \
     -x LD_LIBRARY_PATH \
@@ -101,47 +102,57 @@ COMMON_ARGS="--mca rmaps_rank_file_physical true \
 LETKF_MPI_RUN_ARGS=""
 AI_MPI_RUN_ARGS=""
 
-# 大页设置工具函数：mpirun -npernode 1 在所有节点上并行执行
+# --- 生成 wrapper 脚本：大页 setup/teardown + 执行实际程序 ---
+# 利用 flock + OMPI_COMM_WORLD_LOCAL_RANK：每节点由抢到锁的第一个进程操作大页
 HUGEPAGE_PROXY="/home/share/zhouyongxiao/share/performance_tune"
-set_hugepage_all_nodes() {
-    mpirun -npernode 1 bash -c "cd $HUGEPAGE_PROXY && ./root_proxy hugepage.sh $* quiet"
-}
-
-# 设置大页（仅当 KML_BLAS_USE_HBM=1 时，所有节点）
-if [[ "${KML_BLAS_USE_HBM:-0}" == "1" ]]; then
-    echo "=== KML_BLAS_USE_HBM=1: Setting hugepage on ${#nodes[@]} nodes: ${nodes[*]} ==="
-    set_hugepage_all_nodes 0 0 0 0 0 2044 0 0
-    echo "=== Setting hugepage Finished ==="
-    HUGEPAGE_ENABLED=1
-else
-    echo "=== KML_BLAS_USE_HBM not set or 0: Disabling hugepage ==="
-    set_hugepage_all_nodes 0 0 0 0 0 0 0 0
-    echo "=== Disabling hugepage Finished ==="
-    HUGEPAGE_ENABLED=0
+WRAPPER=${CCS_JOB_ID}-wrapper.sh
+cat > ${WRAPPER} << WRAPPER_EOF
+#!/bin/bash
+HPFLAG="/tmp/dida_hugepage_\$(hostname).ready"
+if [[ "\${KML_BLAS_USE_HBM:-0}" == "1" ]]; then
+    if [[ "\${OMPI_COMM_WORLD_RANK}" == "0" ]]; then
+        echo "=== KML_BLAS_USE_HBM=1: Setting hugepage on all nodes ==="
+    fi
+    if [[ "\${OMPI_COMM_WORLD_LOCAL_RANK}" == "0" ]]; then
+        rm -f \${HPFLAG}
+        (cd ${HUGEPAGE_PROXY} && ./root_proxy hugepage.sh 0 0 0 0 0 2044 0 0 quiet)
+        touch \${HPFLAG}
+    else
+        while [[ ! -f \${HPFLAG} ]]; do sleep 0.1; done
+    fi
+    if [[ "\${OMPI_COMM_WORLD_RANK}" == "0" ]]; then
+        echo "=== Setting hugepage Finished ==="
+    fi
 fi
+"\$@"
+EXIT_CODE=\$?
+if [[ "\${KML_BLAS_USE_HBM:-0}" == "1" ]]; then
+    if [[ "\${OMPI_COMM_WORLD_RANK}" == "0" ]]; then
+        echo "=== Closing hugepage on all nodes ==="
+    fi
+    if [[ "\${OMPI_COMM_WORLD_LOCAL_RANK}" == "0" ]]; then
+        (cd ${HUGEPAGE_PROXY} && ./root_proxy hugepage.sh 0 0 0 0 0 0 0 0 quiet)
+        rm -f \${HPFLAG}
+    fi
+    if [[ "\${OMPI_COMM_WORLD_RANK}" == "0" ]]; then
+        echo "=== Closing hugepage Finished ==="
+    fi
+fi
+exit \$EXIT_CODE
+WRAPPER_EOF
+chmod +x ${WRAPPER}
 
-
-# --- 构造运行命令 ---
+# --- 构造运行命令（单次 mpirun，wrapper 内嵌大页逻辑）---
 if [[ "$ai_use_python" == "true" ]]; then
-    # MPMD 模式：DA + AI；Python 从 namelist 路径自读配置
     CMD="mpirun --rankfile ${RFPATH} \
-        -n $num_proc_da $LETKF_MPI_RUN_ARGS $COMMON_ARGS ./dida.exe ./namelists.input : \
-        -n $num_proc_ai $AI_MPI_RUN_ARGS $COMMON_ARGS /home/share/zhouyongxiao/miniconda3/envs/torch2.9/bin/python ./$py_script \"$namelist_path\""
+        -n $num_proc_da $LETKF_MPI_RUN_ARGS $COMMON_ARGS ./${WRAPPER} ./dida.exe ./namelists.input : \
+        -n $num_proc_ai $AI_MPI_RUN_ARGS $COMMON_ARGS ./${WRAPPER} /home/share/zhouyongxiao/miniconda3/envs/torch2.9/bin/python ./$py_script \"$namelist_path\""
 else
-    # 纯 DA 模式
-    # 如果此时 num_proc 对应的 rankfile 不同，请确保 RFPATH 正确
-    CMD="mpirun --rankfile ${RFPATH} -n $num_proc $COMMON_ARGS ./dida.exe ./namelists.input"
+    CMD="mpirun --rankfile ${RFPATH} -n $num_proc $COMMON_ARGS ./${WRAPPER} ./dida.exe ./namelists.input"
 fi
 
 echo "=== Running Command ==="
 echo "$CMD"
 eval $CMD
 echo "=== Running Finished ==="
-
-# 关闭大页（仅当之前开启过，所有节点）
-if [[ "$HUGEPAGE_ENABLED" == "1" ]]; then
-    echo "=== Closing hugepage on ${#nodes[@]} nodes ==="
-    set_hugepage_all_nodes 0 0 0 0 0 0 0 0
-    echo "=== Closing hugepage Finished ==="
-fi
 

@@ -43,11 +43,11 @@
     fengwu_std_file          = "/home/share/zhouyongxiao/share/exptest/fengwu-lite/configs/fengwu_std.npy"
     atm_group = 0
     atm_group_num = 0
-    atm_stride = 4096
+    atm_stride = 2048
     atm_root = 0
-    da_group = 4096
+    da_group = 2048
     da_group_num = 1
-    da_stride = 4096
+    da_stride = 2048
     da_root = 0
     da_nc_enabled = .true.
     da_nc_force_fp32 = .true.
@@ -56,8 +56,8 @@
     init_enabled = .true.
     GPTLpr_enabled = .false.
     GPTLpr_summary_enabled = .true.
-    DIDA_log_enabled = .false.
-    comm_middleware = 'gtc' ! gtc,gt,mct
+    DIDA_log_enabled = .true.
+    comm_middleware = 'gt' ! gtc,gt,mct
     vert_coord_template = 'wrf_l32'
     vert_coord_scheme = 'hybrid'
 /

@@ -20,6 +20,7 @@ module da_parallel
   use coupler_config, ens => atm_ensemble_total
   use da_namelist_mod
   use flogger
+  use check_nan_mod
   ! use coupler_config, only:vert_coord_scheme, vert_coord_template
   ! use da_namelist_mod, only:obs_hrz_interval_lon, &
   ! obs_hrz_interval_lat, obs_vtc_interval, &
@@ -268,15 +269,11 @@ contains
     end if
 
     ! dnn2letkf
+    call check_nan(xb_in, ens, n_max, nlat + 2*da_halo, nlon + 2*da_halo, "xb_in (bg)")
+
     do i = 1 - da_halo, nlon + da_halo
       do j = 1 - da_halo, nlat + da_halo
         do k = 1, n_max
-          do ens_num = 1, ens
-            if (isnan(xb_in(ens_num, k, j, i))) then
-              print *, rank, "bg nan!!!", k, j, i
-              stop
-            end if
-          end do
           axb(k, j, i) = sum(xb_in(1:ens, k, j, i))/real(ens)
           xb(1:ens, k, j, i) = xb_in(1:ens, k, j, i) - axb(k, j, i)
 #if (HALF_PRECISION == 1)

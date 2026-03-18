@@ -64,6 +64,11 @@ contains
 
     ! 计时
     double precision :: start_time, end_time
+    double precision :: t_init_start, t_init_end
+    double precision :: t_io_start, t_io_end
+    double precision :: t_bcast_start, t_bcast_end
+    double precision :: t_compute_start, t_compute_end
+    double precision :: t_local_end, t_global_end
 
     ! 验证
     integer :: verify_idx
@@ -71,6 +76,9 @@ contains
 
     ! 是否打印（默认 true，Python 调用时传 false）
     logical :: verbose
+
+    start_time = MPI_Wtime()
+    t_init_start = start_time
 
     !---------------------------------------------------------------------------
     ! 初始化 MPI
@@ -81,7 +89,6 @@ contains
     verbose = .true.
     if (present(log_verbose)) verbose = log_verbose
 
-    start_time = MPI_Wtime()
     !---------------------------------------------------------------------------
     ! 计算总任务量 (所有文件需要生成的成员总数)
     !---------------------------------------------------------------------------
@@ -143,7 +150,10 @@ contains
     key = rank
     call MPI_Comm_split(comm, color, key, group_comm, ierr)
 
+    t_init_end = MPI_Wtime()
+
     if (group_comm /= MPI_COMM_NULL) then
+      t_io_start = MPI_Wtime()
 
       call MPI_Comm_rank(group_comm, group_rank, ierr)
       call MPI_Comm_size(group_comm, group_size, ierr)
@@ -179,13 +189,18 @@ contains
         close (file_unit)
       end if
 
+      t_io_end = MPI_Wtime()
+
       ! TODO: 单精度初值场
       ! 组内广播初值场
+      t_bcast_start = MPI_Wtime()
       call MPI_Bcast(input_field, int(num_grids), MPI_REAL, 0, group_comm, ierr)
+      t_bcast_end = MPI_Wtime()
 
       !---------------------------------------------------------------------------
       ! Step 5: 准备标准差场 (从 69 维剖面扩展为 3D)
       !---------------------------------------------------------------------------
+      t_compute_start = MPI_Wtime()
       call expand_perlin_std_profile(num_lon, num_lat, num_lev_vars, perlin_std_profile, std_field)
 
       !---------------------------------------------------------------------------
@@ -237,6 +252,8 @@ contains
       ! close(file_unit)
       ! print '(A, I6, A, A)', '[输出] 进程 ', rank, ' 写入文件: ', trim(output_filename)
 
+      t_compute_end = MPI_Wtime()
+
       !---------------------------------------------------------------------------
       ! 清理资源
       !---------------------------------------------------------------------------
@@ -246,20 +263,39 @@ contains
     else
       ! 空闲进程
       if (verbose) call log_notice('[空闲] 等待结束...')
+      t_io_start = 0d0; t_io_end = 0d0
+      t_bcast_start = 0d0; t_bcast_end = 0d0
+      t_compute_start = 0d0; t_compute_end = 0d0
+      group_rank = -1; group_size = 0
     end if
 
     !---------------------------------------------------------------------------
     ! 统计时间
     !---------------------------------------------------------------------------
-    call MPI_Barrier(comm, ierr)
-    end_time = MPI_Wtime()
+    t_local_end = MPI_Wtime()
+    ! call MPI_Barrier(comm, ierr)
+    t_global_end = MPI_Wtime()
 
-    if (verbose) then
+    if (verbose .and. group_rank == 0) then
       msg_buffer = &
         '================================================'//new_line('A')// &
-        ' 总运行时间: '//to_str(end_time - start_time, 8)//' 秒'//new_line('A')// &
-        ' 在线生成完成!'//new_line('A')// &
+        ' Perlin 计时统计 (rank '//to_str(rank)// &
+        ', group '//to_str(file_idx)// &
+        ', group_size '//to_str(group_size)//')'//new_line('A')// &
+        '------------------------------------------------'//new_line('A')// &
+        ' 初始化时间:   '//to_str(t_init_end - t_init_start, 8)//' 秒'//new_line('A')// &
+        ' IO 读取时间:  '//to_str(t_io_end - t_io_start, 8)//' 秒'//new_line('A')// &
+        ' 广播时间:     '//to_str(t_bcast_end - t_bcast_start, 8)//' 秒'//new_line('A')// &
+        ' 计算时间:     '//to_str(t_compute_end - t_compute_start, 8)//' 秒'//new_line('A')// &
+        '------------------------------------------------'//new_line('A')// &
+        ' 本地时间(无barrier): '//to_str(t_local_end - start_time, 8)//' 秒'//new_line('A')// &
+        ' 全局时间(含barrier): '//to_str(t_global_end - start_time, 8)//' 秒'//new_line('A')// &
         '================================================'
+      call log_notice(trim(msg_buffer))
+    end if
+    if (verbose) then
+      msg_buffer = ' Perlin 在线生成完成! 本地: '//to_str(t_local_end - start_time, 8)// &
+        ' 秒, 全局: '//to_str(t_global_end - start_time, 8)//' 秒'
       call log_print_root(trim(msg_buffer))
     end if
 

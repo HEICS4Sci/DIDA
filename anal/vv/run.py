@@ -138,7 +138,7 @@ def launch_verification(output_path, use_nc, namelist_path, platform, num_proces
             os.environ["vv_output_path"] = os.path.join(vv_dir, output_path)
             os.environ["vv_namelist_path"] = os.path.join(vv_dir, namelist_path)
             cmd = [
-                "dsub", "-q", "q_ky_perf1",
+                "dsub", "-q", "q_ky_debug",
                 "-nn", str(num_nodes), "--replica", str(num_nodes),
                 "-n", "dida_vv", "-x", "job",
                 "-oo", f"{output_path}/log.out", "-eo", f"{output_path}/log.err",
@@ -205,9 +205,7 @@ if __name__ == "__main__":
     cases = ["validate"]
     cases = ["kp-16mem"]
     cases = ["L1-cfengwu-new-gt"]
-    cases = ["m192", "m288"]
-    # cases = ["m288"]
-    # cases = ["m192"]
+    cases = ["m192-t5"]
 
     # 检测平台
     platform = get_platform()

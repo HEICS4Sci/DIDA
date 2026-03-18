@@ -12,6 +12,7 @@ module letkf_mod
   use read_obs_mod
   use pro_info
   use flogger
+  use check_nan_mod
   ! use mpal
   use string
 

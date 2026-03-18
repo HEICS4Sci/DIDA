@@ -102,10 +102,7 @@ subroutine gen_obs_struct(ntimes, xb, axb)
    
 
 #if (DEBUG == 1)
-      if (pid == 0 .and. isnan(self%dis_yo(1, 1, 1))) then
-         print *, i, j, nv
-         call log_error("nan redis")
-      end if
+      if (pid == 0) call check_nan(self%dis_yo, self%obs_nvar, self%obs_nz, self%obs_num, "dis_yo after redis")
 #endif
 
       !if (pid == 0) print *, "LETKFhaha", self%ph(1,1), self%dis_yo(:,1,1),  self%obs_rinv(1,1,1)
@@ -175,15 +172,7 @@ subroutine gen_obs_struct(ntimes, xb, axb)
 
 
 #if (DEBUG == 1)
-         if (pid == 0 .and. isnan(self%pro_yb(1, 1, 1, j))) then
-            print *, t_lat, t_lon
-            print *, tx, ty, ps_indx, ax, ay
-            print *, "ph", self%ph(:, j)
-            print *, "ph", da_lev_phs(1:nz+1)
-            print *, "vid", obs_vid(1: self%obs_nvar)
-            print *, i, j
-            call log_error("interpolation nan")
-         end if
+         if (pid == 0) call check_nan(self%pro_yb(:, :, :, j), ens, self%obs_nvar, self%obs_nz, "pro_yb after interpolation")
 #endif
 
       end do
@@ -195,34 +184,20 @@ subroutine gen_obs_struct(ntimes, xb, axb)
          do nl = 1, self%obs_nz
             do nv = 1, self%obs_nvar
                !print *, "obs_vid(nv)=", obs_vid(nv),",obs pt lat=",self%lat(j),",lon=",self%lon(j),",ph=", self%ph(nl,j),",obs value=", self%dis_yo(nv,nl,j),",obs_rinv=",self%obs_rinv(nv,nl,j),",projection=",self%pro_yb(:,nv,nl,j)
-               sum_y = 0d0
-               do ens_num = 1, ens
-                  sum_y = sum_y + self%pro_yb(ens_num, nv, nl, j)
-
-                  if (isnan(sum_y)) then
-                     print *, "nan sum_y", ens_num, nv, nl, j
-                     print *, "pro_yb(", ens_num, ")=", self%pro_yb(ens_num, nv, nl, j)
-                  end if
-               end do
-               if (isnan(sum_y)) then
-                  print *, "nan sum_y", i, j, nv
-               end if
-               sum_y = sum_y / ens
+               sum_y = sum(self%pro_yb(1:ens, nv, nl, j)) / ens
                self%dis_yo(nv, nl, j) = self%dis_yo(nv, nl, j) - sum_y
                do ens_num = 1, ens
                   self%pro_yb(ens_num, nv, nl, j) = self%pro_yb(ens_num, nv, nl, j) - sum_y
                end do
-               !print *, "yo-yb=", self%dis_yo(nv,nl,j),",Yb matrix=",self%pro_yb(:,nv,nl,j)
-#if (DEBUG == 1)
-               if (pid == 0 .and. isnan(self%dis_yo(nv, nl, j))) then
-                  print *, i, j, nv
-                  call log_error("nan obs")
-               end if
-#endif
             end do
          end do
       end do
    end do
+
+#if (DEBUG == 1)
+   call check_nan(self%dis_yo, self%obs_nvar, self%obs_nz, self%obs_num, "dis_yo after obs processing")
+   call check_nan(self%pro_yb, ens, self%obs_nvar, self%obs_nz, self%obs_num, "pro_yb after obs processing")
+#endif
 
    call MPI_Comm_rank(comm_letkf, letkf_rk, ierr)
 
