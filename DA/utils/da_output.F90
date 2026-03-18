@@ -472,7 +472,7 @@ contains
     write (num_lat_str, "(i5)") num_lat
     write (pid_str, '(i8.8)') pid
 
-    base_dir = 'leftkf_output_nc_to_bin'
+    base_dir = 'letkf_output_nc_to_bin'
     prefix_amb = 'ambfield_'//trim(adjustl(case_name))//'_'// &
                  trim(adjustl(atm_mpas_sceneid))//'_'// &
                  trim(adjustl(num_lon_str))//'x'//trim(adjustl(num_lat_str))// &

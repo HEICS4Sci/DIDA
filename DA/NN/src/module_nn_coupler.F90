@@ -89,6 +89,7 @@ contains
     integer*8, allocatable, dimension(:) :: start_t
     integer*8 :: nn_gsize
     character(256) :: nml_path
+    integer :: ierr
 
     ! NN 秩也需读取 namelist（含 namelist_perlin），供初值阶段在线 Perlin 使用
     call get_command_argument(1, nml_path)
@@ -222,6 +223,7 @@ contains
       allocate(data_in_slice_fp32(local_nlon, local_nlat, nn_fengwu_in_ch))
       allocate(data_out_slice_fp32(local_nlon, local_nlat, nn_fengwu_out_ch))
     end if
+    ! call MPI_Barrier(MPI_NN_GROUP, ierr)
   end subroutine nn_init
 
   subroutine nn_run(MPI_NN_GROUP)
@@ -235,8 +237,8 @@ contains
     type(datetime_type) da_start_time
     type(datetime_type) end_time
     type(timedelta_type) delta_time
-    integer :: ts, ix, iy, iz, im, gt_tag
-    integer :: buf_size, idx, lth, lens, file_unit, member_id, ierr
+    integer :: ts, ix, iy, iz, im, gt_tag, ierr
+    integer :: buf_size, idx, lth, lens, file_unit, member_id
     integer :: num_grids
     character(256) :: init_path, s_id
     real(c_float), allocatable :: perlin_out_1d(:)
@@ -254,6 +256,10 @@ contains
                                minute=end_time_array(5))
     delta_time = end_time - da_start_time
     da_time = ceiling((delta_time%days*86400 + delta_time%hours*3600 + delta_time%minutes*60 + delta_time%seconds)/da_in_seconds)
+
+    call GPTLstart("global_sync")
+    call MPI_Barrier(MPI_COMM_WORLD, ierr)
+    call GPTLstop("global_sync")
 
     ! 初值阶段：init_from_nn 为 true 时 NN 提供初值（在线 Perlin 或离线读），不做 rearrange，经 GT/MCT 发 9002 后进入同化循环
     ! init_from_nn 为 false 时由 LETKF 提供初值，NN 仅收 9001 再发 9002（仅 GT），然后进入循环等待 LETKF
@@ -277,7 +283,7 @@ contains
       call nn_send_to_letkf(8001 + ts, .false.)
       call log_notice("END: NN->LETKF, Cycle "//to_str(ts))
 
-      if (GPTLpr_enabled) call GPTLpr(nn_global_rk)
+      if (GPTLpr_enabled .and. nn_comm_rk < 512) call GPTLpr(nn_global_rk)
       if (GPTLpr_summary_enabled) call GPTLpr_summary_file(MPI_NN_GROUP, "nn_cycle"//to_str(ts)//".summary")
     end do
   contains

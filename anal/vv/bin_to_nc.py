@@ -5,9 +5,9 @@ into standard NetCDF (.nc) files that are equivalent to the original PnetCDF out
 
 Path conventions (both supported):
   Legacy (flat):
-    leftkf_output_nc_to_bin/ambfield_{case}_{sceneid}_{NLONxNLAT}_{date}_pid{NNNNNN}.bin
+    letkf_output_nc_to_bin/ambfield_{case}_{sceneid}_{NLONxNLAT}_{date}_pid{NNNNNN}.bin
   New (hierarchical, by time step + ckpt-style tree):
-    leftkf_output_nc_to_bin/ambfield_{case}_{sceneid}_{NLONxNLAT}_{date}/d_XXX/d_YYY/.../rank_NNNNNNNN.bin
+    letkf_output_nc_to_bin/ambfield_{case}_{sceneid}_{NLONxNLAT}_{date}/d_XXX/d_YYY/.../rank_NNNNNNNN.bin
 
 Binary file layout (per process, stream / no record markers):
   Header:
@@ -29,10 +29,57 @@ import sys
 import glob
 import struct
 import argparse
+import time
 from collections import defaultdict
+from contextlib import contextmanager
 
 import numpy as np
 from netCDF4 import Dataset
+
+# --- 计时插桩 ---
+_TIMINGS = []
+_TIMING_ENABLED = os.environ.get("BIN_TO_NC_TIMING", "0").lower() not in ("0", "false", "no", "off", "")
+
+
+@contextmanager
+def _timed(label):
+    """上下文管理器：记录 label 的耗时（秒）"""
+    if not _TIMING_ENABLED:
+        yield
+        return
+    t0 = time.perf_counter()
+    try:
+        yield
+    finally:
+        elapsed = time.perf_counter() - t0
+        _TIMINGS.append((label, elapsed))
+
+
+def _print_timings():
+    """打印所有计时结果"""
+    if not _TIMINGS or not _TIMING_ENABLED:
+        return
+    agg = defaultdict(lambda: [0.0, 0])  # label -> [sum_seconds, count]
+    for label, elapsed in _TIMINGS:
+        agg[label][0] += elapsed
+        agg[label][1] += 1
+
+    rows = []
+    total = sum(v[0] for v in agg.values())
+    for label, (s, n) in agg.items():
+        rows.append((s, n, label))
+    rows.sort(reverse=True)
+
+    print("\n" + "=" * 72)
+    print("[计时统计]（设置环境变量 BIN_TO_NC_TIMING=1 开启）")
+    print(f"  总计: {total:.3f}s, 计时条目: {len(_TIMINGS)}, 聚合标签: {len(rows)}")
+    print("-" * 72)
+    for s, n, label in rows:
+        pct = 100.0 * s / total if total > 0 else 0.0
+        avg = s / n if n else 0.0
+        print(f"  {label:<34} {s:>9.3f}s  ({pct:>5.1f}%)  n={n:<6} avg={avg:.4f}s")
+    print("=" * 72)
+
 
 DOUBLE_VARS = {"q"}
 
@@ -44,21 +91,22 @@ def _should_use_double(vname):
 
 
 def parse_header(fpath):
-    with open(fpath, "rb") as f:
-        dims = struct.unpack("<5i", f.read(20))
-        num_lon_out, num_lat_out, num_lev_out, da_2d_num, da_3d_num = dims
+    with _timed("parse_header: 读取并解析头"):
+        with open(fpath, "rb") as f:
+            dims = struct.unpack("<5i", f.read(20))
+            num_lon_out, num_lat_out, num_lev_out, da_2d_num, da_3d_num = dims
 
-        n_vars = da_2d_num + da_3d_num
-        raw_names = f.read(n_vars * 20)
-        var_names = []
-        for i in range(n_vars):
-            chunk = raw_names[i * 20 : (i + 1) * 20]
-            var_names.append(chunk.replace(b"\x00", b" ").decode("ascii").strip())
+            n_vars = da_2d_num + da_3d_num
+            raw_names = f.read(n_vars * 20)
+            var_names = []
+            for i in range(n_vars):
+                chunk = raw_names[i * 20 : (i + 1) * 20]
+                var_names.append(chunk.replace(b"\x00", b" ").decode("ascii").strip())
 
-        local = struct.unpack("<4i", f.read(16))
-        lonids_out, lonide_out, latids_out, latide_out = local
+            local = struct.unpack("<4i", f.read(16))
+            lonids_out, lonide_out, latids_out, latide_out = local
 
-        header_size = f.tell()
+            header_size = f.tell()
 
     return {
         "num_lon_out": num_lon_out,
@@ -88,16 +136,17 @@ def read_amb_data(fpath, header):
     da_3d = header["da_3d_num"]
 
     data_2d, data_3d = {}, {}
-    with open(fpath, "rb") as f:
-        f.seek(header["header_size"])
-        for i in range(da_2d):
-            raw = np.frombuffer(f.read(nx * ny * 4), dtype="<f4")
-            data_2d[header["var_names"][i]] = raw.reshape((nx, ny), order="F")
-        for i in range(da_3d):
-            raw = np.frombuffer(f.read(nx * ny * nlev * 4), dtype="<f4")
-            data_3d[header["var_names"][da_2d + i]] = raw.reshape(
-                (nx, ny, nlev), order="F"
-            )
+    with _timed("read_amb_data: 读bin并reshape"):
+        with open(fpath, "rb") as f:
+            f.seek(header["header_size"])
+            for i in range(da_2d):
+                raw = np.frombuffer(f.read(nx * ny * 4), dtype="<f4")
+                data_2d[header["var_names"][i]] = raw.reshape((nx, ny), order="F")
+            for i in range(da_3d):
+                raw = np.frombuffer(f.read(nx * ny * nlev * 4), dtype="<f4")
+                data_3d[header["var_names"][da_2d + i]] = raw.reshape(
+                    (nx, ny, nlev), order="F"
+                )
     return data_2d, data_3d
 
 
@@ -108,18 +157,19 @@ def read_axb_data(fpath, header):
     da_3d = header["da_3d_num"]
 
     data_2d, data_3d = {}, {}
-    with open(fpath, "rb") as f:
-        f.seek(header["header_size"])
-        for i in range(da_2d):
-            vname = header["var_names"][i]
-            for prefix in ("", "spread_b_", "spread_a_"):
-                raw = np.frombuffer(f.read(nx * ny * 4), dtype="<f4")
-                data_2d[prefix + vname] = raw.reshape((nx, ny), order="F")
-        for i in range(da_3d):
-            vname = header["var_names"][da_2d + i]
-            for prefix in ("", "spread_b_", "spread_a_"):
-                raw = np.frombuffer(f.read(nx * ny * nlev * 4), dtype="<f4")
-                data_3d[prefix + vname] = raw.reshape((nx, ny, nlev), order="F")
+    with _timed("read_axb_data: 读bin并reshape"):
+        with open(fpath, "rb") as f:
+            f.seek(header["header_size"])
+            for i in range(da_2d):
+                vname = header["var_names"][i]
+                for prefix in ("", "spread_b_", "spread_a_"):
+                    raw = np.frombuffer(f.read(nx * ny * 4), dtype="<f4")
+                    data_2d[prefix + vname] = raw.reshape((nx, ny), order="F")
+            for i in range(da_3d):
+                vname = header["var_names"][da_2d + i]
+                for prefix in ("", "spread_b_", "spread_a_"):
+                    raw = np.frombuffer(f.read(nx * ny * nlev * 4), dtype="<f4")
+                    data_3d[prefix + vname] = raw.reshape((nx, ny, nlev), order="F")
     return data_2d, data_3d
 
 
@@ -141,37 +191,39 @@ def discover_groups(bin_dir):
     - New: prefix_date/d_XXX/.../rank_NNNNNNNN.bin (hierarchical tree from da_bin_get_hier_path)
     Returns dict: base_name -> sorted list of file paths.
     """
-    groups = defaultdict(list)
+    with _timed("discover_groups: 扫描并分组 bin 文件"):
+        groups = defaultdict(list)
 
-    # Legacy: flat *_pid*.bin
-    for fpath in glob.glob(os.path.join(bin_dir, "*_pid*.bin")):
-        basename = os.path.basename(fpath)
-        idx = basename.rfind("_pid")
-        if idx < 0:
-            continue
-        group_key = basename[:idx]
-        groups[group_key].append(fpath)
-
-    # New: hierarchical prefix_date/d_*/.../rank_*.bin (tree from da_output.F90)
-    if os.path.isdir(bin_dir):
-        for entry in sorted(os.listdir(bin_dir)):
-            subdir = os.path.join(bin_dir, entry)
-            if not os.path.isdir(subdir):
+        # Legacy: flat *_pid*.bin
+        for fpath in glob.glob(os.path.join(bin_dir, "*_pid*.bin")):
+            basename = os.path.basename(fpath)
+            idx = basename.rfind("_pid")
+            if idx < 0:
                 continue
-            if not (entry.startswith("ambfield_") or entry.startswith("axbfield_")):
-                continue
-            for root, _, files in os.walk(subdir):
-                for f in files:
-                    if f.startswith("rank_") and f.endswith(".bin"):
-                        groups[entry].append(os.path.join(root, f))
+            group_key = basename[:idx]
+            groups[group_key].append(fpath)
 
-    for key in groups:
-        groups[key].sort(key=_rank_from_path)
-    return dict(groups)
+        # New: hierarchical prefix_date/d_*/.../rank_*.bin (tree from da_output.F90)
+        if os.path.isdir(bin_dir):
+            for entry in sorted(os.listdir(bin_dir)):
+                subdir = os.path.join(bin_dir, entry)
+                if not os.path.isdir(subdir):
+                    continue
+                if not (entry.startswith("ambfield_") or entry.startswith("axbfield_")):
+                    continue
+                for root, _, files in os.walk(subdir):
+                    for f in files:
+                        if f.startswith("rank_") and f.endswith(".bin"):
+                            groups[entry].append(os.path.join(root, f))
+
+        for key in groups:
+            groups[key].sort(key=_rank_from_path)
+        return dict(groups)
 
 
 def merge_and_write_nc(files, read_func, out_path):
-    header0 = parse_header(files[0])
+    with _timed("merge_and_write_nc: 全流程(单组)"):
+        header0 = parse_header(files[0])
     nlon = header0["num_lon_out"]
     nlat = header0["num_lat_out"]
     nlev = header0["num_lev_out"]
@@ -180,54 +232,81 @@ def merge_and_write_nc(files, read_func, out_path):
 
     data_2d_0, data_3d_0 = read_func(files[0], header0)
 
-    global_2d = {k: np.full((nlon, nlat), np.nan, dtype=np.float32) for k in data_2d_0}
-    global_3d = {
-        k: np.full((nlon, nlat, nlev), np.nan, dtype=np.float32) for k in data_3d_0
-    }
+    with _timed("alloc: 全局数组初始化"):
+        global_2d = {k: np.full((nlon, nlat), np.nan, dtype=np.float32) for k in data_2d_0}
+        global_3d = {
+            k: np.full((nlon, nlat, nlev), np.nan, dtype=np.float32) for k in data_3d_0
+        }
 
     def _fill(hdr, d2, d3):
         ls = hdr["lonids_out"] - 1
         le = hdr["lonide_out"]
         ts = hdr["latids_out"] - 1
         te = hdr["latide_out"]
-        for k, v in d2.items():
-            global_2d[k][ls:le, ts:te] = v
-        for k, v in d3.items():
-            global_3d[k][ls:le, ts:te, :] = v
+        with _timed("fill: 写入全局数组切片"):
+            for k, v in d2.items():
+                global_2d[k][ls:le, ts:te] = v
+            for k, v in d3.items():
+                global_3d[k][ls:le, ts:te, :] = v
 
     _fill(header0, data_2d_0, data_3d_0)
 
-    for fpath in files[1:]:
-        hdr = parse_header(fpath)
-        d2, d3 = read_func(fpath, hdr)
-        _fill(hdr, d2, d3)
+    with _timed("merge: 遍历其余rank并合并"):
+        for fpath in files[1:]:
+            hdr = parse_header(fpath)
+            d2, d3 = read_func(fpath, hdr)
+            _fill(hdr, d2, d3)
 
-    ds = Dataset(out_path, "w", format="NETCDF3_64BIT_OFFSET")
-    ds.setncattr("da_2d_num", int(da_2d))
-    ds.setncattr("da_3d_num", int(da_3d))
-    ds.setncattr("output_num_lev", int(nlev))
+    with _timed("write_nc: 创建文件+写变量"):
+        ds = Dataset(out_path, "w", format="NETCDF4")
+        
+        # 【核心优化 1】全局关闭预填充，避免无用的磁盘 I/O
+        ds.set_fill_off()
+        
+        try:
+            ds.setncattr("da_2d_num", int(da_2d))
+            ds.setncattr("da_3d_num", int(da_3d))
+            ds.setncattr("output_num_lev", int(nlev))
 
-    ds.createDimension("lon", nlon)
-    ds.createDimension("lat", nlat)
-    ds.createDimension("lev", nlev)
+            ds.createDimension("lon", nlon)
+            ds.createDimension("lat", nlat)
+            ds.createDimension("lev", nlev)
 
-    for k, v in global_2d.items():
-        nc_dtype = "f8" if _should_use_double(k) else "f4"
-        arr = v.T  # (nlon, nlat) -> (nlat, nlon)
-        if nc_dtype == "f8":
-            arr = arr.astype(np.float64)
-        nc_var = ds.createVariable(k, nc_dtype, ("lat", "lon"))
-        nc_var[:] = arr
+            # 引用字典，用于保存创建好的变量引用
+            vars_2d_ref = {}
+            vars_3d_ref = {}
 
-    for k, v in global_3d.items():
-        nc_dtype = "f8" if _should_use_double(k) else "f4"
-        arr = v.transpose((2, 1, 0))  # (nlon, nlat, nlev) -> (nlev, nlat, nlon)
-        if nc_dtype == "f8":
-            arr = arr.astype(np.float64)
-        nc_var = ds.createVariable(k, nc_dtype, ("lev", "lat", "lon"))
-        nc_var[:] = arr
+            # --- 阶段 A：集中定义所有变量（停留在 Define Mode） ---
+            with _timed("write_nc: 集中定义所有变量"):
+                for k in global_2d.keys():
+                    nc_dtype = "f8" if _should_use_double(k) else "f4"
+                    # 【核心优化 2】强制 fill_value=False
+                    vars_2d_ref[k] = ds.createVariable(k, nc_dtype, ("lat", "lon"), fill_value=False)
 
-    ds.close()
+                for k in global_3d.keys():
+                    nc_dtype = "f8" if _should_use_double(k) else "f4"
+                    # 【核心优化 2】强制 fill_value=False
+                    vars_3d_ref[k] = ds.createVariable(k, nc_dtype, ("lev", "lat", "lon"), fill_value=False)
+
+            # --- 阶段 B：集中写入所有数据（一次性切入 Data Mode） ---
+            with _timed("write_nc: 集中写入 2D 数据"):
+                for k, v in global_2d.items():
+                    arr = v.T
+                    if _should_use_double(k):
+                        arr = arr.astype(np.float64)
+                    vars_2d_ref[k][:] = arr
+            
+            with _timed("write_nc: 集中写入 3D 数据"):
+                for k, v in global_3d.items():
+                    with _timed("3d: transpose_and_astype"):
+                        arr = v.transpose((2, 1, 0))
+                        if _should_use_double(k):
+                            arr = arr.astype(np.float64)
+                    with _timed("3d: assign"):
+                        vars_3d_ref[k][:] = arr
+
+        finally:
+            ds.close()
     print(f"Written: {out_path}")
 
 
@@ -235,7 +314,7 @@ def main():
     parser = argparse.ArgumentParser(
         description="Merge per-process .bin files into NetCDF"
     )
-    parser.add_argument("bin_dir", help="Path to leftkf_output_nc_to_bin/ directory")
+    parser.add_argument("bin_dir", help="Path to letkf_output_nc_to_bin/ directory")
     parser.add_argument(
         "--out-dir", default=None,
         help="Output directory for NC files (default: parent of bin_dir)"
@@ -248,24 +327,30 @@ def main():
         if not out_dir:
             out_dir = "."
 
-    groups = discover_groups(args.bin_dir)
-    if not groups:
-        print(f"[WARNING] No bin files (*_pid*.bin or rank_*.bin) found in {args.bin_dir}", file=sys.stderr)
-        sys.exit(1)
+    try:
+        with _timed("main: discover_groups"):
+            groups = discover_groups(args.bin_dir)
+        if not groups:
+            print(f"[WARNING] No bin files (*_pid*.bin or rank_*.bin) found in {args.bin_dir}", file=sys.stderr)
+            sys.exit(1)
 
-    for base_name, files in sorted(groups.items()):
-        if base_name.startswith("ambfield"):
-            read_func = read_amb_data
-        elif base_name.startswith("axbfield"):
-            read_func = read_axb_data
-        else:
-            print(f"[WARNING] Unknown prefix for group '{base_name}', skipping", file=sys.stderr)
-            continue
+        for base_name, files in sorted(groups.items()):
+            if base_name.startswith("ambfield"):
+                read_func = read_amb_data
+            elif base_name.startswith("axbfield"):
+                read_func = read_axb_data
+            else:
+                print(f"[WARNING] Unknown prefix for group '{base_name}', skipping", file=sys.stderr)
+                continue
 
-        nc_name = base_name + ".nc"
-        out_path = os.path.join(out_dir, nc_name)
-        print(f"Merging {len(files)} files for group: {base_name}")
-        merge_and_write_nc(files, read_func, out_path)
+            nc_name = base_name + ".nc"
+            out_path = os.path.join(out_dir, nc_name)
+            print(f"Merging {len(files)} files for group: {base_name}")
+            merge_and_write_nc(files, read_func, out_path)
+            #break
+            
+    finally:
+        _print_timings()
 
 
 if __name__ == "__main__":

@@ -542,8 +542,15 @@ contains
 
       ens_step = 1
       lth = len_trim(init_root_path)
+
       call log_notice("END: dafatm_coupling_init")
       call GPTLstop("dafatm_coupling_init")
+
+      if (.not. ai_use_python) then
+         call GPTLstart("global_sync")
+         call MPI_Barrier(MPI_COMM_WORLD, ierr)
+         call GPTLstop("global_sync")
+      end if
 
       ! 初值逻辑：init_from_nn 为 true 时由 NN 提供，为 false 时由 LETKF 侧 Perlin/离线读后经组件交互发 NN 再收 9002
       if (init_enabled) then
@@ -577,7 +584,7 @@ contains
          ! call check_nan(spread_b, da_nmax, local_nlat, local_nlon, "spread_b after run_da_parallel")
          ! call check_nan(spread_a, da_nmax, local_nlat, local_nlon, "spread_a after run_da_parallel")
 
-         if (GPTLpr_enabled) call GPTLpr(myglobalrank)
+         if (GPTLpr_enabled .and. myid < 512) call GPTLpr(myglobalrank)
          if (GPTLpr_summary_enabled) call GPTLpr_summary_file(MPI_DA_GROUP, "letkf_cycle"//to_str(ts)//".summary")
          ! call MPI_Barrier(MPI_DA_GROUP, ierr)
          ! call MPI_Abort(MPI_DA_GROUP, 1, ierr)
@@ -610,7 +617,7 @@ contains
          call log_notice("END: LETKF Cycle "//to_str(ts))
          call GPTLstop("letkf_cycles")
 
-         if (GPTLpr_enabled) call GPTLpr(myglobalrank)
+         if (GPTLpr_enabled .and. myid < 512) call GPTLpr(myglobalrank)
          if (GPTLpr_summary_enabled) call GPTLpr_summary_file(MPI_DA_GROUP, "letkf_cycle"//to_str(ts)//".summary")
       end do
 
@@ -804,7 +811,6 @@ contains
             call GPTLstart("letkf_grid_transfer_reverse_recv")
             gt_recv_data_reverse_2stage = 0.0
             call gt_nn2da_2stage%execute(MPI_COMM_WORLD, gt_recv_data_reverse_2stage, gt_tag)
-            call GPTLstop("letkf_grid_transfer_reverse_recv")
             do gt_im = 1, svr_ensemble
                do gt_iz = 1, dnn_max
                   do gt_iy = 1, local_nlat
@@ -814,6 +820,7 @@ contains
                   end do
                end do
             end do
+            call GPTLstop("letkf_grid_transfer_reverse_recv")
          else if (trim(comm_middleware) == 'gtc') then
             call GPTLstart("letkf_gtc_recv")
             data_from_svr = 0.0
@@ -824,6 +831,10 @@ contains
 
       subroutine letkf_send_to_nn(gt_tag)
          integer, intent(in) :: gt_tag
+         call GPTLstart("letkf_barrier_before_send")
+         call MPI_Barrier(MPI_DA_GROUP, ierr)
+         call GPTLstop("letkf_barrier_before_send")
+
          if (trim(comm_middleware) == 'mct') then
             call GPTLstart("letkf_mct_send_pack")
             nn_data_4dview = reshape(data_to_svr(1:svr_ensemble, 1:dnn_max, 1:local_nlat, 1:local_nlon), &
@@ -831,9 +842,6 @@ contains
                order=[4, 1, 3, 2])
             call AttrVect_importRAttr(DA_AV_NN, "val", nn_data, nn_size)
             call GPTLstop("letkf_mct_send_pack")
-            call GPTLstart("letkf_barrier_before_mct_send")
-            call MPI_Barrier(MPI_DA_GROUP, ierr)
-            call GPTLstop("letkf_barrier_before_mct_send")
             call GPTLstart("letkf_mct_send")
             call MCT_Send(DA_AV_NN, R_DA2NN)
             call GPTLstop("letkf_mct_send")

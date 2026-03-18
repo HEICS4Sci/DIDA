@@ -16,8 +16,25 @@ subroutine letkf_core(nanals, nobsl, hxens_in, rdiaginv, dep, rloc, trans, overl
   !use omp_lib
   use flogger
   use check_nan_mod
+#ifdef DIDA_KP
+  use iso_c_binding
+#endif
 
   implicit none
+
+#ifdef DIDA_KP
+  interface
+    subroutine blas_set_num_threads(n) bind(C, name="BlasSetNumThreads")
+      import c_int
+      integer(c_int), value :: n
+    end subroutine blas_set_num_threads
+    function blas_get_num_threads() bind(C, name="BlasGetNumThreads")
+      import c_int
+      integer(c_int) :: blas_get_num_threads
+    end function blas_get_num_threads
+  end interface
+  integer(c_int) :: saved_blas_threads
+#endif
   integer, intent(in) :: nanals
   integer, intent(in) :: nobsl
   yb_type, dimension(nanals, nobsl), intent(in) :: hxens_in
@@ -126,6 +143,11 @@ subroutine letkf_core(nanals, nobsl, hxens_in, rdiaginv, dep, rloc, trans, overl
   end if
   call GPTLstop("da_collect_matrix")
 
+#ifdef DIDA_KP
+  saved_blas_threads = blas_get_num_threads()
+  call blas_set_num_threads(1_c_int)
+#endif
+
   if (yb_size == kind(1.d0)) then
     call GPTLstart("dsyevd")
 
@@ -149,6 +171,10 @@ subroutine letkf_core(nanals, nobsl, hxens_in, rdiaginv, dep, rloc, trans, overl
 #endif
     call GPTLstop("ssyevd")
   end if
+
+#ifdef DIDA_KP
+  call blas_set_num_threads(saved_blas_threads)
+#endif
   if (ierr .ne. 0) then
     ! call log_error("dsyev* failed, ierr=", to_str(ierr))
     print *, "syev* failed, ierr=", ierr
@@ -268,11 +294,23 @@ subroutine letkf_core(nanals, nobsl, hxens_in, rdiaginv, dep, rloc, trans, overl
   !call check_nan(dep, nobsl, "dep before gemv")
 
   call GPTLstart("wa")
+#ifdef DIDA_KP
+  !$OMP PARALLEL DO PRIVATE(nob)
+  do nanal = 1, nanals
+    overline_w(nanal) = 0
+    do nob = 1, nobsl
+      overline_w(nanal) = overline_w(nanal) + work2(nanal, nob) * dep(nob)
+    end do
+  end do
+  !$OMP END PARALLEL DO
+#else
   if (yb_size == kind(1.d0)) then
     call dgemv('N', nanals, nobsl, 1.d0, work2, nanals, dep, 1, 0.d0, overline_w, 1)
   else
     call sgemv('N', nanals, nobsl, 1.e0, work2, nanals, dep, 1, 0.e0, overline_w, 1)
   end if
+#endif
+
   call GPTLstop("wa")
 
   !call check_nan(overline_w, nanals, "overline_w after gemv")

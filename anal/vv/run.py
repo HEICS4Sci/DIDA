@@ -131,17 +131,39 @@ def launch_verification(output_path, use_nc, namelist_path, platform, num_proces
         script = "vv_nc.py"
 
         if platform == "kp":
+            bin_dir = os.path.join(pwdcase, "letkf_output_nc_to_bin")
+            if os.path.exists(bin_dir):
+                print(f"\n{'='*70}")
+                print(f"[PRE-PROCESSING] Executing bin_to_nc.py for {case}")
+                print(f"{'='*70}")
+                current_dir = os.path.dirname(os.path.abspath(__file__))
+                bin_to_nc_script = os.path.join(current_dir, "bin_to_nc.py")
+                if not os.path.exists(bin_to_nc_script):
+                    print(f"ERROR: Could not find {bin_to_nc_script}")
+                    sys.exit(1)
+                
+                # 调用转换脚本，将输出的 nc 文件放在 pwdcase 根目录
+                cmd_convert = ["python3", bin_to_nc_script, bin_dir, "--out-dir", pwdcase]
+                try:
+                    subprocess.run(cmd_convert, check=True)
+                    print(f"[INFO] bin_to_nc.py finished successfully for {case}.\n")
+                except subprocess.CalledProcessError as e:
+                    print(f"ERROR: bin_to_nc.py failed with exit code {e.returncode}")
+                    sys.exit(e.returncode)
+            else:
+                print(f"\n[INFO] No bin directory found at {bin_dir}, skipping conversion step.")
+
+
             num_nodes = (num_processes + ntasks_per_node - 1) // ntasks_per_node
-            vv_dir = os.path.dirname(os.path.abspath(__file__))
             os.environ["vv_num_proc"] = str(num_processes)
-            os.environ["vv_script"] = os.path.join(vv_dir, script)
-            os.environ["vv_output_path"] = os.path.join(vv_dir, output_path)
-            os.environ["vv_namelist_path"] = os.path.join(vv_dir, namelist_path)
+            os.environ["vv_script"] = script
+            os.environ["vv_output_path"] = output_path
+            os.environ["vv_namelist_path"] = namelist_path
             cmd = [
                 "dsub", "-q", "q_ky_debug",
                 "-nn", str(num_nodes), "--replica", str(num_nodes),
                 "-n", "dida_vv", "-x", "job",
-                "-oo", f"{output_path}/log.out", "-eo", f"{output_path}/log.err",
+                "-oo", "log.out", "-eo", "log.err",
                 "./submit/vv_kp.sh"
             ]
         elif platform == "x86":
@@ -198,14 +220,15 @@ def launch_verification(output_path, use_nc, namelist_path, platform, num_proces
 if __name__ == "__main__":
     # ===== 基础路径（DIDA test路径）=====
     base_root = "/home/thdida_group/zhouyx/data/DIDA/test/"
-    base_root = "/home/thdida_group/zhouyx/data/DIDA/test/"
+    base_root = "/home/share/zhouyongxiao/weihao/DIDA26-output/test"
     base_root = "/home/share/zhouyongxiao/DIDA/test/"
     cases = ["20260227"]
     cases = ["fuxi_153mem"]
     cases = ["validate"]
     cases = ["kp-16mem"]
     cases = ["L1-cfengwu-new-gt"]
-    cases = ["m192-t5"]
+    cases = ["m192-t6"]
+    cases = ["m16-t4"]
 
     # 检测平台
     platform = get_platform()
@@ -320,18 +343,17 @@ if __name__ == "__main__":
         os.system(f"rm -rf {out_dir}")
         os.makedirs(out_dir, exist_ok=True)
 
-        # ===== 保存配置文件到 case 专属目录，避免多 case 共享同一 ini =====
+        # ===== 保存配置文件 =====
         shutil.copy(namelist_file, os.path.join(out_dir, "namelists.input"))
-        case_ini = os.path.join(out_dir, "initial_for_obstat.input")
-        shutil.copy(ini, case_ini)
+        shutil.copy(ini, os.path.join(out_dir, "initial_for_obstat.input"))
 
         print(f"[INFO] namelist & ini saved to {out_dir}", flush=True)
 
-        # ===== 启动任务（使用 case 专属 ini，支持多 case 并行）=====
+        # ===== 启动任务 =====
         launch_verification(
             output_path=out_dir,
             use_nc=use_nc,
-            namelist_path=case_ini,
+            namelist_path=ini,
             platform=platform,
             num_processes=num_processes
         )
