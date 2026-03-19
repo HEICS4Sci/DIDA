@@ -101,9 +101,9 @@ subroutine gen_obs_struct(ntimes, xb, axb)
 #endif
    
 
-#if (DEBUG == 1)
-      if (pid == 0) call check_nan(self%dis_yo, self%obs_nvar, self%obs_nz, self%obs_num, "dis_yo after redis")
-#endif
+! #if (DEBUG == 1)
+!       if (pid == 0) call check_nan(self%dis_yo, self%obs_nvar, self%obs_nz, self%obs_num, "dis_yo after redis")
+! #endif
 
       !if (pid == 0) print *, "LETKFhaha", self%ph(1,1), self%dis_yo(:,1,1),  self%obs_rinv(1,1,1)
    end do
@@ -171,9 +171,9 @@ subroutine gen_obs_struct(ntimes, xb, axb)
 
 
 
-#if (DEBUG == 1)
-         if (pid == 0) call check_nan(self%pro_yb(:, :, :, j), ens, self%obs_nvar, self%obs_nz, "pro_yb after interpolation")
-#endif
+! #if (DEBUG == 1)
+!          if (pid == 0) call check_nan(self%pro_yb(:, :, :, j), ens, self%obs_nvar, self%obs_nz, "pro_yb after interpolation")
+! #endif
 
       end do
 
@@ -194,10 +194,10 @@ subroutine gen_obs_struct(ntimes, xb, axb)
       end do
    end do
 
-#if (DEBUG == 1)
-   call check_nan(self%dis_yo, self%obs_nvar, self%obs_nz, self%obs_num, "dis_yo after obs processing")
-   call check_nan(self%pro_yb, ens, self%obs_nvar, self%obs_nz, self%obs_num, "pro_yb after obs processing")
-#endif
+! #if (DEBUG == 1)
+!    call check_nan(self%dis_yo, self%obs_nvar, self%obs_nz, self%obs_num, "dis_yo after obs processing")
+!    call check_nan(self%pro_yb, ens, self%obs_nvar, self%obs_nz, self%obs_num, "pro_yb after obs processing")
+! #endif
 
    call MPI_Comm_rank(comm_letkf, letkf_rk, ierr)
 

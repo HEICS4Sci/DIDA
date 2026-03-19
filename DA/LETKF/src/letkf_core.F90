@@ -143,14 +143,12 @@ subroutine letkf_core(nanals, nobsl, hxens_in, rdiaginv, dep, rloc, trans, overl
   end if
   call GPTLstop("da_collect_matrix")
 
-#ifdef DIDA_KP
-  saved_blas_threads = blas_get_num_threads()
-  call blas_set_num_threads(1_c_int)
-#endif
-
+  call GPTLstart("syevd")
+! #ifdef DIDA_KP
+!   saved_blas_threads = blas_get_num_threads()
+!   call blas_set_num_threads(1_c_int)
+! #endif
   if (yb_size == kind(1.d0)) then
-    call GPTLstart("dsyevd")
-
 #ifdef DIDA_SW
     if (use_swevd) then
       ierrflag = 1
@@ -161,24 +159,21 @@ subroutine letkf_core(nanals, nobsl, hxens_in, rdiaginv, dep, rloc, trans, overl
 #else
     call dsyevd('V', 'L', nanals, work1, nanals, eival, work, size(work), iwork, size(iwork), ierr)
 #endif
-    call GPTLstop("dsyevd")
   else
-    call GPTLstart("ssyevd")
 #ifdef DIDA_SW
     call ssyevd_2stage('V', 'L', nanals, work1, nanals, eival, work, lwork, iwork, iwork, ierr)
 #else
     call ssyevd('V', 'L', nanals, work1, nanals, eival, work, size(work), iwork, size(iwork), ierr)
 #endif
-    call GPTLstop("ssyevd")
   end if
-
-#ifdef DIDA_KP
-  call blas_set_num_threads(saved_blas_threads)
-#endif
+! #ifdef DIDA_KP
+!   call blas_set_num_threads(saved_blas_threads)
+! #endif
   if (ierr .ne. 0) then
     ! call log_error("dsyev* failed, ierr=", to_str(ierr))
     print *, "syev* failed, ierr=", ierr
   end if
+  call GPTLstop("syevd")
 
   ! print *, "before update", eival(:)
   call GPTLstart("eigenvals+(k-1)")

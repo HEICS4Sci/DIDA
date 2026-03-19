@@ -134,25 +134,55 @@ def launch_verification(output_path, use_nc, namelist_path, platform, num_proces
             bin_dir = os.path.join(pwdcase, "letkf_output_nc_to_bin")
             if os.path.exists(bin_dir):
                 print(f"\n{'='*70}")
-                print(f"[PRE-PROCESSING] Executing bin_to_nc.py for {case}")
+                print(f"[PRE-PROCESSING] Submitting multi-process bin_to_nc.py for {case}")
                 print(f"{'='*70}")
                 current_dir = os.path.dirname(os.path.abspath(__file__))
                 bin_to_nc_script = os.path.join(current_dir, "bin_to_nc.py")
+                bin_to_nc_kp_sh = os.path.join(current_dir, "submit", "bin_to_nc_kp.sh")
                 if not os.path.exists(bin_to_nc_script):
                     print(f"ERROR: Could not find {bin_to_nc_script}")
                     sys.exit(1)
-                
-                # 调用转换脚本，将输出的 nc 文件放在 pwdcase 根目录
-                cmd_convert = ["python3", bin_to_nc_script, bin_dir, "--out-dir", pwdcase]
-                try:
-                    subprocess.run(cmd_convert, check=True)
-                    print(f"[INFO] bin_to_nc.py finished successfully for {case}.\n")
-                except subprocess.CalledProcessError as e:
-                    print(f"ERROR: bin_to_nc.py failed with exit code {e.returncode}")
-                    sys.exit(e.returncode)
+                if not os.path.exists(bin_to_nc_kp_sh):
+                    print(f"ERROR: Could not find {bin_to_nc_kp_sh}")
+                    sys.exit(1)
+
+                # kp 平台：根据要生成的 nc 文件数（group 数）确定进程数，每个进程处理一个 group
+                bin_dir = os.path.join(pwdcase, "letkf_output_nc_to_bin")
+                count_result = subprocess.run(
+                    [sys.executable, bin_to_nc_script, bin_dir, "--count-only"],
+                    capture_output=True, text=True, cwd=current_dir
+                )
+                if count_result.returncode != 0:
+                    print(f"ERROR: Failed to count bin groups: {count_result.stderr}")
+                    sys.exit(1)
+                bin_to_nc_num_proc = int(count_result.stdout.strip())
+                # 每节点 16 个 slot，需申请足够节点
+                slots_per_node = 16
+                bin_to_nc_num_nodes = max(1, (bin_to_nc_num_proc + slots_per_node - 1) // slots_per_node)
+                print(f"[INFO] bin_to_nc: {bin_to_nc_num_proc} groups, {bin_to_nc_num_proc} processes, {bin_to_nc_num_nodes} node(s)")
+                if bin_to_nc_num_proc > 0:
+                    os.environ["bin_to_nc_work_dir"] = pwdcase
+                    os.environ["bin_to_nc_script"] = bin_to_nc_script
+                    os.environ["bin_to_nc_num_proc"] = str(bin_to_nc_num_proc)
+                    cmd_bin_to_nc = [
+                        "dsub", "-q", "q_ky_debug",
+                        "-nn", str(bin_to_nc_num_nodes), "--replica", str(bin_to_nc_num_nodes),
+                        "-n", "dida_bin_to_nc", "-x", "job",
+                        "-oo", os.path.join(pwdcase, "bin_to_nc_log.out"),
+                        "-eo", os.path.join(pwdcase, "bin_to_nc_log.err"),
+                        "-w",  # 阻塞等待作业完成后再返回
+                        "bash", "./submit/bin_to_nc_kp.sh"
+                    ]
+                    try:
+                        subprocess.run(cmd_bin_to_nc, check=True, cwd=current_dir)
+                        print(f"[INFO] bin_to_nc.py finished successfully for {case}.\n")
+                    except subprocess.CalledProcessError as e:
+                        print(f"ERROR: bin_to_nc.py failed with exit code {e.returncode}")
+                        sys.exit(e.returncode)
+                else:
+                    print(f"[INFO] No bin groups found in {bin_dir}, skipping conversion step.\n")
             else:
                 print(f"\n[INFO] No bin directory found at {bin_dir}, skipping conversion step.")
-
 
             num_nodes = (num_processes + ntasks_per_node - 1) // ntasks_per_node
             os.environ["vv_num_proc"] = str(num_processes)
@@ -219,16 +249,12 @@ def launch_verification(output_path, use_nc, namelist_path, platform, num_proces
 
 if __name__ == "__main__":
     # ===== 基础路径（DIDA test路径）=====
-    base_root = "/home/thdida_group/zhouyx/data/DIDA/test/"
     base_root = "/home/share/zhouyongxiao/weihao/DIDA26-output/test"
+    base_root = "/home/thdida_group/zhouyx/data/DIDA/test/"
     base_root = "/home/share/zhouyongxiao/DIDA/test/"
-    cases = ["20260227"]
-    cases = ["fuxi_153mem"]
-    cases = ["validate"]
-    cases = ["kp-16mem"]
-    cases = ["L1-cfengwu-new-gt"]
-    cases = ["m192-t6"]
-    cases = ["m16-t4"]
+    cases = ["ht-3600.1", "ht-5280.1"]
+    cases = ["ht-s256-192.1", "ht-s256-288.1", "ht-s256-480.1", "ht-s256-1392.1"]
+    cases = ["ht-s364-192", "ht-s364-480", "ht-s364-816"]
 
     # 检测平台
     platform = get_platform()

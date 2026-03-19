@@ -3,11 +3,9 @@
 Merge per-process binary files (.bin) produced by the DIDA_KP Fortran branch
 into standard NetCDF (.nc) files that are equivalent to the original PnetCDF output.
 
-Path conventions (both supported):
-  Legacy (flat):
-    letkf_output_nc_to_bin/ambfield_{case}_{sceneid}_{NLONxNLAT}_{date}_pid{NNNNNN}.bin
-  New (hierarchical, by time step + ckpt-style tree):
-    letkf_output_nc_to_bin/ambfield_{case}_{sceneid}_{NLONxNLAT}_{date}/d_XXX/d_YYY/.../rank_NNNNNNNN.bin
+Path convention:
+  letkf_output_nc_to_bin/ 下的一级目录名即为 group，其下所有 rank_*.bin 属于该组。
+  例: letkf_output_nc_to_bin/ambfield_xxx/d_XXX/.../rank_NNNNNNNN.bin
 
 Binary file layout (per process, stream / no record markers):
   Header:
@@ -21,20 +19,56 @@ Binary file layout (per process, stream / no record markers):
                  for each 3d var: axb, spread_b, spread_a  (each lon_loc x lat_loc x lev)
 
 Usage:
-    python bin_to_nc.py <bin_dir> [--out-dir DIR]
+    Single-process (login node):
+        python bin_to_nc.py <bin_dir> [--out-dir DIR]
+    Multi-process (MPI, via mpirun):
+        mpirun -n N python bin_to_nc.py <bin_dir> [--out-dir DIR]
 """
 
 import os
 import sys
-import glob
 import struct
 import argparse
 import time
 from collections import defaultdict
 from contextlib import contextmanager
 
+# --count-only 必须在导入 mpi4py 之前处理，否则登录节点会触发 MPI/UCX 初始化错误
+if "--count-only" in sys.argv:
+    _p = argparse.ArgumentParser()
+    _p.add_argument("bin_dir", help="Path to leftkf_output_nc_to_bin/ directory")
+    _p.add_argument("--count-only", action="store_true")
+    _a = _p.parse_args()
+    _count = 0
+    # 一级目录即 group
+    if os.path.isdir(_a.bin_dir):
+        for _e in os.listdir(_a.bin_dir):
+            _sd = os.path.join(_a.bin_dir, _e)
+            if os.path.isdir(_sd) and (_e.startswith("ambfield_") or _e.startswith("axbfield_")):
+                _count += 1
+    print(_count)
+    sys.exit(0)
+
 import numpy as np
 from netCDF4 import Dataset
+
+# 诊断：若看到此行但无 bin_to_nc_begin，则卡在 MPI_Init
+print("[TRACE] before mpi4py import", flush=True)
+
+# MPI 支持：参考 vv_nc.py，每个进程处理部分 group
+try:
+    from mpi4py import MPI
+    _comm = MPI.COMM_WORLD
+    _mpi_rank = _comm.Get_rank()
+    _mpi_size = _comm.Get_size()
+    _use_mpi = _mpi_size > 1
+    print(f"[TRACE] MPI init done rank={_mpi_rank}/{_mpi_size}", flush=True)
+except (ImportError, RuntimeError):
+    # ImportError: mpi4py 未安装；RuntimeError: MPI 库不可用（如登录节点）
+    _comm = None
+    _mpi_rank = 0
+    _mpi_size = 1
+    _use_mpi = False
 
 # --- 计时插桩 ---
 _TIMINGS = []
@@ -184,46 +218,42 @@ def _rank_from_path(fpath):
     return 0
 
 
-def discover_groups(bin_dir):
+def list_groups(bin_dir):
     """
-    Scan bin_dir and group files. Supports:
-    - Legacy: *_pid*.bin in flat directory
-    - New: prefix_date/d_XXX/.../rank_NNNNNNNN.bin (hierarchical tree from da_bin_get_hier_path)
-    Returns dict: base_name -> sorted list of file paths.
+    一级目录名即 group。返回排序后的 group 名称列表。
+    各进程独立调用，无通信。
     """
-    with _timed("discover_groups: 扫描并分组 bin 文件"):
-        groups = defaultdict(list)
+    if not os.path.isdir(bin_dir):
+        return []
+    names = [
+        e for e in sorted(os.listdir(bin_dir))
+        if os.path.isdir(os.path.join(bin_dir, e))
+        and (e.startswith("ambfield_") or e.startswith("axbfield_"))
+    ]
+    return names
 
-        # Legacy: flat *_pid*.bin
-        for fpath in glob.glob(os.path.join(bin_dir, "*_pid*.bin")):
-            basename = os.path.basename(fpath)
-            idx = basename.rfind("_pid")
-            if idx < 0:
-                continue
-            group_key = basename[:idx]
-            groups[group_key].append(fpath)
 
-        # New: hierarchical prefix_date/d_*/.../rank_*.bin (tree from da_output.F90)
-        if os.path.isdir(bin_dir):
-            for entry in sorted(os.listdir(bin_dir)):
-                subdir = os.path.join(bin_dir, entry)
-                if not os.path.isdir(subdir):
-                    continue
-                if not (entry.startswith("ambfield_") or entry.startswith("axbfield_")):
-                    continue
-                for root, _, files in os.walk(subdir):
-                    for f in files:
-                        if f.startswith("rank_") and f.endswith(".bin"):
-                            groups[entry].append(os.path.join(root, f))
-
-        for key in groups:
-            groups[key].sort(key=_rank_from_path)
-        return dict(groups)
+def discover_files_for_group(bin_dir, group_name):
+    """
+    获取单个 group 目录下所有 rank_*.bin 文件（递归，排序后）。
+    """
+    files = []
+    subdir = os.path.join(bin_dir, group_name)
+    if os.path.isdir(subdir):
+        for root, _, fs in os.walk(subdir):
+            for f in fs:
+                if f.startswith("rank_") and f.endswith(".bin"):
+                    files.append(os.path.join(root, f))
+    files.sort(key=_rank_from_path)
+    return files
 
 
 def merge_and_write_nc(files, read_func, out_path):
+    _pf = lambda msg: print(f"[TRACE] {msg}", flush=True)
+    _pf(f"merge: parse_header")
     with _timed("merge_and_write_nc: 全流程(单组)"):
         header0 = parse_header(files[0])
+    _pf(f"merge: read first file")
     nlon = header0["num_lon_out"]
     nlat = header0["num_lat_out"]
     nlev = header0["num_lev_out"]
@@ -251,12 +281,14 @@ def merge_and_write_nc(files, read_func, out_path):
 
     _fill(header0, data_2d_0, data_3d_0)
 
+    _pf(f"merge: merging {len(files)-1} remaining files")
     with _timed("merge: 遍历其余rank并合并"):
         for fpath in files[1:]:
             hdr = parse_header(fpath)
             d2, d3 = read_func(fpath, hdr)
             _fill(hdr, d2, d3)
 
+    _pf(f"merge: writing nc to {out_path}")
     with _timed("write_nc: 创建文件+写变量"):
         ds = Dataset(out_path, "w", format="NETCDF4")
         
@@ -319,6 +351,10 @@ def main():
         "--out-dir", default=None,
         help="Output directory for NC files (default: parent of bin_dir)"
     )
+    parser.add_argument(
+        "--count-only", action="store_true",
+        help="Only discover groups and print count (for run.py to set MPI process count)"
+    )
     args = parser.parse_args()
 
     out_dir = args.out_dir
@@ -328,30 +364,67 @@ def main():
             out_dir = "."
 
     try:
-        with _timed("main: discover_groups"):
-            groups = discover_groups(args.bin_dir)
-        if not groups:
-            print(f"[WARNING] No bin files (*_pid*.bin or rank_*.bin) found in {args.bin_dir}", file=sys.stderr)
+        _pf = lambda msg: print(f"[TRACE rank{_mpi_rank}] {msg}", flush=True)
+        _pf("main: start")
+        # 各进程独立：一级目录即 group，排序后按 rank 选取
+        with _timed("main: list_groups"):
+            group_names = list_groups(args.bin_dir)
+        _pf(f"list_groups done: {len(group_names)} groups")
+        my_names = [group_names[i] for i in range(len(group_names)) if i % _mpi_size == _mpi_rank]
+        _pf(f"my_names: {len(my_names)} groups to process")
+        my_items = []
+        for name in my_names:
+            _pf(f"discover_files_for_group: {name} ...")
+            files = discover_files_for_group(args.bin_dir, name)
+            _pf(f"discover_files_for_group: {name} -> {len(files)} files")
+            if files:
+                my_items.append((name, files))
+        _pf(f"discover_files done: {len(my_items)} groups with files")
+
+        if len(group_names) == 0:
+            if not _use_mpi or _mpi_rank == 0:
+                print(f"[WARNING] No group directories (ambfield_*/axbfield_*) found in {args.bin_dir}", file=sys.stderr)
             sys.exit(1)
 
-        for base_name, files in sorted(groups.items()):
+        for idx, (base_name, files) in enumerate(my_items):
+            _pf(f"group {idx+1}/{len(my_items)}: {base_name} ({len(files)} files) start")
             if base_name.startswith("ambfield"):
                 read_func = read_amb_data
             elif base_name.startswith("axbfield"):
                 read_func = read_axb_data
             else:
-                print(f"[WARNING] Unknown prefix for group '{base_name}', skipping", file=sys.stderr)
+                if _mpi_rank == 0:
+                    print(f"[WARNING] Unknown prefix for group '{base_name}', skipping", file=sys.stderr)
                 continue
 
             nc_name = base_name + ".nc"
             out_path = os.path.join(out_dir, nc_name)
-            print(f"Merging {len(files)} files for group: {base_name}")
+            if os.path.exists(out_path):
+                if _use_mpi:
+                    print(f"[rank {_mpi_rank}] Skip (nc exists): {base_name}", flush=True)
+                else:
+                    print(f"Skip (nc exists): {base_name}")
+                continue
+            if _use_mpi:
+                print(f"[rank {_mpi_rank}] Merging {len(files)} files for group: {base_name}", flush=True)
+            else:
+                print(f"Merging {len(files)} files for group: {base_name}")
+            _pf(f"merge_and_write_nc start: {base_name}")
             merge_and_write_nc(files, read_func, out_path)
-            #break
-            
+            _pf(f"merge_and_write_nc done: {base_name}")
+
+        if _use_mpi:
+            _pf("entering barrier")
+            _comm.barrier()
+            _pf("barrier done")
+            if _mpi_rank == 0:
+                print(f"[INFO] bin_to_nc MPI finished: {_mpi_size} processes", flush=True)
+
     finally:
-        _print_timings()
+        if not _use_mpi or _mpi_rank == 0:
+            _print_timings()
 
 
 if __name__ == "__main__":
+    print("[TRACE] bin_to_nc_begin", flush=True)
     main()

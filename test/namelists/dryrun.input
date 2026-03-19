@@ -58,7 +58,7 @@
     da_output_enabled = .false.
     da_run_enabled = .false.
     init_enabled = .false.
-    GPTLpr_enabled = .false.
+    GPTLpr_enabled = .true.
     GPTLpr_summary_enabled = .true.
     DIDA_log_enabled = .false.
     comm_middleware = 'gt'

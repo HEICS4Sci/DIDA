@@ -19,7 +19,7 @@ export OMPI_MCA_rmaps_base_display_map=0            # 打印绑定信息
 # KML BLAS 使用 HBM (需要设置大页)
 # 注意：设置为 1 会自动在作业开始时配置大页，结束时清理
 # 如果不需要 HBM 和大页，注释掉或设为 0
-export KML_BLAS_USE_HBM=1
+export KML_BLAS_USE_HBM=0
 
 ulimit -s unlimited
 ulimit -c unlimited

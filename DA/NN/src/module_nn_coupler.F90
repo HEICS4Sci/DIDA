@@ -284,7 +284,7 @@ contains
       call log_notice("END: NN->LETKF, Cycle "//to_str(ts))
 
       if (GPTLpr_enabled .and. nn_comm_rk < 512) call GPTLpr(nn_global_rk)
-      if (GPTLpr_summary_enabled) call GPTLpr_summary_file(MPI_NN_GROUP, "nn_cycle"//to_str(ts)//".summary")
+      ! if (GPTLpr_summary_enabled) call GPTLpr_summary_file(MPI_NN_GROUP, "nn_cycle"//to_str(ts)//".summary")
     end do
   contains
     subroutine nn_init_members()

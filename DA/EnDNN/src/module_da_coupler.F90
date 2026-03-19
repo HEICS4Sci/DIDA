@@ -584,8 +584,8 @@ contains
          ! call check_nan(spread_b, da_nmax, local_nlat, local_nlon, "spread_b after run_da_parallel")
          ! call check_nan(spread_a, da_nmax, local_nlat, local_nlon, "spread_a after run_da_parallel")
 
-         if (GPTLpr_enabled .and. myid < 512) call GPTLpr(myglobalrank)
-         if (GPTLpr_summary_enabled) call GPTLpr_summary_file(MPI_DA_GROUP, "letkf_cycle"//to_str(ts)//".summary")
+         ! if (GPTLpr_enabled .and. myid < 512) call GPTLpr(myglobalrank)
+         ! if (GPTLpr_summary_enabled) call GPTLpr_summary_file(MPI_DA_GROUP, "letkf_cycle"//to_str(ts)//".summary")
          ! call MPI_Barrier(MPI_DA_GROUP, ierr)
          ! call MPI_Abort(MPI_DA_GROUP, 1, ierr)
 
@@ -618,7 +618,7 @@ contains
          call GPTLstop("letkf_cycles")
 
          if (GPTLpr_enabled .and. myid < 512) call GPTLpr(myglobalrank)
-         if (GPTLpr_summary_enabled) call GPTLpr_summary_file(MPI_DA_GROUP, "letkf_cycle"//to_str(ts)//".summary")
+         ! if (GPTLpr_summary_enabled) call GPTLpr_summary_file(MPI_DA_GROUP, "letkf_cycle"//to_str(ts)//".summary")
       end do
 
       deallocate (da_data)
