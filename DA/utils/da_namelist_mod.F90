@@ -59,7 +59,7 @@ module da_namelist_mod
   logical       :: if_regular
   integer       :: obs_hrz_interval_lon
   integer       :: obs_hrz_interval_lat
-  integer       :: obs_pole_lon_num = 5   ! 极地（j=1 与 j=num_lat）经度稀疏常数：只取该数量的经度，从 1 起间隔 num_lon/obs_pole_lon_num
+  integer       :: obs_pole_lon_num = 30   ! 极地（j=1 与 j=num_lat）经度稀疏常数：只取该数量的经度，从 1 起间隔 num_lon/obs_pole_lon_num
   real(8)       :: lat_a = 90.0
   real(8)       :: lat_b = 90.0
   integer       :: obs_vtc_interval

@@ -56,10 +56,10 @@
     init_enabled = .true.
     GPTLpr_enabled = .true.
     GPTLpr_summary_enabled = .true.
-    DIDA_verbose = .true.
+    DIDA_verbose = .false.
     DIDA_gbar_enabled = .true.
     da_lbar_enabled = .true.
-    comm_middleware = 'mct'
+    comm_middleware = 'gtc'
     vert_coord_template = 'wrf_l32'
     vert_coord_scheme = 'hybrid'
 /
@@ -95,7 +95,7 @@
 &namelist_da
     da_loc_distance = 200.0
     da_vert_distance = -1
-    da_inflation_factor = 1.4
+    da_inflation_factor = 0.9
     da_polar_letkf_lat = 90.0
     da_gc_enable = .true.
     da_gc_enable_vertical = .true.
@@ -118,10 +118,10 @@
     if_regular = .true.
     obs_hrz_interval_lon = 4
     obs_hrz_interval_lat = 4
-    obs_pole_lon_num = 5
+    obs_pole_lon_num = 30
     obs_vtc_interval = 1
     obs_var_name = 'phi', 'q', 'u', 'v', 'pt'
-    obs_err = 0.23
+    obs_err = 0.15
     mpas_num_lev_start = 1
     mpas_num_lev = 13
     onepoint_x = 720

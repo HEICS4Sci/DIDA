@@ -544,49 +544,49 @@ contains
       ens_step = 1
       lth = len_trim(init_root_path)
 
-      call GPTLstop("dafatm_coupling_init")
       call end_log_and_timing(TID_DAFATM_COUPLING_INIT)
+      call GPTLstop("dafatm_coupling_init")
 
       if (.not. ai_use_python .and. DIDA_gbar_enabled) then
-         call begin_log_and_timing(TID_GBAR_BEFORE_INIT)
          call GPTLstart("letkf_gbar_before_init_members")
+         call begin_log_and_timing(TID_GBAR_BEFORE_INIT)
          call MPI_Barrier(MPI_COMM_WORLD, ierr)
-         call GPTLstop("letkf_gbar_before_init_members")
          call end_log_and_timing(TID_GBAR_BEFORE_INIT)
+         call GPTLstop("letkf_gbar_before_init_members")
       end if
 
       ! 初值逻辑：init_from_nn 为 true 时由 NN 提供，为 false 时由 LETKF 侧 Perlin/离线读后经组件交互发 NN 再收 9002
       if (init_enabled) then
-        call begin_log_and_timing(TID_LETKF_INIT_MEMBERS)
         call GPTLstart("letkf_init_members")
+        call begin_log_and_timing(TID_LETKF_INIT_MEMBERS)
         call letkf_init_members()
-        call GPTLstop("letkf_init_members")
         call end_log_and_timing(TID_LETKF_INIT_MEMBERS)
+        call GPTLstop("letkf_init_members")
       end if
 
       do ts = 1, da_time
-         call begin_log_and_timing(TID_LETKF_CYCLE, to_str(ts))
          call GPTLstart("letkf_cycles")
+         call begin_log_and_timing(TID_LETKF_CYCLE, to_str(ts))
 
          ! TODO: ts - 1 == 0 for the first step after loading checkpoint
          if (da_run_enabled) then
-            call begin_log_and_timing(TID_EXTRACT_AND_FILL_HALO, to_str(ts))
             call GPTLstart("extract_da_vars_and_fill_halo")
+            call begin_log_and_timing(TID_EXTRACT_AND_FILL_HALO, to_str(ts))
             call extract_da_vars_and_fill_halo()
-            call GPTLstop("extract_da_vars_and_fill_halo")
             call end_log_and_timing(TID_EXTRACT_AND_FILL_HALO, to_str(ts))
+            call GPTLstop("extract_da_vars_and_fill_halo")
 
-            call begin_log_and_timing(TID_RUN_DA_PARALLEL, to_str(ts))
             call GPTLstart("run_da_parallel")
+            call begin_log_and_timing(TID_RUN_DA_PARALLEL, to_str(ts))
             call run_da_parallel(da_nmax, local_nlat, local_nlon, ts - 1, da_data, result_data, spread_b, spread_a)
-            call GPTLstop("run_da_parallel")
             call end_log_and_timing(TID_RUN_DA_PARALLEL, to_str(ts))
+            call GPTLstop("run_da_parallel")
 
-            call begin_log_and_timing(TID_LETKF_FILL_TO_SVR, to_str(ts))
             call GPTLstart("letkf_fill_to_svr")
+            call begin_log_and_timing(TID_LETKF_FILL_TO_SVR, to_str(ts))
             call letkf_fill_data_to_svr()
-            call GPTLstop("letkf_fill_to_svr")
             call end_log_and_timing(TID_LETKF_FILL_TO_SVR, to_str(ts))
+            call GPTLstop("letkf_fill_to_svr")
          end if
 
          ! if (GPTLpr_enabled .and. myid < 512) call GPTLpr(myglobalrank)
@@ -595,57 +595,62 @@ contains
          ! call MPI_Abort(MPI_DA_GROUP, 1, ierr)
 
          if (da_lbar_enabled) then
-            call begin_log_and_timing(TID_LBAR_AFTER_DA, to_str(ts))
             call GPTLstart("da_lbar_after_da")
+            call begin_log_and_timing(TID_LBAR_AFTER_DA, to_str(ts))
             call MPI_Barrier(MPI_DA_GROUP, ierr)
-            call GPTLstop("da_lbar_after_da")
             call end_log_and_timing(TID_LBAR_AFTER_DA, to_str(ts))
+            call GPTLstop("da_lbar_after_da")
          end if
          
          if (.not. ai_use_python .and. DIDA_gbar_enabled) then
-            call begin_log_and_timing(TID_GBAR_BEFORE_SEND, to_str(ts))
             call GPTLstart("letkf_gbar_before_send_to_nn")
+            call begin_log_and_timing(TID_GBAR_BEFORE_SEND, to_str(ts))
             call MPI_Barrier(MPI_COMM_WORLD, ierr)
-            call GPTLstop("letkf_gbar_before_send_to_nn")
             call end_log_and_timing(TID_GBAR_BEFORE_SEND, to_str(ts))
+            call GPTLstop("letkf_gbar_before_send_to_nn")
          end if
 
+         call GPTLstart("letkf_send_to_nn")
          call begin_log_and_timing(TID_LETKF_SEND_TO_NN, to_str(ts))
          call letkf_send_to_nn(6001 + ts)
          call end_log_and_timing(TID_LETKF_SEND_TO_NN, to_str(ts))
+         call GPTLstop("letkf_send_to_nn")
 
          ! LETKF checkpoint (overlap with nn predict, then receive from nn)
          if (checkpoint_enabled .and. mod(ts, checkpoint_freq) == 0) then
-            call begin_log_and_timing(TID_SAVE_CHECKPOINT, to_str(ts))
             call GPTLstart("letkf_save_checkpoint")
+            call begin_log_and_timing(TID_SAVE_CHECKPOINT, to_str(ts))
             call letkf_save_checkpoint()
-            call GPTLstop("letkf_save_checkpoint")
             call end_log_and_timing(TID_SAVE_CHECKPOINT, to_str(ts))
+            call GPTLstop("letkf_save_checkpoint")
          end if
 
          if (da_output_enabled) then
-            call begin_log_and_timing(TID_LETKF_OUTPUT, to_str(ts))
             call GPTLstart("letkf_output")
+            call begin_log_and_timing(TID_LETKF_OUTPUT, to_str(ts))
             call letkf_output_nc_or_bin()
-            call GPTLstop("letkf_output")
             call end_log_and_timing(TID_LETKF_OUTPUT, to_str(ts))
+            call GPTLstop("letkf_output")
          end if
          
          if (.not. ai_use_python .and. DIDA_gbar_enabled) then
-            call begin_log_and_timing(TID_GBAR_BEFORE_RECV, to_str(ts))
             call GPTLstart("letkf_gbar_before_recv_from_nn")
+            call begin_log_and_timing(TID_GBAR_BEFORE_RECV, to_str(ts))
             call MPI_Barrier(MPI_COMM_WORLD, ierr)
-            call GPTLstop("letkf_gbar_before_recv_from_nn")
             call end_log_and_timing(TID_GBAR_BEFORE_RECV, to_str(ts))
+            call GPTLstop("letkf_gbar_before_recv_from_nn")
          end if
 
+         call GPTLstart("letkf_recv_from_nn")
          call begin_log_and_timing(TID_LETKF_RECV_FROM_NN, to_str(ts))
          call letkf_recv_from_nn(8001 + ts)
          call end_log_and_timing(TID_LETKF_RECV_FROM_NN, to_str(ts))
+         call GPTLstop("letkf_recv_from_nn")
 
-         call GPTLstop("letkf_cycles")
          call end_log_and_timing(TID_LETKF_CYCLE, to_str(ts))
-
+         call GPTLstop("letkf_cycles")
+         
+         call dida_timing_print_summary()
          if (GPTLpr_enabled .and. myid < 512) call GPTLpr(myglobalrank)
          ! if (GPTLpr_summary_enabled) call GPTLpr_summary_file(MPI_DA_GROUP, "letkf_cycle"//to_str(ts)//".summary")
       end do
@@ -675,26 +680,26 @@ contains
    contains
       subroutine letkf_init_members()
          if (init_from_nn) then
-            call begin_log_and_timing(TID_LETKF_INIT_RECV)
             call GPTLstart("letkf_init_members_recv")
+            call begin_log_and_timing(TID_LETKF_INIT_RECV)
             call letkf_recv_from_nn(9002)
-            call GPTLstop("letkf_init_members_recv")
             call end_log_and_timing(TID_LETKF_INIT_RECV)
+            call GPTLstop("letkf_init_members_recv")
          else
             if (online_perlin_enabled) then
                call log_print_root("letkf_init_members: using online Perlin")
                block
                   character(len=1024) :: perlin_init_path
                   perlin_init_path = trim(init_root_path)
-                  call begin_log_and_timing(TID_GENERATE_MEMBERS)
                   call GPTLstart("generate_members_main")
+                  call begin_log_and_timing(TID_GENERATE_MEMBERS)
                   call generate_members_main(mem_num, num_members_files, perlin_init_path, &
                      octaves, persistence, amplitude, stretch, &
                      perlin_member_counts, perlin_std_profile, &
                      num_lon, num_lat, dnn_max, num_grids, &
                      MPI_DA_GROUP, perlin_seed_perturb, perlin_data, .true.)
-                  call GPTLstop("generate_members_main")
                   call end_log_and_timing(TID_GENERATE_MEMBERS)
+                  call GPTLstop("generate_members_main")
                end block
                if (nc_mem > 0) then
                   debug_int = 0
@@ -833,17 +838,12 @@ contains
       subroutine letkf_recv_from_nn(gt_tag)
          integer, intent(in) :: gt_tag
          if (trim(comm_middleware) == 'mct') then
-            call GPTLstart("letkf_mct_recv")
             call MCT_Recv(DA_AV_NN, R_DA2NN)
-            call GPTLstop("letkf_mct_recv")
-            call GPTLstart("letkf_mct_recv_unpack")
             call AttrVect_exportRAttr(DA_AV_NN, "val", nn_data, da_isize)
             data_from_svr = reshape(nn_data_4dview(1:dnn_max, 1:local_nlon, 1:local_nlat, 1:mem_num), &
                shape=[mem_num, dnn_max, local_nlat, local_nlon], &
                order=[2, 4, 3, 1])
-            call GPTLstop("letkf_mct_recv_unpack")
          else if (trim(comm_middleware) == 'gt') then
-            call GPTLstart("letkf_grid_transfer_reverse_recv")
             gt_recv_data_reverse_2stage = 0.0
             call gt_nn2da_2stage%execute(MPI_COMM_WORLD, gt_recv_data_reverse_2stage, gt_tag)
             do gt_im = 1, svr_ensemble
@@ -855,38 +855,27 @@ contains
                   end do
                end do
             end do
-            call GPTLstop("letkf_grid_transfer_reverse_recv")
          else if (trim(comm_middleware) == 'gtc') then
-            call GPTLstart("letkf_gtc_recv")
             data_from_svr = 0.0
             call gtc_trans_run(c_nn2da_ptr, data_from_svr, "w:z:y:x")
-            call GPTLstop("letkf_gtc_recv")
          end if
       end subroutine letkf_recv_from_nn
 
       subroutine letkf_send_to_nn(gt_tag)
          integer, intent(in) :: gt_tag
          if (trim(comm_middleware) == 'mct') then
-            call GPTLstart("letkf_mct_send_pack")
             nn_data_4dview = reshape(data_to_svr(1:svr_ensemble, 1:dnn_max, 1:local_nlat, 1:local_nlon), &
                shape=[dnn_max, local_nlon, local_nlat, mem_num], &
                order=[4, 1, 3, 2])
             call AttrVect_importRAttr(DA_AV_NN, "val", nn_data, nn_size)
-            call GPTLstop("letkf_mct_send_pack")
-            call GPTLstart("letkf_mct_send")
             call MCT_Send(DA_AV_NN, R_DA2NN)
-            call GPTLstop("letkf_mct_send")
          else if (trim(comm_middleware) == 'gt') then
-            call GPTLstart("letkf_grid_transfer_send")
             gt_send_data = reshape(real(data_to_svr(1:svr_ensemble, 1:dnn_max, 1:local_nlat, 1:local_nlon), kind=kind(gt_send_data)), &
                shape=[local_nlon, local_nlat, dnn_max, svr_ensemble], &
                order=[4, 3, 2, 1])
             call gt_da2nn_2stage%execute(MPI_COMM_WORLD, gt_send_data, gt_tag)
-            call GPTLstop("letkf_grid_transfer_send")
          else if (trim(comm_middleware) == 'gtc') then
-            call GPTLstart("letkf_gtc_send")
             call gtc_trans_run(c_da2nn_ptr, data_to_svr, "w:z:y:x")
-            call GPTLstop("letkf_gtc_send")
          end if
       end subroutine letkf_send_to_nn
 

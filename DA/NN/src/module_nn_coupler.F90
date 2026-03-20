@@ -92,6 +92,8 @@ contains
     character(256) :: nml_path
     integer :: ierr
 
+    call GPTLstart("nn_comm_init")
+    call begin_log_and_timing(TID_NN_COMM_INIT)
     ! NN 秩也需读取 namelist（含 namelist_perlin），供初值阶段在线 Perlin 使用
     call get_command_argument(1, nml_path)
     if (len_trim(nml_path) > 0) call parse_namelist(trim(nml_path))
@@ -178,7 +180,11 @@ contains
       allocate(c_send_buf(local_nlon, local_nlat, dnn_max, local_nmem))
       call log_notice("GTC: NN grid and transfers initialized")
     end if
+    call end_log_and_timing(TID_NN_COMM_INIT)
+    call GPTLstop("nn_comm_init")
 
+    call GPTLstart("nn_model_init")
+    call begin_log_and_timing(TID_NN_MODEL_INIT)
     ! cfengwu 时先 init 并取模型通道数，再按模型 in/out 分配 buffer（out 可为 138）；否则用 dnn_max
     if (cfengwu_enabled) then
       call log_notice_root("BEGIN: fengwu_init")
@@ -224,96 +230,36 @@ contains
       allocate(data_in_slice_fp32(local_nlon, local_nlat, nn_fengwu_in_ch))
       allocate(data_out_slice_fp32(local_nlon, local_nlat, nn_fengwu_out_ch))
     end if
-    ! call MPI_Barrier(MPI_NN_GROUP, ierr)
-  end subroutine nn_init
-
-  subroutine nn_run(MPI_NN_GROUP)
-    use datetime
-    ! init_from_nn: 若为 .false.，则 LETKF 进程数须大于等于 NN 进程数
-    use coupler_config, only: da_start_time_array => da_start_time, end_time_array => end_time, &
-                              da_in_seconds, init_from_nn, online_perlin_enabled, init_root_path
-
-    integer, intent(in) :: MPI_NN_GROUP
-    integer :: da_time
-    type(datetime_type) da_start_time
-    type(datetime_type) end_time
-    type(timedelta_type) delta_time
-    integer :: ts, ix, iy, iz, im, gt_tag, ierr
-    integer :: buf_size, idx, lth, lens, file_unit, member_id
-    integer :: num_grids
-    character(256) :: init_path, s_id
-    real(c_float), allocatable :: perlin_out_1d(:)
-    real(4), allocatable :: temp_data(:, :, :)
-
-    da_start_time = create_datetime(year=da_start_time_array(1), &
-                                    month=da_start_time_array(2), &
-                                    day=da_start_time_array(3), &
-                                    hour=da_start_time_array(4), &
-                                    minute=da_start_time_array(5))
-    end_time = create_datetime(year=end_time_array(1), &
-                               month=end_time_array(2), &
-                               day=end_time_array(3), &
-                               hour=end_time_array(4), &
-                               minute=end_time_array(5))
-    delta_time = end_time - da_start_time
-    da_time = ceiling((delta_time%days*86400 + delta_time%hours*3600 + delta_time%minutes*60 + delta_time%seconds)/da_in_seconds)
+    call end_log_and_timing(TID_NN_MODEL_INIT)
+    call GPTLstop("nn_model_init")
 
     if (DIDA_gbar_enabled) then
-      call begin_log_and_timing(TID_GBAR_BEFORE_INIT)
       call GPTLstart("nn_gbar_before_init_members")
+      call begin_log_and_timing(TID_GBAR_BEFORE_INIT)
       call MPI_Barrier(MPI_COMM_WORLD, ierr)
-      call GPTLstop("nn_gbar_before_init_members")
       call end_log_and_timing(TID_GBAR_BEFORE_INIT)
+      call GPTLstop("nn_gbar_before_init_members")
     end if
 
     ! 初值阶段：init_from_nn 为 true 时 NN 提供初值（在线 Perlin 或离线读），不做 rearrange，经 GT/MCT 发 9002 后进入同化循环
     ! init_from_nn 为 false 时由 LETKF 提供初值，NN 仅收 9001 再发 9002（仅 GT），然后进入循环等待 LETKF
     if (init_enabled) then
-      call begin_log_and_timing(TID_NN_INIT_MEMBERS)
       call GPTLstart("nn_init_members")
+      call begin_log_and_timing(TID_NN_INIT_MEMBERS)
       call nn_init_members()
-      call GPTLstop("nn_init_members")
       call end_log_and_timing(TID_NN_INIT_MEMBERS)
+      call GPTLstop("nn_init_members")
     end if
 
-    ! 进入同化循环：等待 LETKF 消息 (MCT_Recv / gt 6001+ts)，推理后发回 (MCT_Send / gt 8001+ts)
-    do ts = 1, da_time
-
-      if (DIDA_gbar_enabled) then
-        call begin_log_and_timing(TID_GBAR_BEFORE_RECV, to_str(ts))
-        call GPTLstart("nn_gbar_before_recv_from_letkf")
-        call MPI_Barrier(MPI_COMM_WORLD, ierr)
-        call GPTLstop("nn_gbar_before_recv_from_letkf")
-        call end_log_and_timing(TID_GBAR_BEFORE_RECV, to_str(ts))
-      end if
-
-      call begin_log_and_timing(TID_NN_RECV_FROM_LETKF, to_str(ts))
-      call nn_recv_from_letkf(6001 + ts)
-      call end_log_and_timing(TID_NN_RECV_FROM_LETKF, to_str(ts))
-
-      call begin_log_and_timing(TID_NN_PREDICT, to_str(ts))
-      call GPTLstart("nn_predict")
-      call nn_predict()
-      call GPTLstop("nn_predict")
-      call end_log_and_timing(TID_NN_PREDICT, to_str(ts))
-
-      if (DIDA_gbar_enabled) then
-        call begin_log_and_timing(TID_GBAR_BEFORE_SEND, to_str(ts))
-        call GPTLstart("nn_gbar_before_send_to_letkf")
-        call MPI_Barrier(MPI_COMM_WORLD, ierr)
-        call GPTLstop("nn_gbar_before_send_to_letkf")
-        call end_log_and_timing(TID_GBAR_BEFORE_SEND, to_str(ts))
-      end if
-
-      call begin_log_and_timing(TID_NN_SEND_TO_LETKF, to_str(ts))
-      call nn_send_to_letkf(8001 + ts, .false.)
-      call end_log_and_timing(TID_NN_SEND_TO_LETKF, to_str(ts))
-
-      if (GPTLpr_enabled .and. nn_comm_rk < 512) call GPTLpr(nn_global_rk)
-      ! if (GPTLpr_summary_enabled) call GPTLpr_summary_file(MPI_NN_GROUP, "nn_cycle"//to_str(ts)//".summary")
-    end do
   contains
+
     subroutine nn_init_members()
+      integer :: num_grids
+      integer :: ix, iy, iz, im, idx, lth, lens, file_unit, member_id
+      character(256) :: init_path, s_id
+      real(c_float), allocatable :: perlin_out_1d(:)
+      real(4), allocatable :: temp_data(:, :, :)
+
       if (init_from_nn) then
         if (online_perlin_enabled) then
           call log_notice_root("nn_init_members: NN side online Perlin, then send to LETKF")
@@ -322,15 +268,15 @@ contains
           block
             character(len=1024) :: perlin_init_path
             perlin_init_path = trim(init_root_path)
-            call begin_log_and_timing(TID_GENERATE_MEMBERS)
             call GPTLstart("generate_members_main")
+            call begin_log_and_timing(TID_GENERATE_MEMBERS)
             call generate_members_main(svr_ensemble, num_members_files, perlin_init_path, &
                                        octaves, persistence, amplitude, stretch, &
                                        perlin_member_counts, perlin_std_profile, &
                                        num_lon, num_lat, dnn_max, num_grids, &
                                        MPI_NN_GROUP, perlin_seed_perturb, perlin_out_1d, .true.)
-            call GPTLstop("generate_members_main")
             call end_log_and_timing(TID_GENERATE_MEMBERS)
+            call GPTLstop("generate_members_main")
           end block
           ! 每进程只负责一个场，直接将 perlin_out_1d 拷入本进程的 4D 缓冲 (im=1)
           do iz = 1, dnn_max
@@ -364,7 +310,7 @@ contains
             end if
             open (newunit=file_unit, file=trim(init_path), access='direct', form='unformatted', &
                   status='old', recl=4*num_lon*num_lat*dnn_max, iostat=ierr)
-            if (ierr /= 0) call log_error("nn_run: cannot open "//trim(init_path))
+            if (ierr /= 0) call log_error("nn_init_members: cannot open "//trim(init_path))
             read (file_unit, rec=1) temp_data
             close (file_unit)
             if (trim(comm_middleware) == 'gt') then
@@ -395,11 +341,11 @@ contains
           end do
           deallocate (temp_data)
         end if
-        call begin_log_and_timing(TID_NN_INIT_SEND)
         call GPTLstart("nn_init_members_send")
+        call begin_log_and_timing(TID_NN_INIT_SEND)
         call nn_send_to_letkf(9002, .true.)
-        call GPTLstop("nn_init_members_send")
-        call end_log_and_timing(TID_NN_INIT_SEND)    
+        call end_log_and_timing(TID_NN_INIT_SEND)
+        call GPTLstop("nn_init_members_send")    
       else
         if (trim(comm_middleware) == 'gt') then
           gt_io_recv_data = 0.0
@@ -413,9 +359,81 @@ contains
       end if
     end subroutine nn_init_members
 
-    subroutine nn_predict()
-      if (cfengwu_enabled) then
-        do im = 1, local_nmem
+  end subroutine nn_init
+
+  subroutine nn_run(MPI_NN_GROUP)
+    use datetime
+    use coupler_config, only: da_start_time_array => da_start_time, end_time_array => end_time, &
+                              da_in_seconds
+
+    integer, intent(in) :: MPI_NN_GROUP
+    integer :: da_time
+    type(datetime_type) da_start_time
+    type(datetime_type) end_time
+    type(timedelta_type) delta_time
+    integer :: ts, ierr
+
+    da_start_time = create_datetime(year=da_start_time_array(1), &
+                                    month=da_start_time_array(2), &
+                                    day=da_start_time_array(3), &
+                                    hour=da_start_time_array(4), &
+                                    minute=da_start_time_array(5))
+    end_time = create_datetime(year=end_time_array(1), &
+                               month=end_time_array(2), &
+                               day=end_time_array(3), &
+                               hour=end_time_array(4), &
+                               minute=end_time_array(5))
+    delta_time = end_time - da_start_time
+    da_time = ceiling((delta_time%days*86400 + delta_time%hours*3600 + delta_time%minutes*60 + delta_time%seconds)/da_in_seconds)
+
+    ! 进入同化循环：等待 LETKF 消息 (MCT_Recv / gt 6001+ts)，推理后发回 (MCT_Send / gt 8001+ts)
+    do ts = 1, da_time
+
+      if (DIDA_gbar_enabled) then
+        call GPTLstart("nn_gbar_before_recv_from_letkf")
+        call begin_log_and_timing(TID_GBAR_BEFORE_RECV, to_str(ts))
+        call MPI_Barrier(MPI_COMM_WORLD, ierr)
+        call end_log_and_timing(TID_GBAR_BEFORE_RECV, to_str(ts))
+        call GPTLstop("nn_gbar_before_recv_from_letkf")
+      end if
+
+      call GPTLstart("nn_recv_from_letkf")
+      call begin_log_and_timing(TID_NN_RECV_FROM_LETKF, to_str(ts))
+      call nn_recv_from_letkf(6001 + ts, MPI_NN_GROUP)
+      call end_log_and_timing(TID_NN_RECV_FROM_LETKF, to_str(ts))
+      call GPTLstop("nn_recv_from_letkf")
+
+      call GPTLstart("nn_predict")
+      call begin_log_and_timing(TID_NN_PREDICT, to_str(ts))
+      call nn_predict()
+      call end_log_and_timing(TID_NN_PREDICT, to_str(ts))
+      call GPTLstop("nn_predict")
+
+      if (DIDA_gbar_enabled) then
+        call GPTLstart("nn_gbar_before_send_to_letkf")
+        call begin_log_and_timing(TID_GBAR_BEFORE_SEND, to_str(ts))
+        call MPI_Barrier(MPI_COMM_WORLD, ierr)
+        call end_log_and_timing(TID_GBAR_BEFORE_SEND, to_str(ts))
+        call GPTLstop("nn_gbar_before_send_to_letkf")
+      end if
+
+      call GPTLstart("nn_send_to_letkf")
+      call begin_log_and_timing(TID_NN_SEND_TO_LETKF, to_str(ts))
+      call nn_send_to_letkf(8001 + ts, .false.)
+      call end_log_and_timing(TID_NN_SEND_TO_LETKF, to_str(ts))
+      call GPTLstop("nn_send_to_letkf")
+
+      call dida_timing_print_summary()
+      if (GPTLpr_enabled .and. nn_comm_rk < 512) call GPTLpr(nn_global_rk)
+      ! if (GPTLpr_summary_enabled) call GPTLpr_summary_file(MPI_NN_GROUP, "nn_cycle"//to_str(ts)//".summary")
+    end do
+  end subroutine nn_run
+
+  subroutine nn_predict()
+    integer :: im
+
+    if (cfengwu_enabled) then
+      do im = 1, local_nmem
           if (yb_size == 4) then
             ! 与 Python 一致：送入模型前对输入做 (x - mean) / std 归一化
             nn_ierr = fengwu_apply_input_normalization(c_loc(data_in(1, 1, 1, im)), &
@@ -470,43 +488,32 @@ contains
       end if
     end subroutine nn_predict
 
-    subroutine nn_recv_from_letkf(gt_tag)
-      integer, intent(in) :: gt_tag
-      if (trim(comm_middleware) == 'mct') then
-        call GPTLstart("nn_barrier_before_mct_recv")
-        call MPI_Barrier(MPI_NN_GROUP, nn_ierr)
-        call GPTLstop("nn_barrier_before_mct_recv")
-        call GPTLstart("nn_mct_recv")
-        call MCT_Recv(NN_AV, R_NN2DA)
-        call GPTLstop("nn_mct_recv")
-        call GPTLstart("nn_mct_recv_unpack")
-        call AttrVect_exportRAttr(NN_AV, "val", recvdata_ptr)
-        data_in = reshape(recvdata_4dview(1:dnn_max, 1:local_nlon, 1:local_nlat, 1:local_nmem), &
-                          shape=[local_nlon, local_nlat, dnn_max, local_nmem], &
-                          order=[3, 1, 2, 4])
-        call GPTLstop("nn_mct_recv_unpack")
-      else if (trim(comm_middleware) == 'gt') then
-        call GPTLstart("nn_grid_transfer_recv")
-        gt_recv_data_2stage = 0.0
-        call gt_da2nn_2stage%execute(MPI_COMM_WORLD, gt_recv_data_2stage, gt_tag)
-        data_in = gt_recv_data_2stage
-        call GPTLstop("nn_grid_transfer_recv")
-      else if (trim(comm_middleware) == 'gtc') then
-        call GPTLstart("nn_gtc_recv")
-        data_in = 0.0
-        call gtc_trans_run(c_da2nn_ptr, data_in, "x:y:z:w")
-        call GPTLstop("nn_gtc_recv")
-      end if
-    end subroutine nn_recv_from_letkf
+  subroutine nn_recv_from_letkf(gt_tag, MPI_NN_GROUP)
+    integer, intent(in) :: gt_tag
+    integer, intent(in) :: MPI_NN_GROUP
+    if (trim(comm_middleware) == 'mct') then
+      call MCT_Recv(NN_AV, R_NN2DA)
+      call AttrVect_exportRAttr(NN_AV, "val", recvdata_ptr)
+      data_in = reshape(recvdata_4dview(1:dnn_max, 1:local_nlon, 1:local_nlat, 1:local_nmem), &
+                        shape=[local_nlon, local_nlat, dnn_max, local_nmem], &
+                        order=[3, 1, 2, 4])
+    else if (trim(comm_middleware) == 'gt') then
+      gt_recv_data_2stage = 0.0
+      call gt_da2nn_2stage%execute(MPI_COMM_WORLD, gt_recv_data_2stage, gt_tag)
+      data_in = gt_recv_data_2stage
+    else if (trim(comm_middleware) == 'gtc') then
+      data_in = 0.0
+      call gtc_trans_run(c_da2nn_ptr, data_in, "x:y:z:w")
+    end if
+  end subroutine nn_recv_from_letkf
 
-    subroutine nn_send_to_letkf(gt_tag, from_init)
+  subroutine nn_send_to_letkf(gt_tag, from_init)
       integer, intent(in) :: gt_tag
       logical, intent(in), optional :: from_init
       logical :: send_init
       send_init = .false.
       if (present(from_init)) send_init = from_init
       if (trim(comm_middleware) == 'mct') then
-        call GPTLstart("nn_mct_send_pack")
         if (.not. send_init) then
           recvdata_4dview(1:dnn_max, 1:local_nlon, 1:local_nlat, 1:local_nmem) = &
             reshape(data_out(1:local_nlon, 1:local_nlat, 1:dnn_max, 1:local_nmem), &
@@ -514,31 +521,23 @@ contains
                    order=[2, 3, 1, 4])
         end if
         call AttrVect_importRAttr(NN_AV, "val", recvdata_ptr)
-        call GPTLstop("nn_mct_send_pack")
-        call GPTLstart("nn_mct_send")
         call MCT_Send(NN_AV, R_NN2DA)
-        call GPTLstop("nn_mct_send")
       else if (trim(comm_middleware) == 'gt') then
-        call GPTLstart("nn_grid_transfer_reverse_send")
         if (send_init) then
           gt_send_data_reverse = gt_io_recv_data
         else
           gt_send_data_reverse(:,:,:,:) = data_out(:,:,1:dnn_max,:)
         end if
         call gt_nn2da_2stage%execute(MPI_COMM_WORLD, gt_send_data_reverse, gt_tag)
-        call GPTLstop("nn_grid_transfer_reverse_send")
       else if (trim(comm_middleware) == 'gtc') then
-        call GPTLstart("nn_gtc_send")
         if (send_init) then
           call gtc_trans_run(c_nn2da_ptr, c_send_buf, "x:y:z:w")
         else
           c_send_buf(:,:,:,:) = data_out(:,:,1:dnn_max,:)
           call gtc_trans_run(c_nn2da_ptr, c_send_buf, "x:y:z:w")
         end if
-        call GPTLstop("nn_gtc_send")
       end if
-    end subroutine nn_send_to_letkf
-  end subroutine nn_run
+  end subroutine nn_send_to_letkf
 
   subroutine nn_final()
     if (trim(comm_middleware) == 'mct') then

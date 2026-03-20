@@ -173,12 +173,12 @@ program dida
   t1 = MPI_Wtime()
   elapsed = t1 - t0
 
-  call log_print_master("BEGIN: DIDA summary")
+  call log_print_master("BEGIN: DIDA GPTL summary")
   if (GPTLpr_enabled .and. myglobalrank < 512) call GPTLpr(myglobalrank)
   if (GPTLpr_summary_enabled .and. .not. ai_use_python) then
     call GPTLpr_summary_file(MPI_COMM_WORLD, "dida.summary")
   end if
-  call log_print_master("END: DIDA summary")
+  call log_print_master("END: DIDA GPTL summary")
   call GPTLfinalize()
   call log_print_master("END: DIDA Program")
   call log_print_master('DIDA elapsed time (s): '//to_str(elapsed, 8))

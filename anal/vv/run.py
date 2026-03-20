@@ -250,12 +250,13 @@ def launch_verification(output_path, use_nc, namelist_path, platform, num_proces
 if __name__ == "__main__":
     # ===== 基础路径（DIDA test路径）=====
     base_root = "/home/share/zhouyongxiao/weihao/DIDA26-output/test"
-    base_root = "/home/thdida_group/zhouyx/data/DIDA/test/"
     base_root = "/home/share/zhouyongxiao/DIDA/test/"
+    base_root = "/home/thdida_group/zhouyx/data/DIDA/test/"
     # cases = ["ht-3600.1", "ht-5280.1"]
     # cases = ["ht-3600.1"]
     # cases = ["ht-s256-192.1", "ht-s256-288.1", "ht-s256-480.1", "ht-s256-1392.1", "ht-s364-192", "ht-s364-480"]
-    cases = ["ht-s256-1392.1"]
+    # cases = ["ht-s256-1392.1"]
+    cases = ["L1-25km-cfengwu-gt-x86", "L1-25km-python-mct-x86", "L1-25km-cfengwu-gtc-x86"]
 
     # 检测平台
     platform = get_platform()
@@ -376,11 +377,15 @@ if __name__ == "__main__":
 
         print(f"[INFO] namelist & ini saved to {out_dir}", flush=True)
 
+        # 必须使用本 case 目录下的 ini 快照：x86 sbatch 异步返回后，共享的 namelist/initial_for_obstat.input
+        # 会被后续 case 覆盖，若仍传共享路径则多个作业会读到最后一个 case 的配置，结果重复。
+        ini_per_case = os.path.join(out_dir, "initial_for_obstat.input")
+
         # ===== 启动任务 =====
         launch_verification(
             output_path=out_dir,
             use_nc=use_nc,
-            namelist_path=ini,
+            namelist_path=ini_per_case,
             platform=platform,
             num_processes=num_processes
         )

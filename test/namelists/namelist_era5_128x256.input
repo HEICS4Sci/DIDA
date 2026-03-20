@@ -55,7 +55,7 @@
     init_enabled = .true.
     GPTLpr_enabled = .true.
     GPTLpr_summary_enabled = .true.
-    DIDA_verbose = .true.
+    DIDA_verbose = .false.
     DIDA_gbar_enabled = .true.
     da_lbar_enabled = .true.
    comm_middleware           = 'mct'

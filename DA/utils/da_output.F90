@@ -169,12 +169,9 @@ contains
                    trim(adjustl(num_lon_str))//"x"//trim(adjustl(num_lat_str))// &
                    "_"//trim(adjustl(date_char))//".nc"
 
-    call log_print_root("da_2d_num: "//to_str(da_2d_num))
-    call log_print_root("da_3d_num: "//to_str(da_3d_num))
-    call log_print_root("date_char: "//date_char)
-    call log_print_root("lonstep: "//to_str(lonstep))
-    call log_print_root("latstep: "//to_str(latstep))
-    call log_print_root("ztep: "//to_str(zstep))
+    call log_print_root("da_output pnetcdf: da_2d_num="//to_str(da_2d_num)//", da_3d_num="//to_str(da_3d_num)// &
+      ", date_char="//trim(date_char)//", lonstep="//to_str(lonstep)//", latstep="//to_str(latstep)// &
+      ", zstep="//to_str(zstep)//", output_num_lev="//to_str(num_lev_out))
 
     ! pnetcdf prepare
     cmode = IOR(NF90_CLOBBER, NF90_64BIT_OFFSET)
@@ -253,7 +250,6 @@ contains
     call GPTLstop("da_output_nc_prepare")
 
     call GPTLstart("da_output_nc_2d")
-    call log_print_root("output_num_lev:"//to_str(num_lev_out))
     ! output lev
     ! k = 1
     ! do i = mpas_num_lev_start, mpas_num_lev, zstep
@@ -490,13 +486,9 @@ contains
     call execute_command_line('mkdir -p '//trim(base_dir)//'/'//trim(prefix_amb)//'/'//trim(hier_path), wait=.true.)
     call execute_command_line('mkdir -p '//trim(base_dir)//'/'//trim(prefix_axb)//'/'//trim(hier_path), wait=.true.)
 
-    call log_print_root("da_2d_num: "//to_str(da_2d_num))
-    call log_print_root("da_3d_num: "//to_str(da_3d_num))
-    call log_print_root("date_char: "//date_char)
-    call log_print_root("lonstep: "//to_str(lonstep))
-    call log_print_root("latstep: "//to_str(latstep))
-    call log_print_root("zstep: "//to_str(zstep))
-    call log_print_root("output_num_lev:"//to_str(num_lev_out))
+    call log_print_root("da_output bin: da_2d_num="//to_str(da_2d_num)//", da_3d_num="//to_str(da_3d_num)// &
+      ", date_char="//trim(date_char)//", lonstep="//to_str(lonstep)//", latstep="//to_str(latstep)// &
+      ", zstep="//to_str(zstep)//", output_num_lev="//to_str(num_lev_out))
 
     open (newunit=fu_amb, file=trim(fname_amb), access='stream', form='unformatted', status='replace')
     open (newunit=fu_axb, file=trim(fname_axb), access='stream', form='unformatted', status='replace')
@@ -698,12 +690,9 @@ contains
                    trim(adjustl(num_lon_str))//"x"//trim(adjustl(num_lat_str))// &
                    "_"//trim(adjustl(date_char))//".nc"
 
-    call log_print_root("da_2d_num: "//to_str(da_2d_num))
-    call log_print_root("da_3d_num: "//to_str(da_3d_num))
-    call log_print_root("date_char: "//date_char)
-    call log_print_root("lonstep: "//to_str(lonstep))
-    call log_print_root("latstep: "//to_str(latstep))
-    call log_print_root("ztep: "//to_str(zstep))
+    call log_print_root("da_output fiona: da_2d_num="//to_str(da_2d_num)//", da_3d_num="//to_str(da_3d_num)// &
+      ", date_char="//trim(date_char)//", lonstep="//to_str(lonstep)//", latstep="//to_str(latstep)// &
+      ", zstep="//to_str(zstep)//", output_num_lev="//to_str(num_lev_out))
 
     ! invoke before in dafatm_coupling
     ! call fiona_init()
@@ -798,7 +787,6 @@ contains
 
     call GPTLstart("da_output_nc_2d")
 
-    call log_print_root("output_num_lev:"//to_str(num_lev_out))
     call fiona_output(fid0, 'lev', levdeg(1:num_lev_out))
     call fiona_output(fid1, 'lev', levdeg(1:num_lev_out))
 

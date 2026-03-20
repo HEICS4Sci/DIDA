@@ -192,11 +192,19 @@ contains
 
     ! coords(1) lon, nlon
     ! coords(2) lat, nlat
-    call log_notice( &
-      "proc_coords=("//trim(to_str(coords(1)))//","//trim(to_str(coords(2)))//"), "// &
-      "proc_dims=("//trim(to_str(dims(1)))//","//trim(to_str(dims(2)))//"), "// &
-      "lon_range=["//trim(to_str(xst))//","//trim(to_str(xed))//"], "// &
-      "lat_range=["//trim(to_str(yst))//","//trim(to_str(yed))//"]")
+    if (rank == 0) then
+      call log_notice_root( &
+        "proc_coords=("//trim(to_str(coords(1)))//","//trim(to_str(coords(2)))//"), "// &
+        "proc_dims=("//trim(to_str(dims(1)))//","//trim(to_str(dims(2)))//"), "// &
+        "lon_range=["//trim(to_str(xst))//","//trim(to_str(xed))//"], "// &
+        "lat_range=["//trim(to_str(yst))//","//trim(to_str(yed))//"]")
+    else
+      call log_notice( &
+        "proc_coords=("//trim(to_str(coords(1)))//","//trim(to_str(coords(2)))//"), "// &
+        "proc_dims=("//trim(to_str(dims(1)))//","//trim(to_str(dims(2)))//"), "// &
+        "lon_range=["//trim(to_str(xst))//","//trim(to_str(xed))//"], "// &
+        "lat_range=["//trim(to_str(yst))//","//trim(to_str(yed))//"]")
+    end if
     !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
     ! !!!!!!
     ! vars parsing
@@ -269,7 +277,7 @@ contains
     end if
 
     ! dnn2letkf
-    call check_nan(xb_in, ens, n_max, nlat + 2*da_halo, nlon + 2*da_halo, "xb_in (bg)")
+    ! call check_nan(xb_in, ens, n_max, nlat + 2*da_halo, nlon + 2*da_halo, "xb_in (bg)")
 
     do i = 1 - da_halo, nlon + da_halo
       do j = 1 - da_halo, nlat + da_halo

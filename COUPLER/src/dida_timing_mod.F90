@@ -41,8 +41,10 @@ module dida_timing_mod
   integer, parameter, public :: TID_GBAR_BEFORE_RECV       = 26
   integer, parameter, public :: TID_LETKF_INIT_RECV       = 27
   integer, parameter, public :: TID_NN_INIT_SEND          = 28
+  integer, parameter, public :: TID_NN_COMM_INIT         = 29
+  integer, parameter, public :: TID_NN_MODEL_INIT       = 30
 
-  integer, parameter, public :: TID_MAX                    = 28
+  integer, parameter, public :: TID_MAX                    = 30
 
   integer, parameter :: MAX_CYCLES = 512
 
@@ -74,7 +76,9 @@ module dida_timing_mod
     'gbar_before_send                ', &
     'gbar_before_recv                ', &
     'letkf_init_members_recv         ', &
-    'nn_init_members_send            ' /)
+    'nn_init_members_send            ', &
+    'nn_comm_init                    ', &
+    'nn_model_init                   ' /)
 
   double precision :: timing_buffer(TID_MAX, MAX_CYCLES)
   double precision :: timing_start(TID_MAX)
@@ -137,10 +141,10 @@ contains
 
     if (present(cycle_str)) then
       msg = "END: "//trim(tid_names(tid))//", Cycle "//trim(cycle_str)// &
-            " ("//to_str(elapsed, 4)//"s)"
+            " ["//to_str(elapsed, 2)//"s]"
     else
       msg = "END: "//trim(tid_names(tid))// &
-            " ("//to_str(elapsed, 4)//"s)"
+            " ["//to_str(elapsed, 2)//"s]"
     end if
 
     if (is_root) then
@@ -151,26 +155,130 @@ contains
   end subroutine end_log_and_timing
 
   subroutine dida_timing_print_summary()
-    integer :: i, j, n, cnt
-    double precision :: total, avg
-    character(len=4096) :: buf
-    character(len=256) :: line
+    ! 单行：固定宽 [名] + total/calls/avg/max/min + per:[各次耗时,...]；缓冲可容纳 MAX_CYCLES 与全部 TID
+    integer, parameter :: NAME_COL_W = 36
+    integer, parameter :: TIMING_LINE_LEN = max(8192, MAX_CYCLES * 24 + 512)
+    integer, parameter :: TIMING_BUF_LEN = TID_MAX * TIMING_LINE_LEN + 2048
+
+    integer :: i, j, n, cnt, m, pos, ln_raw, padn, nch, ls
+    double precision :: total, avg, tmax, tmin, x
+    character(len=TIMING_BUF_LEN) :: buf
+    character(len=TIMING_LINE_LEN) :: line
+    character(len=256) :: raw_name
+    character(len=NAME_COL_W) :: name_col
+    character(:), allocatable :: snum
+    character(len=32) :: slab
 
     cnt = 0
-    buf = "======== DIDA Timing Summary ["//trim(component_name)//"] (rank "//to_str(my_rank)//") ========"
+    buf = char(10)//"======== DIDA Timing Summary ["//trim(component_name)//"] (rank "//to_str(my_rank)//") ========"
     do i = 1, TID_MAX
       n = timing_count(i)
       if (n == 0) cycle
       cnt = cnt + 1
+      m = min(n, MAX_CYCLES)
       total = 0.0d0
-      do j = 1, min(n, MAX_CYCLES)
-        total = total + timing_buffer(i, j)
+      tmin = timing_buffer(i, 1)
+      tmax = timing_buffer(i, 1)
+      do j = 1, m
+        x = timing_buffer(i, j)
+        total = total + x
+        tmin = min(tmin, x)
+        tmax = max(tmax, x)
       end do
-      avg = total / min(n, MAX_CYCLES)
-      line = char(10)//"  "//trim(tid_names(i))//": calls="//to_str(n)// &
-             ", total="//to_str(total, 4)//"s"// &
-             ", avg="//to_str(avg, 4)//"s"
-      buf = trim(buf)//trim(line)
+      avg = total / dble(m)
+
+      ! 对齐的 [名称] 列（固定宽度 NAME_COL_W）
+      raw_name = '['//trim(adjustl(tid_names(i)))//']'
+      ln_raw = len_trim(raw_name)
+      if (ln_raw > NAME_COL_W) then
+        name_col = raw_name(1:NAME_COL_W)
+      else
+        name_col = raw_name(1:ln_raw)//repeat(' ', NAME_COL_W - ln_raw)
+      end if
+
+      line = repeat(' ', TIMING_LINE_LEN)
+      pos = 1
+      line(pos:pos + NAME_COL_W - 1) = name_col(1:NAME_COL_W)
+      pos = pos + NAME_COL_W
+
+      slab = ' total='
+      ls = len_trim(slab)
+      line(pos:pos + ls - 1) = slab(1:ls)
+      pos = pos + ls
+      snum = to_str(total, 2)
+      nch = len_trim(snum)
+      line(pos:pos + nch - 1) = snum(1:nch)
+      pos = pos + nch
+      line(pos:pos) = 's'
+      pos = pos + 1
+
+      slab = ' calls='
+      ls = len_trim(slab)
+      line(pos:pos + ls - 1) = slab(1:ls)
+      pos = pos + ls
+      snum = to_str(n)
+      nch = len_trim(snum)
+      line(pos:pos + nch - 1) = snum(1:nch)
+      pos = pos + nch
+
+      slab = ' avg='
+      ls = len_trim(slab)
+      line(pos:pos + ls - 1) = slab(1:ls)
+      pos = pos + ls
+      snum = to_str(avg, 2)
+      nch = len_trim(snum)
+      line(pos:pos + nch - 1) = snum(1:nch)
+      pos = pos + nch
+      line(pos:pos) = 's'
+      pos = pos + 1
+
+      slab = ' max='
+      ls = len_trim(slab)
+      line(pos:pos + ls - 1) = slab(1:ls)
+      pos = pos + ls
+      snum = to_str(tmax, 2)
+      nch = len_trim(snum)
+      line(pos:pos + nch - 1) = snum(1:nch)
+      pos = pos + nch
+      line(pos:pos) = 's'
+      pos = pos + 1
+
+      slab = ' min='
+      ls = len_trim(slab)
+      line(pos:pos + ls - 1) = slab(1:ls)
+      pos = pos + ls
+      snum = to_str(tmin, 2)
+      nch = len_trim(snum)
+      line(pos:pos + nch - 1) = snum(1:nch)
+      pos = pos + nch
+      line(pos:pos) = 's'
+      pos = pos + 1
+
+      slab = ' per:['
+      ls = len_trim(slab)
+      line(pos:pos + ls - 1) = slab(1:ls)
+      pos = pos + ls
+
+      do j = 1, m
+        if (j > 1) then
+          if (pos > TIMING_LINE_LEN) exit
+          line(pos:pos) = ','
+          pos = pos + 1
+        end if
+        snum = to_str(timing_buffer(i, j), 2)
+        nch = len_trim(snum)
+        if (pos + nch - 1 > TIMING_LINE_LEN) exit
+        line(pos:pos + nch - 1) = snum(1:nch)
+        pos = pos + nch
+      end do
+      if (pos <= TIMING_LINE_LEN) then
+        line(pos:pos) = ']'
+        pos = pos + 1
+      end if
+
+      padn = len_trim(buf)
+      if (padn + 1 + pos - 1 >= TIMING_BUF_LEN) exit
+      buf = trim(buf)//char(10)//line(1:pos - 1)
     end do
     buf = trim(buf)//char(10)//"===================================================="
 

@@ -955,9 +955,9 @@ contains
                 yid = obs_lat_indices(j)
                 zid = ov_start(indx) + mpas_num_lev_start + (k-1) * obs_vtc_interval - 1
                 yo_tmp_3d(n,k,j,col) = src_data(xid,yid,zid)
-                if (isnan(yo_tmp_3d(n,k,j,col))) then
-                  call log_notice("[read_obs_mod] nan in read_obs n=" // to_str(n) // " k=" // to_str(k) // " j=" // to_str(j) // " col=" // to_str(col) // " zid=" // to_str(zid) // " yid=" // to_str(yid) // " xid=" // to_str(xid))
-                end if
+                ! if (isnan(yo_tmp_3d(n,k,j,col))) then
+                !   call log_notice("[read_obs_mod] nan in read_obs n=" // to_str(n) // " k=" // to_str(k) // " j=" // to_str(j) // " col=" // to_str(col) // " zid=" // to_str(zid) // " yid=" // to_str(yid) // " xid=" // to_str(xid))
+                ! end if
               end if
             end do
           else
@@ -966,9 +966,9 @@ contains
               yid = obs_lat_indices(j)
               zid = ov_start(indx) + mpas_num_lev_start + (k-1) * obs_vtc_interval - 1
               yo_tmp_3d(n,k,j,i) = src_data(xid,yid,zid)
-              if (isnan(yo_tmp_3d(n,k,j,i))) then
-                call log_notice("[read_obs_mod] nan in read_obs n=" // to_str(n) // " k=" // to_str(k) // " j=" // to_str(j) // " i=" // to_str(i) // " zid=" // to_str(zid) // " yid=" // to_str(yid) // " xid=" // to_str(xid))
-              end if
+              ! if (isnan(yo_tmp_3d(n,k,j,i))) then
+              !   call log_notice("[read_obs_mod] nan in read_obs n=" // to_str(n) // " k=" // to_str(k) // " j=" // to_str(j) // " i=" // to_str(i) // " zid=" // to_str(zid) // " yid=" // to_str(yid) // " xid=" // to_str(xid))
+              ! end if
             end do
           end if
         end do

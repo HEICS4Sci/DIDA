@@ -304,7 +304,7 @@ M_通信_GT          = 2×ens×local_grids×B + num_grids×B
 
 **总内存估计：**
 
-- **comm_middleware = 'mct'** 时，通信项取 **M_MCT_buffer**（含 recvdata/recv_nooverlap/nn_data/recv_ncdata 与 4 个 AttrVect 常驻）：
+- **comm_middleware = 'gtc'** 时，通信项取 **M_MCT_buffer**（含 recvdata/recv_nooverlap/nn_data/recv_ncdata 与 4 个 AttrVect 常驻）：
 ```
 M_overall(MCT)
 = 5×num_grids×B + ( + num_grids×B [bin输出] )
@@ -313,7 +313,7 @@ M_overall(MCT)
 + 6ens²×B + (3ensB+5B+12)M + ens×O×B×da_nmax
 ```
 
-- **comm_middleware = 'gt'** 时，通信项取 **M_通信_GT**（原公式）：
+- **comm_middleware = 'gtc'** 时，通信项取 **M_通信_GT**（原公式）：
 ```
 M_overall(GT)
 = 5×num_grids×B ( + num_grids×B [GT IO] ) + ( + num_grids×B [bin输出] )

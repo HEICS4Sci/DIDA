@@ -273,7 +273,7 @@ contains
     ! 统计时间
     !---------------------------------------------------------------------------
     t_local_end = MPI_Wtime()
-    ! call MPI_Barrier(comm, ierr)
+    call MPI_Barrier(comm, ierr)
     t_global_end = MPI_Wtime()
 
     if (verbose .and. group_rank == 0) then

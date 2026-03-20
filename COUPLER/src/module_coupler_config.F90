@@ -124,11 +124,11 @@ module coupler_config
   logical :: init_enabled = .true.
   logical :: GPTLpr_enabled = .true.
   logical :: GPTLpr_summary_enabled = .true.
-  logical :: DIDA_verbose = .true.
+  logical :: DIDA_verbose = .false.
   logical :: DIDA_gbar_enabled = .true.
   logical :: da_lbar_enabled = .true.
   ! DA<->NN 通信中间件: 'mct' 或 'gt'，默认 mct
-  character(16) :: comm_middleware = 'mct'
+  character(16) :: comm_middleware = 'gtc'
 
   !statements that specify the namelists
   namelist /namelist_total/ &

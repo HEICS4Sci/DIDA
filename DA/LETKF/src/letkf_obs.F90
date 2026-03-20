@@ -45,10 +45,6 @@ subroutine gen_obs_struct(ntimes, xb, axb)
 
    integer :: ierr
 
-#if (DEBUG == 1)
-   call GPTLstart("Read from redis")
-#endif
-
 #define self obs_lc(0)%obs_data(i, 0)
 
    do i = 1, obs_type_num
@@ -59,16 +55,10 @@ subroutine gen_obs_struct(ntimes, xb, axb)
                ntimes, obs_type_list(i), self)
          end if
       else
-#if (DEBUG == 1)
-         call GPTLstart("Obslist get count")
-#endif
          if (ntimes == 0) then
             call allocate_obslist(grid_lat(1), grid_lat(nlat+1), &
                grid_lon(1), grid_lon(nlon+1), ntimes, obs_type_list(i), self)
          end if
-#if (DEBUG == 1)
-         call GPTLstop("Obslist get count")
-#endif
       endif
 
       ! print *, "LETKFhaha", pid, self%obs_num
@@ -85,14 +75,8 @@ subroutine gen_obs_struct(ntimes, xb, axb)
 !print *, "qsm", lats, late, lons, lone, self%obs_type, self%obs_num, self%obs_nz, self%obs_nvar,&
 !         self%obs_varname, self%lat(1), self%lon(1), self%ph(:,1), "yo", self%dis_yo(:,:,1), "rinv", self%obs_rinv(:,:,1)
       else
-#if (DEBUG == 1)
-         call GPTLstart("Obslist get data")
-#endif
          call read_obs(ntimes, grid_lat(1), grid_lat(nlat+1), &
             grid_lon(1), grid_lon(nlon+1), self)
-#if (DEBUG == 1)
-         call GPTLstop("Obslist get data")
-#endif
       endif
 
 #if (DEBUG_PRINT == 1)
@@ -108,10 +92,6 @@ subroutine gen_obs_struct(ntimes, xb, axb)
       !if (pid == 0) print *, "LETKFhaha", self%ph(1,1), self%dis_yo(:,1,1),  self%obs_rinv(1,1,1)
    end do
 
-
-#if (DEBUG == 1)
-   call GPTLstop("Read from redis")
-#endif
 
    do i = 1, obs_type_num
 
@@ -549,7 +529,11 @@ subroutine comm_obs_data(ntimes)
          end do
       end do
    end do
-   call log_notice("[letkf_obs] obs_ordered%obs_num final=" // to_str(obs_ordered%obs_num) // " ntimes=" // to_str(ntimes))
+   if (letkf_rk == 0) then
+      call log_notice_root("[letkf_obs] obs_ordered%obs_num final=" // to_str(obs_ordered%obs_num) // " ntimes=" // to_str(ntimes))
+   else
+      call log_notice("[letkf_obs] obs_ordered%obs_num final=" // to_str(obs_ordered%obs_num) // " ntimes=" // to_str(ntimes))
+   end if
    if (ntimes == 0) then
       allocate(obs_ordered%lat(obs_ordered%obs_num))
       allocate(obs_ordered%lon(obs_ordered%obs_num))

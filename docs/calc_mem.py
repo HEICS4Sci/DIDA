@@ -63,7 +63,7 @@ def _parse_namelist_int_list(path, key):
 
 
 def _parse_namelist_str(path, key):
-    """从 Fortran namelist 中解析 quoted 字符串，如 comm_middleware = 'mct'。"""
+    """从 Fortran namelist 中解析 quoted 字符串，如 comm_middleware = 'gtc'。"""
     with open(path, "r", encoding="utf-8", errors="ignore") as f:
         text = f.read()
     # 匹配 key = 'val' 或 key = "val"
