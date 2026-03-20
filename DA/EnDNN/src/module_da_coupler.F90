@@ -46,6 +46,7 @@ module da_coupler
    use gtc             ! GTC (C++ grid transfer)
    use iso_c_binding
    use check_nan_mod
+   use dida_timing_mod
    use, intrinsic :: ieee_arithmetic
 
    implicit none
@@ -390,7 +391,7 @@ contains
       integer :: gt_tag, gt_ix, gt_iy, gt_iz, gt_im
 
       call GPTLstart("dafatm_coupling_init")
-      call log_notice("BEGIN: dafatm_coupling_init")
+      call begin_log_and_timing(TID_DAFATM_COUPLING_INIT)
       checkpoint_fid = 0
       local_nlon = xed - xst + 1
       local_nlat = yed - yst + 1
@@ -543,79 +544,107 @@ contains
       ens_step = 1
       lth = len_trim(init_root_path)
 
-      call log_notice("END: dafatm_coupling_init")
       call GPTLstop("dafatm_coupling_init")
+      call end_log_and_timing(TID_DAFATM_COUPLING_INIT)
 
-      if (.not. ai_use_python) then
-         call GPTLstart("global_sync")
+      if (.not. ai_use_python .and. DIDA_gbar_enabled) then
+         call begin_log_and_timing(TID_GBAR_BEFORE_INIT)
+         call GPTLstart("letkf_gbar_before_init_members")
          call MPI_Barrier(MPI_COMM_WORLD, ierr)
-         call GPTLstop("global_sync")
+         call GPTLstop("letkf_gbar_before_init_members")
+         call end_log_and_timing(TID_GBAR_BEFORE_INIT)
       end if
 
       ! 初值逻辑：init_from_nn 为 true 时由 NN 提供，为 false 时由 LETKF 侧 Perlin/离线读后经组件交互发 NN 再收 9002
       if (init_enabled) then
+        call begin_log_and_timing(TID_LETKF_INIT_MEMBERS)
         call GPTLstart("letkf_init_members")
         call letkf_init_members()
         call GPTLstop("letkf_init_members")
+        call end_log_and_timing(TID_LETKF_INIT_MEMBERS)
       end if
 
       do ts = 1, da_time
+         call begin_log_and_timing(TID_LETKF_CYCLE, to_str(ts))
          call GPTLstart("letkf_cycles")
-         call log_notice("BEGIN: LETKF Cycle "//to_str(ts))
 
-         ! call check_nan(da_data(1:svr_ensemble, 1:da_nmax, 1:local_nlat, 1:local_nlon), &
-         !                svr_ensemble, da_nmax, local_nlat, local_nlon, "da_data before extract_da_vars_and_fill_halo")
-         call GPTLstart("extract_da_vars_and_fill_halo")
-         call extract_da_vars_and_fill_halo()
-         call GPTLstop("extract_da_vars_and_fill_halo")
-         ! call check_nan(da_data(1:svr_ensemble, 1:da_nmax, 1:local_nlat, 1:local_nlon), &
-         !                svr_ensemble, da_nmax, local_nlat, local_nlon, "da_data after extract_da_vars_and_fill_halo")
-
-         ! call check_nan(da_data(1:svr_ensemble, 1:da_nmax, 1:local_nlat, 1:local_nlon), &
-         !               svr_ensemble, da_nmax, local_nlat, local_nlon, "da_data before run_da_parallel")
          ! TODO: ts - 1 == 0 for the first step after loading checkpoint
          if (da_run_enabled) then
+            call begin_log_and_timing(TID_EXTRACT_AND_FILL_HALO, to_str(ts))
+            call GPTLstart("extract_da_vars_and_fill_halo")
+            call extract_da_vars_and_fill_halo()
+            call GPTLstop("extract_da_vars_and_fill_halo")
+            call end_log_and_timing(TID_EXTRACT_AND_FILL_HALO, to_str(ts))
+
+            call begin_log_and_timing(TID_RUN_DA_PARALLEL, to_str(ts))
             call GPTLstart("run_da_parallel")
             call run_da_parallel(da_nmax, local_nlat, local_nlon, ts - 1, da_data, result_data, spread_b, spread_a)
             call GPTLstop("run_da_parallel")
+            call end_log_and_timing(TID_RUN_DA_PARALLEL, to_str(ts))
+
+            call begin_log_and_timing(TID_LETKF_FILL_TO_SVR, to_str(ts))
+            call GPTLstart("letkf_fill_to_svr")
+            call letkf_fill_data_to_svr()
+            call GPTLstop("letkf_fill_to_svr")
+            call end_log_and_timing(TID_LETKF_FILL_TO_SVR, to_str(ts))
          end if
-         ! call check_nan(result_data(1:svr_ensemble, 1:da_nmax, 1:local_nlat, 1:local_nlon), &
-         !                svr_ensemble, da_nmax, local_nlat, local_nlon, "result_data after run_da_parallel")
-         ! call check_nan(spread_b, da_nmax, local_nlat, local_nlon, "spread_b after run_da_parallel")
-         ! call check_nan(spread_a, da_nmax, local_nlat, local_nlon, "spread_a after run_da_parallel")
 
          ! if (GPTLpr_enabled .and. myid < 512) call GPTLpr(myglobalrank)
          ! if (GPTLpr_summary_enabled) call GPTLpr_summary_file(MPI_DA_GROUP, "letkf_cycle"//to_str(ts)//".summary")
          ! call MPI_Barrier(MPI_DA_GROUP, ierr)
          ! call MPI_Abort(MPI_DA_GROUP, 1, ierr)
 
-         call GPTLstart("letkf_fill_to_svr")
-         call letkf_fill_data_to_svr()
-         call GPTLstop("letkf_fill_to_svr")
+         if (da_lbar_enabled) then
+            call begin_log_and_timing(TID_LBAR_AFTER_DA, to_str(ts))
+            call GPTLstart("da_lbar_after_da")
+            call MPI_Barrier(MPI_DA_GROUP, ierr)
+            call GPTLstop("da_lbar_after_da")
+            call end_log_and_timing(TID_LBAR_AFTER_DA, to_str(ts))
+         end if
+         
+         if (.not. ai_use_python .and. DIDA_gbar_enabled) then
+            call begin_log_and_timing(TID_GBAR_BEFORE_SEND, to_str(ts))
+            call GPTLstart("letkf_gbar_before_send_to_nn")
+            call MPI_Barrier(MPI_COMM_WORLD, ierr)
+            call GPTLstop("letkf_gbar_before_send_to_nn")
+            call end_log_and_timing(TID_GBAR_BEFORE_SEND, to_str(ts))
+         end if
 
-         call log_notice("BEGIN: LETKF->NN, Cycle "//to_str(ts))
+         call begin_log_and_timing(TID_LETKF_SEND_TO_NN, to_str(ts))
          call letkf_send_to_nn(6001 + ts)
-         call log_notice("END: LETKF->NN, Cycle "//to_str(ts))
+         call end_log_and_timing(TID_LETKF_SEND_TO_NN, to_str(ts))
 
          ! LETKF checkpoint (overlap with nn predict, then receive from nn)
          if (checkpoint_enabled .and. mod(ts, checkpoint_freq) == 0) then
+            call begin_log_and_timing(TID_SAVE_CHECKPOINT, to_str(ts))
             call GPTLstart("letkf_save_checkpoint")
             call letkf_save_checkpoint()
             call GPTLstop("letkf_save_checkpoint")
+            call end_log_and_timing(TID_SAVE_CHECKPOINT, to_str(ts))
          end if
 
          if (da_output_enabled) then
+            call begin_log_and_timing(TID_LETKF_OUTPUT, to_str(ts))
             call GPTLstart("letkf_output")
             call letkf_output_nc_or_bin()
             call GPTLstop("letkf_output")
+            call end_log_and_timing(TID_LETKF_OUTPUT, to_str(ts))
+         end if
+         
+         if (.not. ai_use_python .and. DIDA_gbar_enabled) then
+            call begin_log_and_timing(TID_GBAR_BEFORE_RECV, to_str(ts))
+            call GPTLstart("letkf_gbar_before_recv_from_nn")
+            call MPI_Barrier(MPI_COMM_WORLD, ierr)
+            call GPTLstop("letkf_gbar_before_recv_from_nn")
+            call end_log_and_timing(TID_GBAR_BEFORE_RECV, to_str(ts))
          end if
 
-         call log_notice("BEGIN: LETKF<-NN, Cycle "//to_str(ts))
+         call begin_log_and_timing(TID_LETKF_RECV_FROM_NN, to_str(ts))
          call letkf_recv_from_nn(8001 + ts)
-         call log_notice("END: LETKF<-NN, Cycle "//to_str(ts))
+         call end_log_and_timing(TID_LETKF_RECV_FROM_NN, to_str(ts))
 
-         call log_notice("END: LETKF Cycle "//to_str(ts))
          call GPTLstop("letkf_cycles")
+         call end_log_and_timing(TID_LETKF_CYCLE, to_str(ts))
 
          if (GPTLpr_enabled .and. myid < 512) call GPTLpr(myglobalrank)
          ! if (GPTLpr_summary_enabled) call GPTLpr_summary_file(MPI_DA_GROUP, "letkf_cycle"//to_str(ts)//".summary")
@@ -646,13 +675,18 @@ contains
    contains
       subroutine letkf_init_members()
          if (init_from_nn) then
+            call begin_log_and_timing(TID_LETKF_INIT_RECV)
+            call GPTLstart("letkf_init_members_recv")
             call letkf_recv_from_nn(9002)
+            call GPTLstop("letkf_init_members_recv")
+            call end_log_and_timing(TID_LETKF_INIT_RECV)
          else
             if (online_perlin_enabled) then
                call log_print_root("letkf_init_members: using online Perlin")
                block
                   character(len=1024) :: perlin_init_path
                   perlin_init_path = trim(init_root_path)
+                  call begin_log_and_timing(TID_GENERATE_MEMBERS)
                   call GPTLstart("generate_members_main")
                   call generate_members_main(mem_num, num_members_files, perlin_init_path, &
                      octaves, persistence, amplitude, stretch, &
@@ -660,6 +694,7 @@ contains
                      num_lon, num_lat, dnn_max, num_grids, &
                      MPI_DA_GROUP, perlin_seed_perturb, perlin_data, .true.)
                   call GPTLstop("generate_members_main")
+                  call end_log_and_timing(TID_GENERATE_MEMBERS)
                end block
                if (nc_mem > 0) then
                   debug_int = 0
@@ -831,10 +866,6 @@ contains
 
       subroutine letkf_send_to_nn(gt_tag)
          integer, intent(in) :: gt_tag
-         call GPTLstart("letkf_barrier_before_send")
-         call MPI_Barrier(MPI_DA_GROUP, ierr)
-         call GPTLstop("letkf_barrier_before_send")
-
          if (trim(comm_middleware) == 'mct') then
             call GPTLstart("letkf_mct_send_pack")
             nn_data_4dview = reshape(data_to_svr(1:svr_ensemble, 1:dnn_max, 1:local_nlat, 1:local_nlon), &
@@ -860,7 +891,6 @@ contains
       end subroutine letkf_send_to_nn
 
       subroutine letkf_output_nc_or_bin()
-         call log_notice("BEGIN: LETKF output, Cycle "//to_str(ts))
          curr_time = da_start_time + create_timedelta(seconds=(ts - 1)*da_in_seconds)
          ! (ens_num, n_2d + lev_num * n_3d, lat_num, lon_num)
          curr_time_str = curr_time%format('%Y%m%d%H%M')
@@ -880,14 +910,11 @@ contains
                num_grids, curr_time_str, da_data_mean, result_data_mean, temp_data)
             call log_print_root("END: da_output_binary")
          end if
-         call log_notice("END: LETKF output, Cycle "//to_str(ts))
       end subroutine letkf_output_nc_or_bin
 
       subroutine letkf_save_checkpoint()
-         call log_notice("BEGIN: store checkpoint, Cycle "//to_str(ts))
          curr_time = da_start_time + create_timedelta(seconds=ts*da_in_seconds)
          curr_time_str = curr_time%format('%Y%m%d%H%M')
-         call log_notice("BEGIN: write_checkpoint, Cycle "//to_str(ts)//", Time "//curr_time_str)
 
          !   do mem_i = 1, mem_num
          !     do iy = 1, local_nlat
@@ -965,8 +992,6 @@ contains
 
          !     print *, "nc_write_data", myrank, nc_data(1, 10, 1, 1), nc_data(1, 11, 1, 1), nc_data(1, 12, 1, 1), nc_data(1, 13, 1, 1)
 
-         call log_notice("success write checkpoint "//to_str(checkpoint_fid)//" "//curr_time_str)
-
          ! ! --- 新增：记录当前最新的 Checkpoint 状态到文本文件 ---
          ! open (20, file=trim(checkpoint_path)//'latest_checkpoint.txt', &
          !       status='replace', action='write')
@@ -979,8 +1004,6 @@ contains
 
          ! Flip checkpoint_fid
          checkpoint_fid = 1 - checkpoint_fid
-
-         call log_notice("END: store checkpoint, Cycle "//to_str(ts))
       end subroutine letkf_save_checkpoint
 
       subroutine extract_da_vars_and_fill_halo()

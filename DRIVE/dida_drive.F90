@@ -9,6 +9,7 @@ program dida
   use da_coupler
   use nn_coupler
   use string
+  use dida_timing_mod
 
   implicit none
 
@@ -111,45 +112,55 @@ program dida
 
 #if defined DA_COUPLING
   if (atm_gcolor(cinfo%globalrank) .eq. DA_Color) then
+    call dida_timing_init(atm_groupmember%atm_subrank, "DA")
     call GPTLstart("da")
+
+    call begin_log_and_timing(TID_INIT_DA_PARALLEL)
     call GPTLstart("init_da_parallel")
-    call log_notice("BEGIN: init_da_parallel")
     call init_da_parallel(namelist_path_dida, atm_groupmember%atm_subcomm)
-    call log_notice("END: init_da_parallel")
     call GPTLstop("init_da_parallel")
+    call end_log_and_timing(TID_INIT_DA_PARALLEL)
 
+    call begin_log_and_timing(TID_INIT_DA_COUPLER)
     call GPTLstart("init_da_coupler")
-    call log_notice("BEGIN: init_da_coupler")
     call init_da_coupler(atm_groupmember%atm_subcomm)
-    call log_notice("END: init_da_coupler")
     call GPTLstop("init_da_coupler")
+    call end_log_and_timing(TID_INIT_DA_COUPLER)
 
-    call log_notice("BEGIN: dafatm_coupling")
+    call begin_log_and_timing(TID_DAFATM_COUPLING)
     call dafatm_coupling(atm_groupmember%atm_subcomm)
-    call log_notice("END: dafatm_coupling")
+    call end_log_and_timing(TID_DAFATM_COUPLING)
+
     call GPTLstop("da")
+    call dida_timing_print_summary()
   end if
 #endif
 
   if (.not. ai_use_python) then
     if (atm_gcolor(cinfo%globalrank) .eq. NN_Color .and. .not. ai_share_process) then
+      call dida_timing_init(atm_groupmember%atm_subrank, "NN")
+
+      call GPTLstart("nn")
+      call begin_log_and_timing(TID_NN_INIT_DRV)
       call GPTLstart("nn_init")
-      call log_notice("BEGIN: nn_init")
       call nn_init(atm_groupmember%atm_subcomm)
-      call log_notice("END: nn_init")
       call GPTLstop("nn_init")
+      call end_log_and_timing(TID_NN_INIT_DRV)
 
+      call begin_log_and_timing(TID_NN_RUN_DRV)
       call GPTLstart("nn_run")
-      call log_notice("BEGIN: nn_run")
       call nn_run(atm_groupmember%atm_subcomm)
-      call log_notice("END: nn_run")
       call GPTLstop("nn_run")
+      call end_log_and_timing(TID_NN_RUN_DRV)
 
+      call begin_log_and_timing(TID_NN_FINAL_DRV)
       call GPTLstart("nn_final")
-      call log_notice("BEGIN: nn_final")
       call nn_final()
-      call log_notice("END: nn_final")
       call GPTLstop("nn_final")
+      call end_log_and_timing(TID_NN_FINAL_DRV)
+      call GPTLstop("nn")
+
+      call dida_timing_print_summary()
     end if
   else
     if (atm_gcolor(cinfo%globalrank) .eq. DEFAULT_Color) then

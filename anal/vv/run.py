@@ -252,9 +252,10 @@ if __name__ == "__main__":
     base_root = "/home/share/zhouyongxiao/weihao/DIDA26-output/test"
     base_root = "/home/thdida_group/zhouyx/data/DIDA/test/"
     base_root = "/home/share/zhouyongxiao/DIDA/test/"
-    cases = ["ht-3600.1", "ht-5280.1"]
-    cases = ["ht-s256-192.1", "ht-s256-288.1", "ht-s256-480.1", "ht-s256-1392.1"]
-    cases = ["ht-s364-192", "ht-s364-480", "ht-s364-816"]
+    # cases = ["ht-3600.1", "ht-5280.1"]
+    # cases = ["ht-3600.1"]
+    # cases = ["ht-s256-192.1", "ht-s256-288.1", "ht-s256-480.1", "ht-s256-1392.1", "ht-s364-192", "ht-s364-480"]
+    cases = ["ht-s256-1392.1"]
 
     # 检测平台
     platform = get_platform()

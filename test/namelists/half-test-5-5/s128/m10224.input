@@ -56,7 +56,9 @@
     init_enabled = .true.
     GPTLpr_enabled = .false.
     GPTLpr_summary_enabled = .true.
-    DIDA_log_enabled = .false.
+    DIDA_verbose = .false.
+    DIDA_gbar_enabled = .true.
+    da_lbar_enabled = .true.
     comm_middleware = 'gtc' ! gtc,gt,mct
     vert_coord_template = 'wrf_l32'
     vert_coord_scheme = 'hybrid'
