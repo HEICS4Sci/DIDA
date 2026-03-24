@@ -26,6 +26,13 @@ if(CMAKE_Fortran_COMPILER_ID STREQUAL "GNU")
 else()
   target_compile_options(perlin PRIVATE -O3 -g)
 endif()
+
+# GPTL 计时：默认开启（dida.exe 链接 gptl）；Python ctypes 编译时 -DPERLIN_USE_GPTL=OFF 关闭
+option(PERLIN_USE_GPTL "Enable GPTL timing in perlin" ON)
+if(PERLIN_USE_GPTL)
+  target_compile_definitions(perlin PRIVATE PERLIN_USE_GPTL)
+endif()
+
 target_link_libraries(perlin PRIVATE flogger fortran_string ${MPI_Fortran_LIBRARIES} m)
 
 install(TARGETS perlin LIBRARY DESTINATION lib ARCHIVE DESTINATION lib RUNTIME DESTINATION bin)

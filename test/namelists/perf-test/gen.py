@@ -52,6 +52,15 @@ CONFIG_SETS = {
         (7700, 162720, 720, 226),
         (10250, 216720, 720, 301),
     ],
+    "strong-s264-2200": [
+        # Strong scaling: fixed ensemble=2200, LETKF procs from s264 ens 200~2200
+        (2200,  4224,   96,  44),
+        (2200,  6336,  144,  44),
+        (2200, 10560,  160,  66),
+        (2200, 18000,  180, 100),
+        (2200, 29664,  288, 103),
+        (2200, 46368,  288, 161),
+    ],
 }
 
 DEFAULT_CONFIG = "s210"
@@ -136,11 +145,15 @@ def main():
 
     filter_ens = set(args.ensembles) if args.ensembles else None
 
+    all_ens = set(c[0] for c in configs)
+    strong_scaling = len(all_ens) == 1 and len(configs) > 1
+
     for ens, letkf_procs, px, py in configs:
         if filter_ens and ens not in filter_ens:
             continue
         out_lines = generate(ens, letkf_procs, px, py, template_lines)
-        out_path = os.path.join(out_path_base, f"{ens}.input")
+        fname = f"l{letkf_procs}.input" if strong_scaling else f"{ens}.input"
+        out_path = os.path.join(out_path_base, fname)
         with open(out_path, "w") as f:
             f.writelines(out_lines)
         counts = make_perlin_counts(ens)

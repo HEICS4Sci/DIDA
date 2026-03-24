@@ -77,6 +77,10 @@ contains
     ! 是否打印（默认 true，Python 调用时传 false）
     logical :: verbose
 
+#ifdef PERLIN_USE_GPTL
+    call GPTLstart("perlin_ensemble")
+    call GPTLstart("perlin_init")
+#endif
     start_time = MPI_Wtime()
     t_init_start = start_time
 
@@ -151,8 +155,14 @@ contains
     call MPI_Comm_split(comm, color, key, group_comm, ierr)
 
     t_init_end = MPI_Wtime()
+#ifdef PERLIN_USE_GPTL
+    call GPTLstop("perlin_init")
+#endif
 
     if (group_comm /= MPI_COMM_NULL) then
+#ifdef PERLIN_USE_GPTL
+      call GPTLstart("perlin_io")
+#endif
       t_io_start = MPI_Wtime()
 
       call MPI_Comm_rank(group_comm, group_rank, ierr)
@@ -190,16 +200,26 @@ contains
       end if
 
       t_io_end = MPI_Wtime()
+#ifdef PERLIN_USE_GPTL
+      call GPTLstop("perlin_io")
+      call GPTLstart("perlin_bcast")
+#endif
 
       ! TODO: 单精度初值场
       ! 组内广播初值场
       t_bcast_start = MPI_Wtime()
       call MPI_Bcast(input_field, int(num_grids), MPI_REAL, 0, group_comm, ierr)
       t_bcast_end = MPI_Wtime()
+#ifdef PERLIN_USE_GPTL
+      call GPTLstop("perlin_bcast")
+#endif
 
       !---------------------------------------------------------------------------
       ! Step 5: 准备标准差场 (从 69 维剖面扩展为 3D)
       !---------------------------------------------------------------------------
+#ifdef PERLIN_USE_GPTL
+      call GPTLstart("perlin_compute")
+#endif
       t_compute_start = MPI_Wtime()
       call expand_perlin_std_profile(num_lon, num_lat, num_lev_vars, perlin_std_profile, std_field)
 
@@ -253,6 +273,9 @@ contains
       ! print '(A, I6, A, A)', '[输出] 进程 ', rank, ' 写入文件: ', trim(output_filename)
 
       t_compute_end = MPI_Wtime()
+#ifdef PERLIN_USE_GPTL
+      call GPTLstop("perlin_compute")
+#endif
 
       !---------------------------------------------------------------------------
       ! 清理资源
@@ -273,7 +296,13 @@ contains
     ! 统计时间
     !---------------------------------------------------------------------------
     t_local_end = MPI_Wtime()
+#ifdef PERLIN_USE_GPTL
+    call GPTLstart("perlin_barrier")
+#endif
     call MPI_Barrier(comm, ierr)
+#ifdef PERLIN_USE_GPTL
+    call GPTLstop("perlin_barrier")
+#endif
     t_global_end = MPI_Wtime()
 
     if (verbose .and. group_rank == 0) then
@@ -298,6 +327,9 @@ contains
         ' 秒, 全局: '//to_str(t_global_end - start_time, 8)//' 秒'
       call log_print_root(trim(msg_buffer))
     end if
+#ifdef PERLIN_USE_GPTL
+    call GPTLstop("perlin_ensemble")
+#endif
 
   end subroutine generate_members_main
 

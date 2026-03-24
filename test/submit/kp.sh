@@ -71,12 +71,13 @@ done
 RFPATH=${CCS_JOB_ID}-rankfile
 cat ${LETKF_RFPATH} ${AI_RFPATH} > ${RFPATH}
 
+    # --mca plm_rsh_args \"-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR\" \
 COMMON_ARGS="--mca rmaps_rank_file_physical true \
     --mca grpcomm_direct_priority 100 \
     --mca coll_tuned_use_dynamic_rules true \
     --mca coll_tuned_alltoallv_algorithm 1\
     --mca plm_rsh_agent /usr/bin/ssh \
-    --mca plm_rsh_args \"-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR\" \
+    --mca plm_rsh_args \"-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \" \
     -x DIDA_TEST_MXN=0 \
     -x PATH \
     -x LD_LIBRARY_PATH \
@@ -103,7 +104,7 @@ LETKF_MPI_RUN_ARGS=""
 AI_MPI_RUN_ARGS=""
 
 # --- Wrapper 开关：设为 1 启用 wrapper（大页 setup/teardown），设为 0 直接启动程序 ---
-ENABLE_WRAPPER=1
+ENABLE_WRAPPER=0
 
 # --- 生成 wrapper 脚本：大页 setup/teardown + 执行实际程序 ---
 HUGEPAGE_PROXY="/home/share/zhouyongxiao/share/performance_tune"

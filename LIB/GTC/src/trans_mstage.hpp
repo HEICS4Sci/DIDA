@@ -6,6 +6,10 @@
 
 #define MSTAGE_DEBUG 0
 
+#ifndef GTC_INIT_TIMING
+#define GTC_INIT_TIMING 1
+#endif
+
 /* ------------------------------------------------------------------ */
 /*  mstage: create / set_peer_chain                                    */
 /* ------------------------------------------------------------------ */
@@ -81,6 +85,9 @@ void calc_mstage_chains_2stage_xiting(gtc_trans_mstage *sm, gtc_grid *g,
 
 void calc_mstage_chains_2stage_grouping(gtc_trans_mstage *sm, gtc_grid *g,
                                                 int sender_color, int recv_color) {
+#if GTC_INIT_TIMING
+    double t_chain_start = MPI_Wtime();
+#endif
     int world_size = g->world_size;
     int *all_colors = g->all_colors;
 
@@ -127,6 +134,12 @@ void calc_mstage_chains_2stage_grouping(gtc_trans_mstage *sm, gtc_grid *g,
         memset(&c.ranks[3], 0, (GTC_MSTAGE_MAX_CHAIN_LEN - 3) * sizeof(int));
         sm->chains.push_back(c);
     }
+#if GTC_INIT_TIMING
+    double t_chain_end = MPI_Wtime();
+    if (g->my_rank == 0)
+        fprintf(stdout, "[GTC INIT] calc_chains_grouping: %.3fs n_chains=%d S=%d R=%d Gs=%d Gr=%d\n",
+                t_chain_end - t_chain_start, (int)sm->chains.size(), S, R, Gs, Gr);
+#endif
 }
 
 void gtc_trans_mstage_set_style(gtc_trans *t, int style) {
@@ -192,6 +205,9 @@ void gtc_trans_mstage_set_peer_chain(gtc_trans *t, const int *chain, int chain_l
 /* ------------------------------------------------------------------ */
 
 void gtc_trans_mstage_setup(gtc_trans *t) {
+#if GTC_INIT_TIMING
+    double t_setup_start = MPI_Wtime();
+#endif
     MPI_Comm comm = t->grid->comm;
     int world_rank, world_size;
     MPI_Comm_rank(comm, &world_rank);
@@ -203,6 +219,9 @@ void gtc_trans_mstage_setup(gtc_trans *t) {
     /* ============================================================ */
     /* Phase 0: Sync global num_stages (before relay)               */
     /* ============================================================ */
+#if GTC_INIT_TIMING
+    double t_p0_start = MPI_Wtime();
+#endif
     {
         int local_max = 0;
         if (is_sender) {
@@ -212,6 +231,12 @@ void gtc_trans_mstage_setup(gtc_trans *t) {
         MPI_Allreduce(MPI_IN_PLACE, &local_max, 1, MPI_INT, MPI_MAX, comm); // FIXME in future: Allreduce is really slow in large scale parallel
         sm->num_stages = local_max;
     }
+#if GTC_INIT_TIMING
+    double t_p0_end = MPI_Wtime();
+    if (world_rank == 0)
+        fprintf(stdout, "[GTC INIT] mstage_setup: Phase0(allreduce)=%.3fs num_stages=%d\n",
+                t_p0_end - t_p0_start, sm->num_stages);
+#endif
 
 #if MSTAGE_DEBUG
     fprintf(stderr, "[MSTAGE] rank %d: Phase0 done. num_stages=%d\n", world_rank, sm->num_stages);
@@ -236,7 +261,13 @@ void gtc_trans_mstage_setup(gtc_trans *t) {
        At hop h>=1 this is filled from the previous hop's received descs. */
     std::vector<int> fwd_queue;
 
+#if GTC_INIT_TIMING
+    double t_p1_start = MPI_Wtime();
+#endif
     for (int h = 0; h < sm->num_stages; h++) {
+#if GTC_INIT_TIMING
+        double t_hop_start = MPI_Wtime();
+#endif
 
         /* --- Build fwd_queue for this hop --- */
         if (h == 0) {
@@ -306,7 +337,18 @@ void gtc_trans_mstage_setup(gtc_trans *t) {
                 fwd_queue.insert(fwd_queue.end(), buf, buf + GTC_MSTAGE_DESC_SIZE);
             }
         }
+#if GTC_INIT_TIMING
+        double t_hop_end = MPI_Wtime();
+        if (world_rank == 0)
+            fprintf(stdout, "[GTC INIT] mstage_setup: Phase1 hop %d/%d = %.3fs (n_send=%d n_recv=%d)\n",
+                    h, sm->num_stages, t_hop_end - t_hop_start, n_to_send, n_to_recv);
+#endif
     }
+#if GTC_INIT_TIMING
+    double t_p1_end = MPI_Wtime();
+    if (world_rank == 0)
+        fprintf(stdout, "[GTC INIT] mstage_setup: Phase1(relay) total=%.3fs\n", t_p1_end - t_p1_start);
+#endif
 
 #if MSTAGE_DEBUG
     fprintf(stderr, "[MSTAGE] rank %d: Phase1 done. is_sender=%d n_chains=%d my_n_descs=%d\n",
@@ -325,6 +367,9 @@ void gtc_trans_mstage_setup(gtc_trans *t) {
     /* ============================================================ */
     /* Phase 3: Build per-stage action tables                       */
     /* ============================================================ */
+#if GTC_INIT_TIMING
+    double t_p3_start = MPI_Wtime();
+#endif
     sm->stages.resize(sm->num_stages);
     for (auto &st : sm->stages) {
         st.total_send_size = 0;
@@ -448,6 +493,9 @@ void gtc_trans_mstage_setup(gtc_trans *t) {
             st.total_recv_size += st.recvs[i].payload_count;
         }
     }
+#if GTC_INIT_TIMING
+    double t_p3_end = MPI_Wtime();
+#endif
 
 #if MSTAGE_DEBUG
     for (int s = 0; s < sm->num_stages; s++) {
@@ -474,6 +522,9 @@ void gtc_trans_mstage_setup(gtc_trans *t) {
     /* ============================================================ */
     /* Phase 4: Pre-allocate buffers (sized for double = max type)  */
     /* ============================================================ */
+#if GTC_INIT_TIMING
+    double t_p4_start = MPI_Wtime();
+#endif
     sm->send_bufs.resize(sm->num_stages, nullptr);
     sm->recv_bufs.resize(sm->num_stages, nullptr);
     for (int s = 0; s < sm->num_stages; s++) {
@@ -492,10 +543,16 @@ void gtc_trans_mstage_setup(gtc_trans *t) {
         if (n > max_reqs) max_reqs = n;
     }
     sm->reqs_buf.resize(max_reqs);
+#if GTC_INIT_TIMING
+    double t_p4_end = MPI_Wtime();
+#endif
 
     /* ============================================================ */
     /* Phase 5: Verify all peers have chains (sender only)          */
     /* ============================================================ */
+#if GTC_INIT_TIMING
+    double t_p5_start = MPI_Wtime();
+#endif
     if (is_sender) {
         for (int i = 0; i < g->num_peers; i++) {
             bool found = false;
@@ -509,6 +566,15 @@ void gtc_trans_mstage_setup(gtc_trans *t) {
             }
         }
     }
+#if GTC_INIT_TIMING
+    double t_p5_end = MPI_Wtime();
+    if (world_rank == 0) {
+        fprintf(stdout, "[GTC INIT] mstage_setup: P0(sync)=%.3fs P1(relay)=%.3fs P3(actions)=%.3fs P4(alloc)=%.3fs P5(verify)=%.3fs total=%.3fs\n",
+                t_p0_end - t_p0_start, t_p1_end - t_p1_start, t_p3_end - t_p3_start,
+                t_p4_end - t_p4_start, t_p5_end - t_p5_start, t_p5_end - t_setup_start);
+        fflush(stdout);
+    }
+#endif
 }
 
 /* ------------------------------------------------------------------ */

@@ -44,8 +44,13 @@ module dida_timing_mod
   integer, parameter, public :: TID_NN_COMM_INIT         = 29
   integer, parameter, public :: TID_NN_MODEL_INIT       = 30
   integer, parameter, public :: TID_LBAR_IN_COMM_OBS    = 31
+  ! LETKF comm_obs_data (letkf_obs.F90) — GPTL-aligned sections
+  integer, parameter, public :: TID_COMM_OBS_NUM_MPI    = 32
+  integer, parameter, public :: TID_COMM_OBS_ALLOCATE   = 33
+  integer, parameter, public :: TID_COMM_OBS_DATA_MPI   = 34
+  integer, parameter, public :: TID_COMM_OBS_QSORT     = 35
 
-  integer, parameter, public :: TID_MAX                    = 31
+  integer, parameter, public :: TID_MAX                    = 35
 
   integer, parameter :: MAX_CYCLES = 512
 
@@ -80,7 +85,11 @@ module dida_timing_mod
     'nn_init_members_send            ', &
     'nn_comm_init                    ', &
     'nn_model_init                   ', &
-    'barrier_in_comm_obs_data        ' /)
+    'barrier_in_comm_obs_data        ', &
+    'comm_obs_num_mpi                ', &
+    'comm_obs_allocate               ', &
+    'comm_obs_data_mpi               ', &
+    'comm_obs_quicksort              ' /)
 
   double precision :: timing_buffer(TID_MAX, MAX_CYCLES)
   double precision :: timing_start(TID_MAX)

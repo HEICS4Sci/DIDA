@@ -325,13 +325,14 @@ subroutine comm_obs_data(ntimes)
    allocate(request(total_requests))
    allocate(status(mpi_status_size, total_requests))
 
-   call begin_log_and_timing(TID_LBAR_IN_COMM_OBS)
    call GPTLstart("barrier_in_comm_obs_data")
+   call begin_log_and_timing(TID_LBAR_IN_COMM_OBS)
    call MPI_Barrier(comm_letkf, ierr)
-   call GPTLstop("barrier_in_comm_obs_data")
    call end_log_and_timing(TID_LBAR_IN_COMM_OBS)
+   call GPTLstop("barrier_in_comm_obs_data")
 
    call GPTLstart("obs num comm")
+   call begin_log_and_timing(TID_COMM_OBS_NUM_MPI)
 
    requests = 0
    do i = -north_n, south_n
@@ -367,11 +368,13 @@ subroutine comm_obs_data(ntimes)
 
    call mpi_waitall(requests, request(1:requests), status(:, 1:requests), ierr)
 
+   call end_log_and_timing(TID_COMM_OBS_NUM_MPI)
    call GPTLstop("obs num comm")
 
    !call log_notice("obs num comm done!")
 
    call GPTLstart("obs num allocate")
+   call begin_log_and_timing(TID_COMM_OBS_ALLOCATE)
 
    ! allocate
    if (ntimes == 0) then
@@ -391,6 +394,7 @@ subroutine comm_obs_data(ntimes)
       end do
    end if
 
+   call end_log_and_timing(TID_COMM_OBS_ALLOCATE)
    call GPTLstop("obs num allocate")
 
 #define dest obs_lc(i)%obs_data(k, j)
@@ -407,13 +411,14 @@ subroutine comm_obs_data(ntimes)
 !         end do
 !     end do
 
-   call begin_log_and_timing(TID_LBAR_IN_COMM_OBS)
    call GPTLstart("barrier_in_comm_obs_data")
+   call begin_log_and_timing(TID_LBAR_IN_COMM_OBS)
    call MPI_Barrier(comm_letkf, ierr)
-   call GPTLstop("barrier_in_comm_obs_data")
    call end_log_and_timing(TID_LBAR_IN_COMM_OBS)
+   call GPTLstop("barrier_in_comm_obs_data")
 
    call GPTLstart("obs data comm")
+   call begin_log_and_timing(TID_COMM_OBS_DATA_MPI)
 
    do k = 1, obs_type_num
 
@@ -575,11 +580,16 @@ subroutine comm_obs_data(ntimes)
 #undef self
 #undef dest
 
-   if (obs_order .eqv. .true.) then
-      call QsortC(1, obs_ordered%obs_num, obs_ordered)
-   end if
-
+   call end_log_and_timing(TID_COMM_OBS_DATA_MPI)
    call GPTLstop("obs data comm")
+
+   if (obs_order .eqv. .true.) then
+      call GPTLstart("obs quicksort")
+      call begin_log_and_timing(TID_COMM_OBS_QSORT)
+      call QsortC(1, obs_ordered%obs_num, obs_ordered)
+      call end_log_and_timing(TID_COMM_OBS_QSORT)
+      call GPTLstop("obs quicksort")
+   end if
 
    deallocate(request)
    deallocate(status)

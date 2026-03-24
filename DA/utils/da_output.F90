@@ -426,6 +426,7 @@ contains
     character(256) :: base_dir, prefix_amb, prefix_axb, hier_path
     real(4), allocatable, dimension(:, :, :) :: tmp_3d_fp32
     real(4), allocatable, dimension(:, :) :: tmp_2d_fp32
+    logical, save :: dirs_created = .false.
 
     call GPTLstart("da_output_nc_prepare")
 
@@ -471,20 +472,23 @@ contains
     base_dir = 'letkf_output_nc_to_bin'
     prefix_amb = 'ambfield_'//trim(adjustl(case_name))//'_'// &
                  trim(adjustl(atm_mpas_sceneid))//'_'// &
-                 trim(adjustl(num_lon_str))//'x'//trim(adjustl(num_lat_str))// &
-                 '_'//trim(adjustl(date_char))
+                 trim(adjustl(num_lon_str))//'x'//trim(adjustl(num_lat_str))
     prefix_axb = 'axbfield_'//trim(adjustl(case_name))//'_'// &
                  trim(adjustl(atm_mpas_sceneid))//'_'// &
-                 trim(adjustl(num_lon_str))//'x'//trim(adjustl(num_lat_str))// &
-                 '_'//trim(adjustl(date_char))
+                 trim(adjustl(num_lon_str))//'x'//trim(adjustl(num_lat_str))
 
     call da_bin_get_hier_path(hier_path, pid, nproc)
 
-    fname_amb = trim(base_dir)//'/'//trim(prefix_amb)//'/'//trim(hier_path)//'/rank_'//trim(pid_str)//'.bin'
-    fname_axb = trim(base_dir)//'/'//trim(prefix_axb)//'/'//trim(hier_path)//'/rank_'//trim(pid_str)//'.bin'
+    fname_amb = trim(base_dir)//'/'//trim(prefix_amb)//'/'//trim(hier_path)// &
+                '/rank_'//trim(pid_str)//'_'//trim(adjustl(date_char))//'.bin'
+    fname_axb = trim(base_dir)//'/'//trim(prefix_axb)//'/'//trim(hier_path)// &
+                '/rank_'//trim(pid_str)//'_'//trim(adjustl(date_char))//'.bin'
 
-    call execute_command_line('mkdir -p '//trim(base_dir)//'/'//trim(prefix_amb)//'/'//trim(hier_path), wait=.true.)
-    call execute_command_line('mkdir -p '//trim(base_dir)//'/'//trim(prefix_axb)//'/'//trim(hier_path), wait=.true.)
+    if (.not. dirs_created) then
+      call execute_command_line('mkdir -p '//trim(base_dir)//'/'//trim(prefix_amb)//'/'//trim(hier_path), wait=.true.)
+      call execute_command_line('mkdir -p '//trim(base_dir)//'/'//trim(prefix_axb)//'/'//trim(hier_path), wait=.true.)
+      dirs_created = .true.
+    end if
 
     call log_print_root("da_output bin: da_2d_num="//to_str(da_2d_num)//", da_3d_num="//to_str(da_3d_num)// &
       ", date_char="//trim(date_char)//", lonstep="//to_str(lonstep)//", latstep="//to_str(latstep)// &

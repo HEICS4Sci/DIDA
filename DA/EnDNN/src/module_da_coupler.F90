@@ -282,32 +282,62 @@ contains
 
       ! ---------- GT 专用：grid_transfer 网格与传输器 ----------
       if (trim(comm_middleware) == 'gt') then
-         call log_notice("comm_middleware: DA coupler using grid_transfer (GT)")
+         call log_notice_root("comm_middleware: DA coupler using grid_transfer (GT)")
          call gt_grid%init(MPI_COMM_WORLD, DA_Color, NN_Color, &
             xst, xed, yst, yed, 1, svr_ensemble, n_max)
          call gt_da2nn_naive%init(gt_grid, GT_MODE_NAIVE, DA_Color, NN_Color)
          call gt_da2nn_2stage%init(gt_grid, GT_MODE_2STAGE, DA_Color, NN_Color, MPI_COMM_WORLD)
          call gt_nn2da_naive%init(gt_grid, GT_MODE_NAIVE, NN_Color, DA_Color)
          call gt_nn2da_2stage%init(gt_grid, GT_MODE_2STAGE, NN_Color, DA_Color, MPI_COMM_WORLD)
-         call log_notice("grid_transfer: DA grid initialized, num_peers="//to_str(gt_grid%num_peers))
+         call log_notice_root("grid_transfer: DA grid initialized, num_peers="//to_str(gt_grid%num_peers))
          call gt_grid_io%init(MPI_COMM_WORLD, DA_Color, NN_Color, &
             1, num_lon, 1, num_lat, nc_memst, nc_memed, n_max)
          call gt_io_da2nn%init(gt_grid_io, GT_MODE_NAIVE, DA_Color, NN_Color)
-         call log_notice("grid_transfer: DA IO grid initialized, num_peers="//to_str(gt_grid_io%num_peers))
+         call log_notice_root("grid_transfer: DA IO grid initialized, num_peers="//to_str(gt_grid_io%num_peers))
       else if (trim(comm_middleware) == 'gtc') then
-        call log_notice("comm_middleware: DA coupler using GTC (C++)")
-        c_grid_io_ptr = gtc_grid_create(MPI_COMM_WORLD, DA_Color, NN_Color, 1, num_lon, 1, num_lat, 1, n_max, nc_memst, nc_memed)
-        c_grid_ptr = gtc_grid_create(MPI_COMM_WORLD, DA_Color, NN_Color, xst, xed, yst, yed, 1, n_max, 1, svr_ensemble)
-        c_da2nn_io_ptr = gtc_trans_create(c_grid_io_ptr, "mstage", DA_Color, NN_Color)
-        c_da2nn_ptr = gtc_trans_create(c_grid_ptr, "mstage", DA_Color, NN_Color)
-        c_nn2da_ptr = gtc_trans_create(c_grid_ptr, "mstage", NN_Color, DA_Color)
-        call gtc_trans_mstage_set_style(c_da2nn_io_ptr, 97)
-        call gtc_trans_mstage_set_style(c_da2nn_ptr, 98)
-        call gtc_trans_mstage_set_style(c_nn2da_ptr, 99)
-        call gtc_trans_setup(c_da2nn_ptr)
-        call gtc_trans_setup(c_nn2da_ptr)
-        call gtc_trans_setup(c_da2nn_io_ptr)
-        call log_notice("GTC: DA grid and transfers initialized")
+        call log_notice_root("comm_middleware: DA coupler using GTC (C++)")
+        block
+          double precision :: t0, t1
+          t0 = MPI_Wtime()
+          c_grid_io_ptr = gtc_grid_create(MPI_COMM_WORLD, DA_Color, NN_Color, 1, num_lon, 1, num_lat, 1, n_max, nc_memst, nc_memed)
+          t1 = MPI_Wtime()
+          call log_notice_root("GTC: gtc_grid_create(c_grid_io_ptr)      "//to_str(t1-t0, 2)//"s")
+          t0 = t1
+          c_grid_ptr = gtc_grid_create(MPI_COMM_WORLD, DA_Color, NN_Color, xst, xed, yst, yed, 1, n_max, 1, svr_ensemble)
+          t1 = MPI_Wtime()
+          call log_notice_root("GTC: gtc_grid_create(c_grid_ptr)      "//to_str(t1-t0, 2)//"s")
+          t0 = t1
+          c_da2nn_io_ptr = gtc_trans_create(c_grid_io_ptr, "mstage", DA_Color, NN_Color)
+          t1 = MPI_Wtime()
+          call log_notice_root("GTC: gtc_trans_create(c_da2nn_io_ptr)     "//to_str(t1-t0, 2)//"s")
+          t0 = t1
+          c_da2nn_ptr = gtc_trans_create(c_grid_ptr, "mstage", DA_Color, NN_Color)
+          t1 = MPI_Wtime()
+          call log_notice_root("GTC: gtc_trans_create(c_da2nn_ptr)  "//to_str(t1-t0, 2)//"s")
+          t0 = t1
+          c_nn2da_ptr = gtc_trans_create(c_grid_ptr, "mstage", NN_Color, DA_Color)
+          t1 = MPI_Wtime()
+          call log_notice_root("GTC: gtc_trans_create(c_nn2da_ptr)  "//to_str(t1-t0, 2)//"s")
+          t0 = t1
+          call gtc_trans_mstage_set_style(c_da2nn_io_ptr, 97)
+          call gtc_trans_mstage_set_style(c_da2nn_ptr, 98)
+          call gtc_trans_mstage_set_style(c_nn2da_ptr, 99)
+          t1 = MPI_Wtime()
+          call log_notice_root("GTC: set_style(97,98,99)      "//to_str(t1-t0, 2)//"s")
+          t0 = t1
+          call gtc_trans_setup(c_da2nn_ptr)
+          t1 = MPI_Wtime()
+          call log_notice_root("GTC: gtc_trans_setup(da2nn)   "//to_str(t1-t0, 2)//"s")
+          t0 = t1
+          call gtc_trans_setup(c_nn2da_ptr)
+          t1 = MPI_Wtime()
+          call log_notice_root("GTC: gtc_trans_setup(nn2da)   "//to_str(t1-t0, 2)//"s")
+          t0 = t1
+          call gtc_trans_setup(c_da2nn_io_ptr)
+          t1 = MPI_Wtime()
+          call log_notice_root("GTC: gtc_trans_setup(io)      "//to_str(t1-t0, 2)//"s")
+        end block
+        call log_notice_root("GTC: DA grid and transfers initialized")
       end if
 
    end subroutine
