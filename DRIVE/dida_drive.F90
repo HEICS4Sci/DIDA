@@ -3,6 +3,7 @@ program dida
   use mpi
   use coupler_config
   use coupler_mod
+  use coupler_log
   use flogger
   ! use gmcore_mod
   use da_parallel
@@ -43,10 +44,49 @@ program dida
   character(256) namelist_path_dida, namelist_path_ATM
   real(8) :: t0, t1
   real(8) :: elapsed
+  character(8) :: mpi_init_date
+  character(10) :: mpi_init_time
+  character(len=32) :: mpi_ts_str
+  character(len=24) :: mpi_elapsed_str
+  character(len=512) :: mpi_init_banner
+  character(len=512) :: mpi_barrier_banner
 
   call MPI_INIT(ierr)
   call MPI_COMM_SIZE(MPI_COMM_WORLD, globalsize, ierr)
   call MPI_COMM_RANK(MPI_COMM_WORLD, myglobalrank, ierr)
+
+  call date_and_time(date=mpi_init_date, time=mpi_init_time)
+  mpi_ts_str = mpi_init_date(1:4)//'-'//mpi_init_date(5:6)//'-'//mpi_init_date(7:8)//' '// &
+    mpi_init_time(1:2)//':'//mpi_init_time(3:4)//':'//mpi_init_time(5:10)
+
+  ! rank 0：MPI 初始化消息（buffer 一次打印）
+  if (myglobalrank == 0) then
+    mpi_init_banner = new_line('a')//'----------------------------------------------------------------'//new_line('a')// &
+      ' [DIDA] MPI_INIT finished'//new_line('a')// &
+      '        local timestamp: '//trim(mpi_ts_str)//new_line('a')// &
+      '----------------------------------------------------------------'//new_line('a')
+    print '(a)', trim(mpi_init_banner)
+  end if
+
+  ! post-MPI_INIT barrier：rank 0 墙钟耗时（barrier 后再用 buffer 打印）
+  t0 = MPI_Wtime()
+  call MPI_Barrier(MPI_COMM_WORLD, ierr)
+  t1 = MPI_Wtime()
+  elapsed = t1 - t0
+
+  if (myglobalrank == 0) then
+    call date_and_time(date=mpi_init_date, time=mpi_init_time)
+    mpi_ts_str = mpi_init_date(1:4)//'-'//mpi_init_date(5:6)//'-'//mpi_init_date(7:8)//' '// &
+      mpi_init_time(1:2)//':'//mpi_init_time(3:4)//':'//mpi_init_time(5:10)
+    write (mpi_elapsed_str, '(f14.6)') elapsed
+    mpi_barrier_banner = new_line('a')//'----------------------------------------------------------------'//new_line('a')// &
+      ' [DIDA] MPI post-MPI_INIT barrier (rank 0 wall time)'//new_line('a')// &
+      '        local timestamp: '//trim(mpi_ts_str)//new_line('a')// &
+      '        elapsed: '//trim(adjustl(mpi_elapsed_str))//' s'//new_line('a')// &
+      '----------------------------------------------------------------'//new_line('a')
+    print '(a)', trim(mpi_barrier_banner)
+  end if
+
   call GPTLinitialize()
 
   t0 = MPI_Wtime()

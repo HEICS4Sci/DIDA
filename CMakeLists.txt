@@ -1,7 +1,6 @@
 cmake_minimum_required(VERSION 3.8.0)
 project(dida.exe C Fortran)
 
-# 静态库被链接进 libperlin.so 时需 -fPIC
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
 if(NOT DIDA_PLATFORM)
@@ -19,7 +18,6 @@ else()
   message(FATAL_ERROR "Unsupported DIDA_PLATFORM: ${DIDA_PLATFORM}. Use: x86, kp, sw")
 endif()
 
-# Unified platform configuration: x86, kp, sw (driven by DIDA_PLATFORM)
 cmake_policy(SET CMP0074 NEW)
 
 if(DIDA_PLATFORM STREQUAL "sw")
@@ -35,9 +33,9 @@ endif()
 
 message(STATUS "DIDA platform: ${DIDA_PLATFORM} (_is_sw_platform=${_is_sw_platform})")
 
-#####################################################################################
-#  1. Options
-#####################################################################################
+# -----------------------------------------------------------------------------
+# Options
+# -----------------------------------------------------------------------------
 set(CMAKE_VERBOSE_MAKEFILE OFF)
 if(DIDA_PLATFORM STREQUAL "sw")
   set(CMAKE_VERBOSE_MAKEFILE ON)
@@ -68,9 +66,15 @@ if(DIDA_PLATFORM STREQUAL "kp" AND NOT DEFINED KML_ROOT)
   endif()
 endif()
 
-#####################################################################################
-#  2. Definitions
-#####################################################################################
+option(DIDA_BUILD_STATIC_LIB "Prefer static internal libs and .a for deps (dida.exe still shared with system/MPI)" OFF)
+if(DIDA_BUILD_STATIC_LIB)
+  message(STATUS "DIDA_BUILD_STATIC_LIB=ON: BUILD_SHARED_LIBS=OFF; prefer .a / MPI static")
+  set(BUILD_SHARED_LIBS OFF CACHE BOOL "Use static libraries when DIDA_BUILD_STATIC_LIB" FORCE)
+endif()
+
+# -----------------------------------------------------------------------------
+# Preprocessor definitions
+# -----------------------------------------------------------------------------
 if(LOG_MINFO)
   add_definitions(-DLOG_MINFO=1)
 endif()
@@ -96,14 +100,13 @@ if(DEFINED LON_MAP AND LON_MAP)
   add_definitions(-DLON_MAP=1)
 endif()
 
-####################################################################################
-# 3. Compiler
-####################################################################################
+# -----------------------------------------------------------------------------
+# Compiler flags
+# -----------------------------------------------------------------------------
 if(_is_sw_platform)
   set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -g -O3 -mieee")
   set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -g -std=c++11 -msimd")
   set(CMAKE_Fortran_FLAGS "${CMAKE_Fortran_FLAGS} -finit-local-zero -mftz -g -O3 -ffree-line-length-none -fcheck=no-array-temps -mieee")
-  set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS}")
   if(DEFINED AUTOGPTL AND AUTOGPTL)
     set(CMAKE_Fortran_FLAGS "${CMAKE_Fortran_FLAGS} -rdynamic -finstrument-functions -openmp")
     set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -Wl,--eh-frame-hdr")
@@ -133,23 +136,28 @@ else()
   endif()
 endif()
 
-# AddressSanitizer：仅对可执行文件链接 asan 运行时，不用于 SHARED 库（如 libperlin.so）
 if(ENABLE_ASAN)
   set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -fsanitize=address -fno-omit-frame-pointer")
-  message(STATUS "AddressSanitizer: EXE link flags added (perlin excluded)")
+  message(STATUS "AddressSanitizer: enabled for executables (not shared libs)")
 endif()
 
-####################################################################################
-# 4. MPI
-####################################################################################
+# -----------------------------------------------------------------------------
+# MPI
+# -----------------------------------------------------------------------------
+if(DIDA_BUILD_STATIC_LIB)
+  set(MPI_USE_STATIC_LIBS TRUE)
+  if(UNIX AND NOT APPLE)
+    list(PREPEND CMAKE_FIND_LIBRARY_SUFFIXES ".a")
+  endif()
+endif()
 find_package(MPI)
 if(MPI_Fortran_INCLUDE_DIRS)
   include_directories(SYSTEM ${MPI_Fortran_INCLUDE_DIRS})
 endif()
 
-####################################################################################
-# 5. NETCDF
-####################################################################################
+# -----------------------------------------------------------------------------
+# NetCDF
+# -----------------------------------------------------------------------------
 if(DEFINED ENV{NETCDF} AND NOT DEFINED ENV{NETCDF_ROOT})
   if(DIDA_PLATFORM STREQUAL "kp" AND DEFINED ENV{NETCDF_CLANG_PATH})
     set(ENV{NETCDF_ROOT} $ENV{NETCDF_CLANG_PATH})
@@ -198,9 +206,9 @@ if(DEFINED ENV{HDF5})
   set(EXTERNAL_LIBS ${EXTERNAL_LIBS} hdf5 hdf5_hl z)
 endif()
 
-####################################################################################
-# 5b. PNETCDF
-####################################################################################
+# -----------------------------------------------------------------------------
+# PNetCDF
+# -----------------------------------------------------------------------------
 set(_pnetcdf_found FALSE)
 if(DEFINED ENV{PNETCDF} AND NOT DEFINED ENV{PNETCDF_ROOT})
   set(ENV{PNETCDF_ROOT} $ENV{PNETCDF})
@@ -247,9 +255,9 @@ elseif(DIDA_PLATFORM STREQUAL "kp" AND NOT _pnetcdf_found)
   message(WARNING "kp: pnetcdf not found, da_output will use fiona (netcdf)")
 endif()
 
-####################################################################################
-# 6. MKL / XMATH
-####################################################################################
+# -----------------------------------------------------------------------------
+# MKL / XMATH
+# -----------------------------------------------------------------------------
 if(_is_sw_platform)
   if(DEFINED ENV{XMATH_PATH})
     if(_is_sw_master)
@@ -289,9 +297,9 @@ else()
   endif()
 endif()
 
-####################################################################################
-# 7. Include & link dirs (platform-specific)
-####################################################################################
+# -----------------------------------------------------------------------------
+# Generated includes & bundled library paths
+# -----------------------------------------------------------------------------
 include_directories(build/)
 include_directories(build/LIB/MCT)
 include_directories(build/LIB/container)
@@ -322,7 +330,6 @@ elseif(DIDA_PLATFORM STREQUAL "kp")
     link_directories(${KML_ROOT}/sve512)
     link_directories(${KML_ROOT}/sme/kblas/multi)
   endif()
-  # kp 与 x86 一致：perlin 由 DA/perlin 现场 build，不再使用 LIB/perlin-kp
 else()
   include_directories(LIB/mpal-sw/include)
   include_directories(DA/NN/c_model-sw/include)
@@ -334,9 +341,7 @@ else()
   link_directories(LIB/sw_evd)
 endif()
 
-####################################################################################
-# 8. Subdirectories（perlin 依赖 flogger/string，故 MCT/container/string/coupler/flogger 先于 DA/perlin）
-####################################################################################
+# Order: MCT, container, string, coupler, flogger before DA/perlin
 add_subdirectory(LIB/MCT)
 add_subdirectory(LIB/container)
 add_subdirectory(LIB/string)
@@ -351,12 +356,13 @@ add_subdirectory(LIB/GTC)
 include_directories(${CMAKE_BINARY_DIR}/LIB/GTC)
 add_subdirectory(DA/utils)
 
-####################################################################################
-# 9. Main executable
-####################################################################################
+# -----------------------------------------------------------------------------
+# dida.exe
+# -----------------------------------------------------------------------------
 add_executable(dida.exe DRIVE/dida_drive.F90)
+
 if(DIDA_PLATFORM STREQUAL "x86")
-  target_link_libraries(dida.exe da atm coupler gptl mct flogger fortran_datetime fiona fortran_string librpe.a)
+  target_link_libraries(dida.exe PUBLIC da atm coupler gptl mct flogger fortran_datetime fiona fortran_string librpe.a)
   if(TARGET dnnl)
     target_link_libraries(dida.exe PRIVATE dnnl)
   endif()
@@ -372,20 +378,20 @@ elseif(DIDA_PLATFORM STREQUAL "kp")
   else()
     list(APPEND _kp_kml_libs klapack_full)
   endif()
-  target_link_libraries(dida.exe da atm coupler gptlf gptl mct flogger fortran_datetime fiona fortran_string ${_kp_kml_libs})
+  target_link_libraries(dida.exe PUBLIC da atm coupler gptlf gptl mct flogger fortran_datetime fiona fortran_string ${_kp_kml_libs})
 elseif(DIDA_PLATFORM STREQUAL "sw")
   if(_is_sw_master)
-    target_link_libraries(dida.exe da atm coupler mct flogger fortran_datetime fiona fortran_string rt m z gfortran gptl unwind unwind-ptrace unwind-setjmp unwind-generic)
+    target_link_libraries(dida.exe PUBLIC da atm coupler mct flogger fortran_datetime fiona fortran_string rt m z gfortran gptl unwind unwind-ptrace unwind-setjmp unwind-generic)
   else()
-    target_link_libraries(dida.exe da atm coupler mct flogger fortran_datetime fiona fortran_string rt m_slave z gfortran gptl unwind unwind-ptrace unwind-setjmp unwind-generic)
+    target_link_libraries(dida.exe PUBLIC da atm coupler mct flogger fortran_datetime fiona fortran_string rt m_slave z gfortran gptl unwind unwind-ptrace unwind-setjmp unwind-generic)
   endif()
 else()
-  target_link_libraries(dida.exe da atm coupler gptl mct flogger fortran_datetime fiona fortran_string librpe.a)
+  target_link_libraries(dida.exe PUBLIC da atm coupler gptl mct flogger fortran_datetime fiona fortran_string librpe.a)
 endif()
 
-####################################################################################
-# 10. Unittest
-####################################################################################
+# -----------------------------------------------------------------------------
+# Unit tests
+# -----------------------------------------------------------------------------
 if(ATM_TEST)
   add_executable(gmcore_swm_driver.exe DRIVE/gmcore_swm_driver.F90)
   target_link_libraries(gmcore_swm_driver.exe atm)

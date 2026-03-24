@@ -26,6 +26,8 @@ module coupler_log
   integer :: fid=6
   character*8  :: mydate
   character*10 :: mytime
+  ! 与 dida_drive 对齐：YYYY-MM-DD hh:mm:ss.ss（由 log_refresh_ts 填充）
+  character(len=32) :: myts
   integer  :: myrank
   integer :: ierr
   logical :: log_from_root = .false.
@@ -53,6 +55,16 @@ module coupler_log
   type(hash_table_type) diags
 
 contains
+
+  ! 人可读时间戳，与 DIDA MPI 启动横幅一致（date_and_time 之后调用）
+  subroutine log_refresh_ts()
+#ifdef DIDA_SW
+    myts = '---'
+#else
+    myts = mydate(1:4)//'-'//mydate(5:6)//'-'//mydate(7:8)//' '// &
+      mytime(1:2)//':'//mytime(3:4)//':'//mytime(5:10)
+#endif
+  end subroutine log_refresh_ts
 
   subroutine log_init()
     diags = hash_table()
@@ -132,20 +144,21 @@ contains
 #else
     call date_and_time(mydate, mytime)
 #endif
+    call log_refresh_ts()
 
     if (present(file) .and. present(line)) then
       if (is_redirected) then
 #ifdef LOG_MINFO
         if(atm_groupmember%atm_subgid .eq. (DA_Color + 1)) then
-          write(fid, '("[", A7, "]","[", A19, "]",  A, ":", I0, A)') 'Notice', mydate // "/"//mytime, trim(file), line, &
+          write(fid, '("[", A7, "]","[", A25, "]",  A, ":", I0, A)') 'Notice', trim(myts), trim(file), line, &
               "[M: DA"// "][RANK: " // to_str(atm_groupmember%atm_subrank) // &
               "/" // to_str(atm_groupmember%atm_subsize) //"] "// trim(message)
         else if(atm_groupmember%atm_subgid .eq. (NN_Color + 1)) then
-          write(fid, '("[", A7, "]","[", A19, "]",  A, ":", I0, A)') 'Notice', mydate // "/"//mytime, trim(file), line, &
+          write(fid, '("[", A7, "]","[", A25, "]",  A, ":", I0, A)') 'Notice', trim(myts), trim(file), line, &
               "[M: NN"// "][RANK: " // to_str(atm_groupmember%atm_subrank) // &
               "/" // to_str(atm_groupmember%atm_subsize) //"] "// trim(message)
         else
-          write(fid, '("[", A7, "]","[", A19, "]",  A, ":", I0, A)') 'Notice', mydate // "/"//mytime, trim(file), line, &
+          write(fid, '("[", A7, "]","[", A25, "]",  A, ":", I0, A)') 'Notice', trim(myts), trim(file), line, &
               "[M: ATMGROUP"// " " //to_str(atm_groupmember%atm_subgid) // &
               "/" // to_str(atm_ensemble_group) //")"// "]" // &
               "[RANK: " // to_str(atm_groupmember%atm_subrank) // &
@@ -161,15 +174,15 @@ contains
       if (is_redirected) then
 #ifdef LOG_MINFO
         if(atm_groupmember%atm_subgid .eq. (DA_Color + 1)) then
-          write(fid, '("[", A7, "]","[", A19, "]",  A)') 'Notice', mydate // "/"//mytime,&
+          write(fid, '("[", A7, "]","[", A25, "]",  A)') 'Notice', trim(myts),&
               "[M: DA"// "][RANK: " // to_str(atm_groupmember%atm_subrank) // &
                           "/" // to_str(atm_groupmember%atm_subsize) //"] "// trim(message)
         else if(atm_groupmember%atm_subgid .eq. (NN_Color + 1)) then
-          write(fid, '("[", A7, "]","[", A19, "]",  A)') 'Notice', mydate // "/"//mytime,&
+          write(fid, '("[", A7, "]","[", A25, "]",  A)') 'Notice', trim(myts),&
               "[M: NN"// "][RANK: " // to_str(atm_groupmember%atm_subrank) // &
                           "/" // to_str(atm_groupmember%atm_subsize) //"] "// trim(message)
         else
-          write(fid, '("[", A7, "]","[", A19, "]",  A)') 'Notice', mydate // "/"//mytime, &
+          write(fid, '("[", A7, "]","[", A25, "]",  A)') 'Notice', trim(myts), &
               "[M: ATMGROUP"// " " //to_str(atm_groupmember%atm_subgid) // &
                                           "/" // to_str(atm_ensemble_group) //")"// "]" // &
                           "[RANK: " // to_str(atm_groupmember%atm_subrank) // &
@@ -198,16 +211,17 @@ contains
 #else
     call date_and_time(mydate, mytime)
 #endif
+    call log_refresh_ts()
 
     if (present(file) .and. present(line)) then
       if (is_redirected) then
 #ifdef LOG_MINFO
         if(atm_groupmember%atm_subgid .eq. (DA_Color + 1)) then
-          write(fid, '("[", A7, "]","[", A19, "]",  A, ":", I0, A)') 'Warning', mydate // "/"//mytime, trim(file), line, &
+          write(fid, '("[", A7, "]","[", A25, "]",  A, ":", I0, A)') 'Warning', trim(myts), trim(file), line, &
               "[M: DA"// "][RANK: " // to_str(atm_groupmember%atm_subrank) // &
               "/" // to_str(atm_groupmember%atm_subsize) //"] "// trim(message)
         else
-          write(fid, '("[", A7, "]","[", A19, "]",  A, ":", I0, A)') 'Warning', mydate // "/"//mytime, trim(file), line, &
+          write(fid, '("[", A7, "]","[", A25, "]",  A, ":", I0, A)') 'Warning', trim(myts), trim(file), line, &
               "[M: ATMGROUP"// " " //to_str(atm_groupmember%atm_subgid) // &
               "/" // to_str(atm_ensemble_group) //")"// "]" // &
               "[RANK: " // to_str(atm_groupmember%atm_subrank) // &
@@ -223,11 +237,11 @@ contains
       if (is_redirected) then
 #ifdef LOG_MINFO
         if(atm_groupmember%atm_subgid .eq. (DA_Color + 1)) then
-          write(fid, '("[", A7, "]","[", A19, "]",  A)') 'Warning', mydate // "/"//mytime, &
+          write(fid, '("[", A7, "]","[", A25, "]",  A)') 'Warning', trim(myts), &
               "[M: DA"// "][RANK: " // to_str(atm_groupmember%atm_subrank) // &
                           "/" // to_str(atm_groupmember%atm_subsize) //"] "// trim(message)
         else
-          write(fid, '("[", A7, "]","[", A19, "]",  A)') 'Warning', mydate // "/"//mytime, &
+          write(fid, '("[", A7, "]","[", A25, "]",  A)') 'Warning', trim(myts), &
               "[M: ATMGROUP"// " " //to_str(atm_groupmember%atm_subgid) // &
                                           "/" // to_str(atm_ensemble_group) //")"// "]" // &
                           "[RANK: " // to_str(atm_groupmember%atm_subrank) // &
@@ -257,16 +271,17 @@ contains
 #else
     call date_and_time(mydate, mytime)
 #endif
+    call log_refresh_ts()
 
     if (present(file) .and. present(line)) then
       if (is_redirected) then
 #ifdef LOG_MINFO
         if(atm_groupmember%atm_subgid .eq. (DA_Color + 1)) then
-          write(fid, '("[", A7, "]","[", A19, "]",  A, ":", I0, A)') 'Error', mydate // "/"//mytime, trim(file), line, &
+          write(fid, '("[", A7, "]","[", A25, "]",  A, ":", I0, A)') 'Error', trim(myts), trim(file), line, &
               "[M: DA"// "][RANK: " // to_str(atm_groupmember%atm_subrank) // &
               "/" // to_str(atm_groupmember%atm_subsize) //"] "// trim(message)
         else
-          write(fid, '("[", A7, "]","[", A19, "]",  A, ":", I0, A)') 'Error', mydate // "/"//mytime, trim(file), line, &
+          write(fid, '("[", A7, "]","[", A25, "]",  A, ":", I0, A)') 'Error', trim(myts), trim(file), line, &
               "[M: ATMGROUP"// " " //to_str(atm_groupmember%atm_subgid) // &
               "/" // to_str(atm_ensemble_group) //")"// "]" // &
               "[RANK: " // to_str(atm_groupmember%atm_subrank) // &
@@ -282,11 +297,11 @@ contains
       if (is_redirected) then
 #ifdef LOG_MINFO
         if(atm_groupmember%atm_subgid .eq. (DA_Color + 1)) then
-          write(fid, '("[", A7, "]","[", A19, "]",  A, ":", I0, A)') 'Error', mydate // "/"//mytime, &
+          write(fid, '("[", A7, "]","[", A25, "]",  A)') 'Error', trim(myts), &
               "[M: DA"// "][RANK: " // to_str(atm_groupmember%atm_subrank) // &
               "/" // to_str(atm_groupmember%atm_subsize) //"] "// trim(message)
         else
-          write(fid, '("[", A7, "]","[", A19, "]",  A)') 'Error', mydate // "/"//mytime, &
+          write(fid, '("[", A7, "]","[", A25, "]",  A)') 'Error', trim(myts), &
               "[M: ATMGROUP"// " " //to_str(atm_groupmember%atm_subgid) // &
               "/" // to_str(atm_ensemble_group) //")"// "]" // &
               "[RANK: " // to_str(atm_groupmember%atm_subrank) // &
@@ -344,15 +359,16 @@ contains
 #else
     call date_and_time(mydate, mytime)
 #endif
+    call log_refresh_ts()
 
     if (is_redirected) then
 #ifdef LOG_MINFO
       if(atm_groupmember%atm_subgid .eq. (DA_Color + 1)) then
-        write(fid, '("[", A7, "]","[", A19, "]", A)') "===> ", mydate // "/"//mytime, &
+        write(fid, '("[", A7, "]","[", A25, "]", A)') "===> ", trim(myts), &
            "[M: DA"// "][RANK: " // to_str(atm_groupmember%atm_subrank) // &
               "/" // to_str(atm_groupmember%atm_subsize) //"] "// trim(message)
       else
-        write(fid, '("[", A7, "]","[", A19, "]",  A)') '===> ', mydate // "/"//mytime,  &
+        write(fid, '("[", A7, "]","[", A25, "]",  A)') '===> ', trim(myts),  &
               "[M: ATMGROUP"// " " //to_str(atm_groupmember%atm_subgid) // &
               "/" // to_str(atm_ensemble_group) //")"// "]" // &
               "[RANK: " // to_str(atm_groupmember%atm_subrank) // &
@@ -388,11 +404,12 @@ contains
 #else
     call date_and_time(mydate, mytime)
 #endif
+    call log_refresh_ts()
 
     if(myrank == 0) then
 #ifdef LOG_MINFO
-          write(fid, '("[", A7, "]","[", A19, "]", A)') '===> ', &
-              mydate // "/"//mytime, "[M: COUPLER] " // trim(message)
+          write(fid, '("[", A7, "]","[", A25, "]", A)') '===> ', &
+              trim(myts), "[M: COUPLER] " // trim(message)
 #else
       write(6, '(A)') '==> ' // trim(message)
 #endif

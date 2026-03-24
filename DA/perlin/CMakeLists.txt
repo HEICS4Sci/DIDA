@@ -1,5 +1,6 @@
 # =============================================================================
-# libperlin.so：C + Fortran（含 flogger/string 依赖），供 dida 与 Python ctypes 共用
+# libperlin：C + Fortran（含 flogger/string 依赖），供 dida 与 Python ctypes 共用。
+# DIDA_BUILD_STATIC_LIB=ON 时为 STATIC（.a）；否则 SHARED（.so，便于 ctypes）。
 # C 源码已迁入 DA/perlin/src，不再使用 LIB/perlin
 # =============================================================================
 set(perlin_c_sources
@@ -11,7 +12,12 @@ set(perlin_f_sources
   perlin_ensemble.F90
 )
 
-add_library(perlin SHARED ${perlin_c_sources} ${perlin_f_sources})
+# 与顶层 DIDA_BUILD_STATIC_LIB 一致：默认 SHARED（Python ctypes）；静态库模式用 STATIC
+if(DIDA_BUILD_STATIC_LIB)
+  add_library(perlin STATIC ${perlin_c_sources} ${perlin_f_sources})
+else()
+  add_library(perlin SHARED ${perlin_c_sources} ${perlin_f_sources})
+endif()
 set_target_properties(perlin PROPERTIES OUTPUT_NAME "perlin" PREFIX "lib")
 target_include_directories(perlin PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 # -Wall 仅 GCC 支持；Intel ifx 会报 "ignoring option '-W'; argument is of wrong type"

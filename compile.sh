@@ -1,4 +1,9 @@
 #!/bin/sh
+# 编译选项：静态链接 dida.exe（依赖尽量 .a）；oneDNN 仍只认 DNNL_ROOT，把 libdnnl.a 放在该目录 lib/ 或 lib64/
+# 默认 0；改为 1 或 ON，或 export DIDA_BUILD_STATIC_LIB=1
+# DIDA_BUILD_STATIC_LIB=1
+: "${DIDA_BUILD_STATIC_LIB:=0}"
+
 DIDAROOT=$PWD
 build_dir=build
 threads=24
@@ -83,6 +88,10 @@ else
     [[ -n "$KSVML_ROOT" ]]   && [[ -d "$KSVML_ROOT" ]]    && CMAKE_EXTRA="$CMAKE_EXTRA -DKSVML_ROOT=$KSVML_ROOT"
     [[ -n "$KML_ROOT" ]]     && [[ -d "$KML_ROOT" ]]      && CMAKE_EXTRA="$CMAKE_EXTRA -DKML_ROOT=$KML_ROOT"
     CMAKE_EXTRA="$CMAKE_EXTRA -DUSE_ONEDNN=${USE_ONEDNN:-ON}"
+  fi
+  if [[ "${DIDA_BUILD_STATIC_LIB}" == "1" || "${DIDA_BUILD_STATIC_LIB}" == "ON" ]]; then
+    CMAKE_EXTRA="$CMAKE_EXTRA -DDIDA_BUILD_STATIC_LIB=ON"
+    echo "DIDA_BUILD_STATIC_LIB=ON (static deps; oneDNN: DNNL_ROOT/lib or lib64/libdnnl.a)"
   fi
   cmake .. -DDIDA_PLATFORM=$DIDA_PLATFORM $CMAKE_EXTRA
   make -j $threads

@@ -256,7 +256,8 @@ if __name__ == "__main__":
     # cases = ["ht-3600.1"]
     # cases = ["ht-s256-192.1", "ht-s256-288.1", "ht-s256-480.1", "ht-s256-1392.1", "ht-s364-192", "ht-s364-480"]
     # cases = ["ht-s256-1392.1"]
-    cases = ["L1-25km-cfengwu-gt-x86", "L1-25km-python-mct-x86", "L1-25km-cfengwu-gtc-x86"]
+    # cases = ["L1-25km-cfengwu-gt-x86", "L1-25km-python-mct-x86", "L1-25km-cfengwu-gtc-x86"]
+    cases = ["validate"]
 
     # 检测平台
     platform = get_platform()

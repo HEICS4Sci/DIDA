@@ -1,5 +1,5 @@
 #!/bin/sh
-export I_MPI_DEBUG=5
+# export I_MPI_DEBUG=5
 export I_MPI_PIN_DOMAIN=omp:compact
 export KMP_AFFINITY=granularity=fine,compact,1,0
 
@@ -17,4 +17,5 @@ else
 fi
 
 echo $cmd
+echo "=== MPI launch at $(date '+%Y-%m-%d %H:%M:%S.%N') ==="
 eval $cmd

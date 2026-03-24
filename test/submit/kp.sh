@@ -114,9 +114,11 @@ if [[ "\${KML_BLAS_USE_HBM:-0}" == "1" ]]; then
         echo "=== KML_BLAS_USE_HBM=1: Setting hugepage on all nodes ==="
     fi
     if [[ "\${OMPI_COMM_WORLD_LOCAL_RANK}" == "0" ]]; then
+        echo "[hugepage] BEFORE setup \$(date '+%Y-%m-%d %H:%M:%S.%N') host=\$(hostname)"
         rm -f \${HPFLAG}
         (cd ${HUGEPAGE_PROXY} && ./root_proxy hugepage.sh 0 0 0 0 0 2044 0 0 quiet)
         touch \${HPFLAG}
+        echo "[hugepage] AFTER  setup \$(date '+%Y-%m-%d %H:%M:%S.%N') host=\$(hostname)"
     else
         while [[ ! -f \${HPFLAG} ]]; do sleep 0.1; done
     fi

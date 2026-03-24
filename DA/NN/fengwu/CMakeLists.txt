@@ -221,6 +221,21 @@ if(FENGWU_ARCH STREQUAL "X86" OR FENGWU_ARCH STREQUAL "920F")
     endif()
   endif()
 
+  # DIDA_BUILD_STATIC_LIB：若 MKL 等为 libmkl_rt.so，优先同目录 libmkl_rt.a（与其它 .a 一致）
+  if(DIDA_BUILD_STATIC_LIB AND CBLAS_LIBRARY)
+    if(CBLAS_LIBRARY MATCHES "\\.so")
+      get_filename_component(_cblas_dir "${CBLAS_LIBRARY}" DIRECTORY)
+      get_filename_component(_cblas_we "${CBLAS_LIBRARY}" NAME_WE)
+      set(_cblas_a "${_cblas_dir}/${_cblas_we}.a")
+      if(EXISTS "${_cblas_a}")
+        set(CBLAS_LIBRARY "${_cblas_a}" CACHE FILEPATH "CBLAS (static preferred for DIDA_BUILD_STATIC_LIB)" FORCE)
+        message(STATUS "FengWu: CBLAS STATIC (same dir as .so) ${CBLAS_LIBRARY}")
+      else()
+        message(WARNING "FengWu: DIDA_BUILD_STATIC_LIB: ${_cblas_a} not found — keeping dynamic CBLAS ${CBLAS_LIBRARY}")
+      endif()
+    endif()
+  endif()
+
   # KML (920F): libkm + libksvml
   if(FENGWU_ARCH STREQUAL "920F")
     set(_KML_HINTS)
@@ -255,7 +270,7 @@ if(FENGWU_ARCH STREQUAL "X86" OR FENGWU_ARCH STREQUAL "920F")
     endif()
   endif()
 
-  # oneDNN (USE_ONEDNN=ON)
+  # oneDNN (USE_ONEDNN=ON)：默认 libdnnl.so；DIDA_BUILD_STATIC_LIB 时用 ${DNNL_ROOT}/${DNNL_LIB_DIR}/libdnnl.a
   if(USE_ONEDNN)
     if(NOT DEFINED DNNL_ROOT OR "${DNNL_ROOT}" STREQUAL "")
       message(FATAL_ERROR "USE_ONEDNN=ON but DNNL_ROOT is not set. Specify -DDNNL_ROOT=...")
@@ -267,15 +282,39 @@ if(FENGWU_ARCH STREQUAL "X86" OR FENGWU_ARCH STREQUAL "920F")
         set(DNNL_LIB_DIR "lib64")
       endif()
     endif()
-    set(CMAKE_BUILD_WITH_INSTALL_RPATH TRUE)
-    set(CMAKE_INSTALL_RPATH "${DNNL_ROOT}/${DNNL_LIB_DIR}")
+    set(_DNNL_LIB_DIR_FULL "${DNNL_ROOT}/${DNNL_LIB_DIR}")
 
-    add_library(dnnl SHARED IMPORTED)
-    set_target_properties(dnnl PROPERTIES
-      IMPORTED_LOCATION "${DNNL_ROOT}/${DNNL_LIB_DIR}/libdnnl.so"
-      INTERFACE_INCLUDE_DIRECTORIES "${DNNL_ROOT}/include"
-    )
-    message(STATUS "FengWu: oneDNN ${DNNL_ROOT}/${DNNL_LIB_DIR}")
+    if(DIDA_BUILD_STATIC_LIB)
+      set(_dnnl_a "${_DNNL_LIB_DIR_FULL}/libdnnl.a")
+      if(EXISTS "${_dnnl_a}")
+        add_library(dnnl STATIC IMPORTED)
+        set_target_properties(dnnl PROPERTIES
+          IMPORTED_LOCATION "${_dnnl_a}"
+          INTERFACE_INCLUDE_DIRECTORIES "${DNNL_ROOT}/include"
+        )
+        message(STATUS "FengWu: oneDNN STATIC ${_dnnl_a}")
+      else()
+        message(WARNING "FengWu: oneDNN: ${_dnnl_a} not found — falling back to SHARED libdnnl.so (DIDA_BUILD_STATIC_LIB)")
+        set(CMAKE_BUILD_WITH_INSTALL_RPATH TRUE)
+        set(CMAKE_INSTALL_RPATH "${_DNNL_LIB_DIR_FULL}")
+        add_library(dnnl SHARED IMPORTED)
+        set_target_properties(dnnl PROPERTIES
+          IMPORTED_LOCATION "${_DNNL_LIB_DIR_FULL}/libdnnl.so"
+          INTERFACE_INCLUDE_DIRECTORIES "${DNNL_ROOT}/include"
+        )
+        message(STATUS "FengWu: oneDNN SHARED (fallback) ${_DNNL_LIB_DIR_FULL}/libdnnl.so")
+      endif()
+    else()
+      set(CMAKE_BUILD_WITH_INSTALL_RPATH TRUE)
+      set(CMAKE_INSTALL_RPATH "${_DNNL_LIB_DIR_FULL}")
+
+      add_library(dnnl SHARED IMPORTED)
+      set_target_properties(dnnl PROPERTIES
+        IMPORTED_LOCATION "${_DNNL_LIB_DIR_FULL}/libdnnl.so"
+        INTERFACE_INCLUDE_DIRECTORIES "${DNNL_ROOT}/include"
+      )
+      message(STATUS "FengWu: oneDNN SHARED ${_DNNL_LIB_DIR_FULL}/libdnnl.so")
+    endif()
   endif()
 endif()
 
