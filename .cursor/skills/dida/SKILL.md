@@ -141,6 +141,38 @@ DIDA 内置 `MPI_Wtime()` 计时器：
 
 集群运行时间波动较大（同样配置可能 100s~250s），对比性能时应使用 DIDA 内置计时器，不要用 wallclock。
 
+## 生成 Namelist 文件
+
+批量生成 namelist 时使用 `test/namelists/<子目录>/gen.py`，基于同目录下的模板文件修改。
+
+### 参数对应关系
+
+| namelist 参数 | 含义 | 说明 |
+|---|---|---|
+| `atm_ensemble_total` | NN (集合) 进程数 | 同时修改 `svr_ensemble` 和 `member_total` |
+| `atm_stride` / `da_group` / `da_stride` | LETKF 进程数 | 三者相同 |
+| `da_px` / `da_py` | 笛卡尔进程网格 | px=经度方向, py=纬度方向, px*py=LETKF进程数 |
+| `perlin_member_counts` | Perlin 扰动分配 | 长度 153 的数组，仅前 50 个元素有值，数组和 = 集合数 |
+
+### perlin_member_counts 计算规则
+
+- 数组长度固定 153（= `num_members_files`）
+- 仅前 50 个元素分配值：`base = ens // 50`, 余数 `r = ens % 50` 分给前 r 个
+- 后 103 个元素为 0
+- 数组总和必须等于集合成员数
+
+### 使用示例
+
+```bash
+cd test/namelists/perf-test
+python gen.py              # 生成所有配置
+python gen.py 200 850      # 只生成指定集合数
+```
+
+### 新增配置
+
+在 `gen.py` 的 `CONFIGS` 列表中添加 `(ensemble, letkf_procs, px, py)` 元组即可。
+
 ## 目录结构
 
 ```

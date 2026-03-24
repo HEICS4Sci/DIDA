@@ -13,6 +13,7 @@ module letkf_mod
   use pro_info
   use flogger
   use check_nan_mod
+  use dida_timing_mod
   ! use mpal
   use string
 

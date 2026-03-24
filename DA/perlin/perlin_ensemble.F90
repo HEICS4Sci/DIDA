@@ -374,7 +374,8 @@ contains
         exit
       end if
     end do
-    write (filename, '(A, "/20171217_336_", I0, ".bin")') base_path(1:max_base), file_idx
+    ! write (filename, '(A, "/20171217_336_", I0, ".bin")') base_path(1:max_base), file_idx
+    write (filename, '(A, "/2024091200_", I0, ".bin")') base_path(1:max_base), file_idx
   end subroutine get_input_filename
 
   !---------------------------------------------------------------------------

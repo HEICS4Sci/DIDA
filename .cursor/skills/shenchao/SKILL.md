@@ -31,11 +31,11 @@ export DIDA_PLATFORM=kp
 module purge
 module unuse /work_ssd/software/HPCKit/latest/modulefiles
 module use /work_ssd/software/modulefile
-module use /work_ssd/software/HPCKit/25.2.0/modulefiles
-module load bisheng/compiler5.0.0.2/bishengmodule bisheng/hmpi25.2.0/release bisheng/kml25.2.0/kml
+module use /work_ssd/software/HPCKit/25.2.1/modulefiles
+module load bisheng/compiler5.0.0.2/bishengmodule bisheng/hmpi25.2.1/release bisheng/kml25.2.1/kml
 module load tool/cmake/3.28.2
 module load lib/netcdf-clang/4.8.1-hpckit25.1.0.SPC001-bisheng4.2.0.2.B002-hmpi25.1.0.SPC001-hdf51.12.0-pnetcdf1.12.1
-LD_LIBRARY_PATH=$LD_LIBRARY_PATH:/work_ssd/software/HPCKit/25.2.0/compiler/gcc/lib64/
+LD_LIBRARY_PATH=$LD_LIBRARY_PATH:/work_ssd/software/HPCKit/25.2.1/compiler/gcc/lib64/
 ```
 
 ## 作业提交系统 (dsub)

@@ -48,6 +48,8 @@
     da_group = 256
     da_group_num = 1
     da_stride = 256
+    da_px = 32 ! 经度
+    da_py = 8 ! 纬度
     da_root = 0
     da_nc_enabled = .true.
     da_nc_force_fp32 = .true.

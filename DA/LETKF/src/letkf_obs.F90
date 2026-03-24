@@ -325,6 +325,12 @@ subroutine comm_obs_data(ntimes)
    allocate(request(total_requests))
    allocate(status(mpi_status_size, total_requests))
 
+   call begin_log_and_timing(TID_LBAR_IN_COMM_OBS)
+   call GPTLstart("barrier_in_comm_obs_data")
+   call MPI_Barrier(comm_letkf, ierr)
+   call GPTLstop("barrier_in_comm_obs_data")
+   call end_log_and_timing(TID_LBAR_IN_COMM_OBS)
+
    call GPTLstart("obs num comm")
 
    requests = 0
@@ -400,6 +406,12 @@ subroutine comm_obs_data(ntimes)
 !             end do
 !         end do
 !     end do
+
+   call begin_log_and_timing(TID_LBAR_IN_COMM_OBS)
+   call GPTLstart("barrier_in_comm_obs_data")
+   call MPI_Barrier(comm_letkf, ierr)
+   call GPTLstop("barrier_in_comm_obs_data")
+   call end_log_and_timing(TID_LBAR_IN_COMM_OBS)
 
    call GPTLstart("obs data comm")
 

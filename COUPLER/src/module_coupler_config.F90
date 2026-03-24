@@ -116,6 +116,8 @@ module coupler_config
   integer :: da_group
   integer :: da_group_num
   integer :: da_stride
+  integer :: da_px = 0
+  integer :: da_py = 0
   integer :: da_root
   logical :: da_nc_enabled
   logical :: da_nc_force_fp32
@@ -185,6 +187,8 @@ module coupler_config
     da_group              , &
     da_group_num          , &
     da_stride             , &
+    da_px                 , &
+    da_py                 , &
     da_root               , &
     da_nc_enabled         , &
     da_nc_force_fp32       , &

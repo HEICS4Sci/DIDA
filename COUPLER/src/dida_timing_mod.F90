@@ -43,8 +43,9 @@ module dida_timing_mod
   integer, parameter, public :: TID_NN_INIT_SEND          = 28
   integer, parameter, public :: TID_NN_COMM_INIT         = 29
   integer, parameter, public :: TID_NN_MODEL_INIT       = 30
+  integer, parameter, public :: TID_LBAR_IN_COMM_OBS    = 31
 
-  integer, parameter, public :: TID_MAX                    = 30
+  integer, parameter, public :: TID_MAX                    = 31
 
   integer, parameter :: MAX_CYCLES = 512
 
@@ -78,7 +79,8 @@ module dida_timing_mod
     'letkf_init_members_recv         ', &
     'nn_init_members_send            ', &
     'nn_comm_init                    ', &
-    'nn_model_init                   ' /)
+    'nn_model_init                   ', &
+    'barrier_in_comm_obs_data        ' /)
 
   double precision :: timing_buffer(TID_MAX, MAX_CYCLES)
   double precision :: timing_start(TID_MAX)

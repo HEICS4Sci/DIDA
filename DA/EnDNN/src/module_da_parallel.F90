@@ -146,16 +146,12 @@ contains
     call MPI_Comm_rank(MPI_DA_GROUP, rank, ierrs)
     call MPI_Comm_size(MPI_DA_GROUP, lsize, ierrs)
 
-    ! TODO:
-    ! call log_print_master("!!! Manual cart create split_2to1_grid!!!")
-    ! call split_grid_by_ratio(lsize, 2, px, py)   ! 例如 2:1
-    ! call rank_to_coords(rank, px, py, coords)
-    ! write (msg, '(A,I0,A,I0,A,I0,A,I0)') &
-    !     'rank=', rank, ' x=', coords(1), ' y=', coords(2), &
-    !     ' (px,py)=(', px, ',', py, ')'
-    ! call log_notice(trim(msg))
-
-    call MPI_Dims_create(lsize, 2, dims, ierrs)
+    if (da_px > 0 .and. da_py > 0) then
+       dims(1) = da_px
+       dims(2) = da_py
+    else
+       call MPI_Dims_create(lsize, 2, dims, ierrs)
+    end if
     call MPI_Cart_create(MPI_DA_GROUP, 2, dims, periods, .false., comm_cart, ierrs)
     call MPI_Comm_rank(comm_cart, lrank, ierrs)
     call MPI_Cart_coords(comm_cart, lrank, 2, coords, ierrs)
