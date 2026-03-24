@@ -250,8 +250,8 @@ def launch_verification(output_path, use_nc, namelist_path, platform, num_proces
 if __name__ == "__main__":
     # ===== 基础路径（DIDA test路径）=====
     base_root = "/home/share/zhouyongxiao/weihao/DIDA26-output/test"
-    base_root = "/home/thdida_group/zhouyx/data/DIDA/test/"
     base_root = "/home/share/zhouyongxiao/DIDA-zyx/test/"
+    base_root = "/home/thdida_group/zhouyx/data/DIDA/test/"
     # cases = ["ht-3600.1", "ht-5280.1"]
     # cases = ["ht-3600.1"]
     # cases = ["ht-s256-192.1", "ht-s256-288.1", "ht-s256-480.1", "ht-s256-1392.1", "ht-s364-192", "ht-s364-480"]

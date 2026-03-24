@@ -124,6 +124,11 @@ else()
 endif()
 
 add_library(da ${dnn_files})
+# dnn_files 在 x86/kp 下含 perlin_ensemble.F90，与 libperlin 中同文件为第二次编译；
+# 须与 DA/perlin 的 option(PERLIN_USE_GPTL) 一致，否则 timing 里只有 generate_members_main 无 perlin_*。
+if(PERLIN_USE_GPTL)
+  target_compile_definitions(da PRIVATE PERLIN_USE_GPTL)
+endif()
 if(ENABLE_ASAN)
   target_compile_options(da PRIVATE -fsanitize=address -fno-omit-frame-pointer)
   message(STATUS "DA: AddressSanitizer enabled for da (nn_coupler, fengwu_fortran)")

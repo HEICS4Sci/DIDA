@@ -383,15 +383,16 @@ contains
   end function get_file_index
 
   !---------------------------------------------------------------------------
-  ! 生成初值文件路径
-  ! 格式: base_path/20171217_336_{file_idx}.bin
+  ! 生成初值文件路径（与 CMake DIDA_PLATFORM 一致：kp→2024，x86/sw→2017）
+  ! kp: base_path/2024091200_{file_idx}.bin
+  ! x86/sw: base_path/20171217_336_{file_idx}.bin
   ! base_path 可能含 C 传入的 null/乱码，只取到第一个 null 或非可打印字符为止
   !---------------------------------------------------------------------------
   subroutine get_input_filename(base_path, file_idx, filename)
     character(len=*), intent(in)  :: base_path
     integer, intent(in)           :: file_idx  ! 0-based
     character(len=1024), intent(out) :: filename
-    integer :: max_base, j, path_end  ! 预留 "/20171217_336_" + I0(3位) + ".bin" = 24
+    integer :: max_base, j, path_end  ! 预留最长后缀约 24 字节
 
     path_end = 0
     do j = 1, min(len(base_path), 1024 - 24)
@@ -406,8 +407,11 @@ contains
         exit
       end if
     end do
-    ! write (filename, '(A, "/20171217_336_", I0, ".bin")') base_path(1:max_base), file_idx
+#if defined(DIDA_KP)
     write (filename, '(A, "/2024091200_", I0, ".bin")') base_path(1:max_base), file_idx
+#else
+    write (filename, '(A, "/20171217_336_", I0, ".bin")') base_path(1:max_base), file_idx
+#endif
   end subroutine get_input_filename
 
   !---------------------------------------------------------------------------
