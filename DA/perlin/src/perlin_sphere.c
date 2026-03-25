@@ -1,9 +1,34 @@
 #define _POSIX_C_SOURCE 200112L
+
+/*
+ * 本文件内性能采样（纳秒分辨率，CLOCK_MONOTONIC）：
+ *   编译时 -DPERLIN_SPHERE_PROFILE=1，或把下面默认改为 1。
+ * 打印目标可用 PERLIN_SPHERE_PROFILE_PRINT 覆盖（默认 fprintf(stderr, ...)）。
+ */
+#define PERLIN_SPHERE_PROFILE 0
+
+#ifndef PERLIN_SPHERE_PROFILE
+#define PERLIN_SPHERE_PROFILE 0
+#endif
+
+#if PERLIN_SPHERE_PROFILE
+#include <time.h>
+#ifndef PERLIN_SPHERE_PROFILE_PRINT
+#define PERLIN_SPHERE_PROFILE_PRINT(...) fprintf(stderr, __VA_ARGS__)
+#endif
+static double perlin_ts_diff_sec(const struct timespec *a, const struct timespec *b)
+{
+    return (double)(b->tv_sec - a->tv_sec) + 1e-9 * (double)(b->tv_nsec - a->tv_nsec);
+}
+#define PERLIN_PROFILE_NOW(tp) (void)clock_gettime(CLOCK_MONOTONIC, (tp))
+#else
+#define PERLIN_PROFILE_NOW(tp) ((void)0)
+#endif
+
 #include "noise.h"
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
-#include <stdio.h>
 #include <stdio.h>
 
 #ifndef M_PI
@@ -27,7 +52,15 @@ void generate_noise_ensemble(
     int total_grid = num_lat * num_lon;
     float* temp_layer = (float*)malloc(total_grid * sizeof(float));
 
-    // 1.计算噪声场
+#if PERLIN_SPHERE_PROFILE
+    struct timespec t0, t1, t2, t3, t_end;
+    PERLIN_PROFILE_NOW(&t0);
+#endif
+
+    // 1.计算噪声场（libm: cosf/sinf；fbm_noise3 内含 floorf/fmodf 等）
+#if PERLIN_SPHERE_PROFILE
+    PERLIN_PROFILE_NOW(&t1);
+#endif
     for (int i = 0; i < num_lat; i++){
         float lat_val = -90.0f + i * d_lat;
         float lat_rad = lat_val * (M_PI / 180.0f);
@@ -46,8 +79,11 @@ void generate_noise_ensemble(
             temp_layer[i * num_lon + j] = fbm_noise3(x, y, z, octaves, persistence, base_seed);
         }
     }
+#if PERLIN_SPHERE_PROFILE
+    PERLIN_PROFILE_NOW(&t2);
+#endif
     
-    // 2.归一化
+    // 2.归一化（libm: sqrtf）
     double sum = 0, sq_sum = 0;
     for (int i = 0; i < total_grid; i++) {
         sum += temp_layer[i];
@@ -55,8 +91,11 @@ void generate_noise_ensemble(
     }
     float mu = (float)(sum / total_grid);
     float sigma = sqrtf((float)(sq_sum / total_grid - (mu * mu)));
+#if PERLIN_SPHERE_PROFILE
+    PERLIN_PROFILE_NOW(&t3);
+#endif
 
-    // 3. 应用归一化并进行随机平移 (Roll) 写入最终输出
+    // 3. 应用归一化并进行随机平移 (Roll) 写入最终输出（纯算术，无 libm）
     for (int i = 0; i < num_lat; i++) {
         for (int j = 0; j < num_lon; j++) {
             float val = (temp_layer[i * num_lon + j] - mu) / sigma;
@@ -66,12 +105,28 @@ void generate_noise_ensemble(
         }
     }
     free(temp_layer);
+
+#if PERLIN_SPHERE_PROFILE
+    PERLIN_PROFILE_NOW(&t_end);
+    {
+        double s_inner = perlin_ts_diff_sec(&t1, &t2);
+        double s_norm  = perlin_ts_diff_sec(&t2, &t3);
+        double s_roll  = perlin_ts_diff_sec(&t3, &t_end);
+        double s_all   = perlin_ts_diff_sec(&t0, &t_end);
+        PERLIN_SPHERE_PROFILE_PRINT(
+            "[perlin_sphere] generate_noise_ensemble: "
+            "sphere_trig+fbm=%.6f ms, norm_sqrtf=%.6f ms, roll=%.6f ms, total=%.6f ms "
+            "(grid %d x %d, oct=%d)\n",
+            s_inner * 1e3, s_norm * 1e3, s_roll * 1e3, s_all * 1e3,
+            num_lat, num_lon, octaves);
+    }
+#endif
 }
 
 void generate_members_ (
     float* input_field,     // 初始场 [num_lev, num_lon, nun_lat]
     float* std_field,       // 标准差场 [num_lev, num_lon, nun_lat]
-    float* output_bundles,  // 最终集合 [num_members, num_lev, num_lon, nun_lat]
+    float* output_bundles,  // 最终集合 [num_members, num_lev, num_lon, num_lat]
     int num_members,        // 成员数
     int num_lev,            // 层数
     int num_lon,            // 经度格点数
@@ -83,6 +138,11 @@ void generate_members_ (
     int task_id
 )
 {
+#if PERLIN_SPHERE_PROFILE
+    struct timespec tm0, tm1;
+    PERLIN_PROFILE_NOW(&tm0);
+#endif
+
     int grid_per_lev = num_lat * num_lon;
     int grid_per_member = num_lev * grid_per_lev;
 
@@ -115,4 +175,15 @@ void generate_members_ (
         }
     }
     free(temp_noise);
+
+#if PERLIN_SPHERE_PROFILE
+    PERLIN_PROFILE_NOW(&tm1);
+    {
+        double s = perlin_ts_diff_sec(&tm0, &tm1);
+        PERLIN_SPHERE_PROFILE_PRINT(
+            "[perlin_sphere] generate_members_: wall %.6f ms "
+            "(members=%d lev=%d lon=%d lat=%d)\n",
+            s * 1e3, num_members, num_lev, num_lon, num_lat);
+    }
+#endif
 }

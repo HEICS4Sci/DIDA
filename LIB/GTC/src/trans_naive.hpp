@@ -24,7 +24,7 @@ void gtc_trans_naive_run(gtc_trans *transfer,
     int send_count = 0, recv_count = 0;
     int total_send = 0, total_recv = 0;
     for (int i = 0; i < n; i++) {
-        int pc = peer_payload_count(&g->peers[i]);
+        int pc = g->peers[i].payload_count;
         if (is_sender)
             { send_count++; total_send += pc; }
         else
@@ -50,10 +50,10 @@ void gtc_trans_naive_run(gtc_trans *transfer,
                             g->xst, g->yst, g->zst, g->wst,
                             strides,
                             &g->peers[i], &send_buf[off]);
-            off += peer_payload_count(&g->peers[i]);
+            off += g->peers[i].payload_count;
         }
         for (int i = 0; i < n; i++) {
-            int pc = peer_payload_count(&g->peers[i]);
+            int pc = g->peers[i].payload_count;
             MPI_Isend(&send_buf[send_off[i]], pc * sizeof(T), MPI_BYTE,
                       g->peers[i].peer_rank, 8203, comm,
                       &send_reqs[si++]);
@@ -67,10 +67,10 @@ void gtc_trans_naive_run(gtc_trans *transfer,
         int off = 0, ri = 0;
         for (int i = 0; i < n; i++) {
             recv_off[i] = off;
-            off += peer_payload_count(&g->peers[i]);
+            off += g->peers[i].payload_count;
         }
         for (int i = 0; i < n; i++) {
-            int pc = peer_payload_count(&g->peers[i]);
+            int pc = g->peers[i].payload_count;
             MPI_Irecv(&recv_buf[recv_off[i]], pc * sizeof(T), MPI_BYTE,
                       g->peers[i].peer_rank, 8203, comm,
                       &recv_reqs[ri++]);

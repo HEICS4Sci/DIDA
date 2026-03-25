@@ -131,6 +131,7 @@ contains
     else
       call log_notice(trim(msg))
     end if
+    call log_flush()
   end subroutine begin_log_and_timing
 
   subroutine end_log_and_timing(tid, cycle_str)
@@ -163,6 +164,7 @@ contains
     else
       call log_notice(trim(msg))
     end if
+    call log_flush()
   end subroutine end_log_and_timing
 
   subroutine dida_timing_print_summary()

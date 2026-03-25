@@ -289,22 +289,22 @@ subroutine letkf_core(nanals, nobsl, hxens_in, rdiaginv, dep, rloc, trans, overl
   !call check_nan(dep, nobsl, "dep before gemv")
 
   call GPTLstart("wa")
-#ifdef DIDA_KP
-  !$OMP PARALLEL DO PRIVATE(nob)
-  do nanal = 1, nanals
-    overline_w(nanal) = 0
-    do nob = 1, nobsl
-      overline_w(nanal) = overline_w(nanal) + work2(nanal, nob) * dep(nob)
-    end do
-  end do
-  !$OMP END PARALLEL DO
-#else
+! #ifdef DIDA_KP
+!   !$OMP PARALLEL DO PRIVATE(nob)
+!   do nanal = 1, nanals
+!     overline_w(nanal) = 0
+!     do nob = 1, nobsl
+!       overline_w(nanal) = overline_w(nanal) + work2(nanal, nob) * dep(nob)
+!     end do
+!   end do
+!   !$OMP END PARALLEL DO
+! #else
   if (yb_size == kind(1.d0)) then
     call dgemv('N', nanals, nobsl, 1.d0, work2, nanals, dep, 1, 0.d0, overline_w, 1)
   else
     call sgemv('N', nanals, nobsl, 1.e0, work2, nanals, dep, 1, 0.e0, overline_w, 1)
   end if
-#endif
+! #endif
 
   call GPTLstop("wa")
 

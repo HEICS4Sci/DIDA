@@ -68,6 +68,8 @@ contains
     double precision :: t_io_start, t_io_end
     double precision :: t_bcast_start, t_bcast_end
     double precision :: t_compute_start, t_compute_end
+    double precision :: t_expand_start, t_expand_end
+    double precision :: t_generate_start, t_generate_end
     double precision :: t_local_end, t_global_end
 
     ! 验证
@@ -217,17 +219,27 @@ contains
       !---------------------------------------------------------------------------
       ! Step 5: 准备标准差场 (从 69 维剖面扩展为 3D)
       !---------------------------------------------------------------------------
-#ifdef PERLIN_USE_GPTL
-      call GPTLstart("perlin_compute")
-#endif
       t_compute_start = MPI_Wtime()
+
+#ifdef PERLIN_USE_GPTL
+      call GPTLstart("perlin_expand_std")
+#endif
+      t_expand_start = MPI_Wtime()
       call expand_perlin_std_profile(num_lon, num_lat, num_lev_vars, perlin_std_profile, std_field)
+      t_expand_end = MPI_Wtime()
+#ifdef PERLIN_USE_GPTL
+      call GPTLstop("perlin_expand_std")
+#endif
 
       !---------------------------------------------------------------------------
       ! Step 6: 生成集合成员
       !   - 组长 (group_rank=0): 直接使用原始初值场作为种子成员，不做扰动
       !   - 组员 (group_rank>0): 调用 C 函数生成扰动成员
       !---------------------------------------------------------------------------
+#ifdef PERLIN_USE_GPTL
+      call GPTLstart("perlin_generate")
+#endif
+      t_generate_start = MPI_Wtime()
       if (group_rank == 0 .and. .not. seed_perturb) then
         ! 组长：直接复制初值场作为种子成员（不做扰动）
         call log_notice('[种子] 进程 '//to_str(rank)//' 使用原始初值场 (无扰动)')
@@ -251,6 +263,10 @@ contains
           rank &  ! 使用调用方通信子内的 rank 作为随机种子
           )
       end if
+      t_generate_end = MPI_Wtime()
+#ifdef PERLIN_USE_GPTL
+      call GPTLstop("perlin_generate")
+#endif
 
       !---------------------------------------------------------------------------
       ! Step 7: 验证 - 输出相同区域的数值
@@ -273,9 +289,6 @@ contains
       ! print '(A, I6, A, A)', '[输出] 进程 ', rank, ' 写入文件: ', trim(output_filename)
 
       t_compute_end = MPI_Wtime()
-#ifdef PERLIN_USE_GPTL
-      call GPTLstop("perlin_compute")
-#endif
 
       !---------------------------------------------------------------------------
       ! 清理资源
@@ -289,6 +302,8 @@ contains
       t_io_start = 0d0; t_io_end = 0d0
       t_bcast_start = 0d0; t_bcast_end = 0d0
       t_compute_start = 0d0; t_compute_end = 0d0
+      t_expand_start = 0d0; t_expand_end = 0d0
+      t_generate_start = 0d0; t_generate_end = 0d0
       group_rank = -1; group_size = 0
     end if
 
@@ -315,7 +330,9 @@ contains
         ' 初始化时间:   '//to_str(t_init_end - t_init_start, 8)//' 秒'//new_line('A')// &
         ' IO 读取时间:  '//to_str(t_io_end - t_io_start, 8)//' 秒'//new_line('A')// &
         ' 广播时间:     '//to_str(t_bcast_end - t_bcast_start, 8)//' 秒'//new_line('A')// &
-        ' 计算时间:     '//to_str(t_compute_end - t_compute_start, 8)//' 秒'//new_line('A')// &
+        ' expand 标准差: '//to_str(t_expand_end - t_expand_start, 8)//' 秒'//new_line('A')// &
+        ' generate 成员: '//to_str(t_generate_end - t_generate_start, 8)//' 秒'//new_line('A')// &
+        ' 计算时间(合计): '//to_str(t_compute_end - t_compute_start, 8)//' 秒 (含验证等)'//new_line('A')// &
         '------------------------------------------------'//new_line('A')// &
         ' 本地时间(无barrier): '//to_str(t_local_end - start_time, 8)//' 秒'//new_line('A')// &
         ' 全局时间(含barrier): '//to_str(t_global_end - start_time, 8)//' 秒'//new_line('A')// &

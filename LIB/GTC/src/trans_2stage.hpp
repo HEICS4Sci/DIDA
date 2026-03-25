@@ -409,7 +409,7 @@ static void calc_path_style1(gtc_trans_2stage *s2, gtc_grid *grid,
     s2->comm_descs = (gtc_comm_desc *)malloc(num_peers * sizeof(gtc_comm_desc));
     for (int i = 0; i < num_peers; i++) {
         const gtc_peer *p = &grid->peers[i];
-        s2->comm_descs[i].payload_count = peer_payload_count(p);
+        s2->comm_descs[i].payload_count = p->payload_count;
         if (is_sender) {
             s2->comm_descs[i].src_rank = grid->my_rank;
             s2->comm_descs[i].dst_rank = p->peer_rank;
@@ -491,7 +491,7 @@ static void calc_path_style2(gtc_trans_2stage *s2, gtc_grid *grid,
     s2->comm_descs = (gtc_comm_desc *)calloc(num_peers, sizeof(gtc_comm_desc));
     for (int i = 0; i < num_peers; i++) {
         const gtc_peer *p = &grid->peers[i];
-        s2->comm_descs[i].payload_count = peer_payload_count(p);
+        s2->comm_descs[i].payload_count = p->payload_count;
         if (is_sender) {
             s2->comm_descs[i].src_rank = grid->my_rank;
             s2->comm_descs[i].dst_rank = p->peer_rank;

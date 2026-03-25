@@ -14,14 +14,36 @@
 #define GTC_MODE_2STAGE  2
 #define GTC_MODE_MSTAGE  3
 
+struct gtc_peer;
+
 #define GTC_MSTAGE_MAX_STAGES    8
 #define GTC_MSTAGE_MAX_CHAIN_LEN (GTC_MSTAGE_MAX_STAGES + 1)
-#define GTC_MSTAGE_DESC_SIZE     (3 + GTC_MSTAGE_MAX_CHAIN_LEN)
-/* descriptor layout: [payload_count, chain_len, my_position, ranks[0..MAX_CHAIN_LEN-1]] */
-#define MSDESC_PAYLOAD(d, i)   ((d)[(i) * GTC_MSTAGE_DESC_SIZE + 0])
-#define MSDESC_CHAINLEN(d, i)  ((d)[(i) * GTC_MSTAGE_DESC_SIZE + 1])
-#define MSDESC_POSITION(d, i)  ((d)[(i) * GTC_MSTAGE_DESC_SIZE + 2])
-#define MSDESC_RANKS(d, i)     (&(d)[(i) * GTC_MSTAGE_DESC_SIZE + 3])
+struct gtc_mstage_desc {
+    static constexpr int SERIALIZED_SIZE = 2 + GTC_MSTAGE_MAX_CHAIN_LEN;
+
+    int payload_count;                      /* grid peer overlap 计算出的数据元素数量 */
+    int chain_len;                          /* chain 中 rank 的总数（含 src 和 dst） */
+    int chain[GTC_MSTAGE_MAX_CHAIN_LEN];   /* 完整路由路径 [src, hop1, ..., hopN, dst] */
+    gtc_peer *peer;                         /* 对应的 grid peer；
+                                               仅 sender 的 sm->setup_descs 有意义，其余为 nullptr */
+
+    int hop(int i) const { return (i >= 0 && i < chain_len) ? chain[i] : -1; }
+
+    void serialize(int *buf) const {
+        buf[0] = payload_count;
+        buf[1] = chain_len;
+        memcpy(&buf[2], chain, GTC_MSTAGE_MAX_CHAIN_LEN * sizeof(int));
+    }
+
+    static gtc_mstage_desc deserialize(const int *buf) {
+        gtc_mstage_desc d;
+        d.payload_count = buf[0];
+        d.chain_len = buf[1];
+        memcpy(d.chain, &buf[2], GTC_MSTAGE_MAX_CHAIN_LEN * sizeof(int));
+        d.peer = nullptr;
+        return d;
+    }
+};
 
 #define GTC_2STAGE_DESC_SIZE 4
 #define DESC_PAYLOAD(d, i)   ((d)[(i) * GTC_2STAGE_DESC_SIZE + 0])
@@ -36,6 +58,7 @@ struct gtc_peer {
     int overlap_yst, overlap_yed;
     int overlap_zst, overlap_zed;
     int overlap_wst, overlap_wed;
+    int payload_count;
 };
 
 struct gtc_grid {
@@ -94,20 +117,12 @@ struct gtc_trans_2stage {
 
 /* ---- mstage structures ---- */
 
-struct gtc_mstage_chain {
-    int len;                                /* number of ranks in chain */
-    int ranks[GTC_MSTAGE_MAX_CHAIN_LEN];   /* [src, hop1, ..., hopN, dst] */
-    int payload_count;                      /* element count from grid peer overlap */
-    int peer_idx;                           /* index into grid->peers */
-};
-
 struct gtc_mstage_action {
     int peer_rank;       /* communication partner */
     int payload_count;   /* element count */
-    int chain_idx;       /* index into chains (sender) or intermediate_descs (others) */
     int is_pack;         /* 1 = pack from data (source at stage 0) */
     int is_unpack;       /* 1 = unpack to data (destination at final stage) */
-    int peer_grid_idx;   /* index into grid->peers for pack/unpack, -1 otherwise */
+    gtc_peer *peer;      /* grid peer for pack/unpack, nullptr for intermediate forwarding */
     int fwd_buf_idx;     /* index into fwd_bufs for intermediate forwarding, -1 otherwise */
     int src_rank;        /* original source rank of the chain */
     int dst_rank;        /* final destination rank of the chain */
@@ -127,14 +142,14 @@ struct gtc_trans_mstage {
     int style;  /* -1 = unset, >=0 = auto-chain style (0=direct, future: 1=2stage, ...) */
 
     /* set_peer_chain storage (sender only) */
-    std::vector<gtc_mstage_chain> chains;
+    std::vector<gtc_mstage_desc> setup_descs;
 
     /* computed during setup */
     int num_stages;
     std::vector<gtc_mstage_stage_info> stages;
 
-    /* descriptors received by intermediates / receiver during setup */
-    std::vector<int> intermediate_descs; /* flat [n * GTC_MSTAGE_DESC_SIZE] */
+    /* descriptors received by intermediates / receiver during setup, grouped by stage */
+    std::vector<std::vector<gtc_mstage_desc>> intermediate_descs;
 
     /* pre-allocated buffers (setup-time allocation, reused across runs) */
     std::vector<void *> send_bufs;  /* [num_stages] */
@@ -213,13 +228,6 @@ static inline void gtc_compute_strides(const int layout[4],
     strides[layout[2]] = dim_sizes[layout[0]] * dim_sizes[layout[1]];
     strides[layout[3]] = dim_sizes[layout[0]] * dim_sizes[layout[1]]
                        * dim_sizes[layout[2]];
-}
-
-static inline int peer_payload_count(const gtc_peer *p) {
-    return (p->overlap_xed - p->overlap_xst + 1)
-         * (p->overlap_yed - p->overlap_yst + 1)
-         * (p->overlap_zed - p->overlap_zst + 1)
-         * (p->overlap_wed - p->overlap_wst + 1);
 }
 
 struct pack_dim_info {

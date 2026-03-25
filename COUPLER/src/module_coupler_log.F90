@@ -51,6 +51,7 @@ module coupler_log
   public log_print_master
   public log_print_namelist
   public log_print_couplerinfo
+  public log_flush
 
   type(hash_table_type) diags
 
@@ -65,6 +66,14 @@ contains
       mytime(1:2)//':'//mytime(3:4)//':'//mytime(5:10)
 #endif
   end subroutine log_refresh_ts
+
+  ! 将缓冲的日志立即刷出（stdout 与 LOG_MINFO 下的日志文件 fid）
+  subroutine log_flush()
+    flush (6)
+#ifdef LOG_MINFO
+    if (fid /= 6) flush (fid)
+#endif
+  end subroutine log_flush
 
   subroutine log_init()
     diags = hash_table()

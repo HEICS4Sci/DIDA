@@ -1,19 +1,12 @@
 #include "internal.h"
 #include <algorithm>
 
-#ifndef GTC_INIT_TIMING
-#define GTC_INIT_TIMING 1
-#endif
-
 using std::max;
 using std::min;
 
 gtc_grid *gtc_grid_create(MPI_Comm comm, int my_color, int peer_color,
                           int xst, int xed, int yst, int yed,
                           int zst, int zed, int wst, int wed) {
-#if GTC_INIT_TIMING
-    double t_grid_start = MPI_Wtime();
-#endif
     int world_rank, world_size;
     MPI_Comm_rank(comm, &world_rank);
     MPI_Comm_size(comm, &world_size);
@@ -39,14 +32,8 @@ gtc_grid *gtc_grid_create(MPI_Comm comm, int my_color, int peer_color,
     const int GATHER_SIZE = 9;
     int my_data[GATHER_SIZE] = { my_color, xst, xed, yst, yed, zst, zed, wst, wed };
     int *all_data = (int *)malloc(world_size * GATHER_SIZE * sizeof(int));
-#if GTC_INIT_TIMING
-    double t_ag0 = MPI_Wtime();
-#endif
     MPI_Allgather(my_data, GATHER_SIZE, MPI_INT,
                   all_data, GATHER_SIZE, MPI_INT, comm);
-#if GTC_INIT_TIMING
-    double t_ag1 = MPI_Wtime();
-#endif
 
     int cnt = 0;
     for (int i = 0; i < world_size; i++) {
@@ -99,6 +86,10 @@ gtc_grid *gtc_grid_create(MPI_Comm comm, int my_color, int peer_color,
             p->overlap_zed  = min(zed, p_zed);
             p->overlap_wst  = max(wst, p_wst);
             p->overlap_wed  = min(wed, p_wed);
+            p->payload_count = (p->overlap_xed - p->overlap_xst + 1)
+                             * (p->overlap_yed - p->overlap_yst + 1)
+                             * (p->overlap_zed - p->overlap_zst + 1)
+                             * (p->overlap_wed - p->overlap_wst + 1);
             cnt++;
         }
     }
@@ -109,14 +100,6 @@ gtc_grid *gtc_grid_create(MPI_Comm comm, int my_color, int peer_color,
         grid->all_colors[i] = all_data[i * GATHER_SIZE + 0];
 
     free(all_data);
-#if GTC_INIT_TIMING
-    double t_grid_end = MPI_Wtime();
-    if (world_rank == 0) {
-        fprintf(stdout, "[GTC INIT] grid_create: allgather=%.3fs peers=%.3fs total=%.3fs num_peers=%d world_size=%d\n",
-                t_ag1 - t_ag0, t_grid_end - t_ag1, t_grid_end - t_grid_start, grid->num_peers, world_size);
-        fflush(stdout);
-    }
-#endif
     return grid;
 }
 
