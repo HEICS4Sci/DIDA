@@ -129,7 +129,7 @@ contains
     call log_notice("member_range=["//to_str(mem_st)//","//to_str(mem_ed)//"]")
     call log_notice("lon_range=["//to_str(lon_st)//","//to_str(lon_ed)//"], lat_range=["//to_str(lat_st)//","//to_str(lat_ed)//"]")
 
-    if (trim(comm_middleware) == 'mct') then
+    if ((.not. decouple_enabled) .and. trim(comm_middleware) == 'mct') then
       call log_notice("comm_middleware: NN coupler using MCT")
       call MCTWorld_init(ncomps, MPI_COMM_WORLD, MPI_NN_GROUP, NN_Id)
       allocate (start_t(1))
@@ -147,7 +147,7 @@ contains
       recvdata_4dview(1:dnn_max, 1:local_nlon, 1:local_nlat, 1:local_nmem) => recvdata
       deallocate (start_t)
       deallocate (length_t)
-    else if (trim(comm_middleware) == 'gt') then
+    else if ((.not. decouple_enabled) .and. trim(comm_middleware) == 'gt') then
       call log_notice("comm_middleware: NN coupler using grid_transfer (GT)")
       nn_lsize = local_nlon*local_nlat*dnn_max*local_nmem
       call gt_grid%init(MPI_COMM_WORLD, NN_Color, DA_Color, &
@@ -164,7 +164,7 @@ contains
       allocate(gt_io_recv_data(local_nlon, local_nlat, dnn_max, local_nmem))
       allocate(gt_recv_data_2stage(local_nlon, local_nlat, dnn_max, local_nmem))
       allocate(gt_send_data_reverse(local_nlon, local_nlat, dnn_max, local_nmem))
-    else if (trim(comm_middleware) == 'gtc') then
+    else if ((.not. decouple_enabled) .and. trim(comm_middleware) == 'gtc') then
       call log_notice("comm_middleware: NN coupler using GTC (C++)")
       c_grid_io_ptr = gtc_grid_create(MPI_COMM_WORLD, NN_Color, DA_Color, lon_st, lon_ed, lat_st, lat_ed, 1, dnn_max, mem_st, mem_ed)
       c_grid_ptr = gtc_grid_create(MPI_COMM_WORLD, NN_Color, DA_Color, lon_st, lon_ed, lat_st, lat_ed, 1, dnn_max, mem_st, mem_ed)
@@ -233,7 +233,7 @@ contains
     call end_log_and_timing(TID_NN_MODEL_INIT)
     call GPTLstop("nn_model_init")
 
-    if (DIDA_gbar_enabled) then
+    if ((.not. decouple_enabled) .and. DIDA_gbar_enabled) then
       call GPTLstart("nn_gbar_before_init_members")
       call begin_log_and_timing(TID_GBAR_BEFORE_INIT)
       call MPI_Barrier(MPI_COMM_WORLD, ierr)
@@ -243,7 +243,7 @@ contains
 
     ! 初值阶段：init_from_nn 为 true 时 NN 提供初值（在线 Perlin 或离线读），不做 rearrange，经 GT/MCT 发 9002 后进入同化循环
     ! init_from_nn 为 false 时由 LETKF 提供初值，NN 仅收 9001 再发 9002（仅 GT），然后进入循环等待 LETKF
-    if (init_enabled) then
+    if (init_enabled .and. (.not. decouple_enabled)) then
       call GPTLstart("nn_init_members")
       call begin_log_and_timing(TID_NN_INIT_MEMBERS)
       call nn_init_members()
@@ -389,7 +389,7 @@ contains
     ! 进入同化循环：等待 LETKF 消息 (MCT_Recv / gt 6001+ts)，推理后发回 (MCT_Send / gt 8001+ts)
     do ts = 1, da_time
 
-      if (DIDA_gbar_enabled) then
+      if ((.not. decouple_enabled) .and. DIDA_gbar_enabled) then
         call GPTLstart("nn_gbar_before_recv_from_letkf")
         call begin_log_and_timing(TID_GBAR_BEFORE_RECV, to_str(ts))
         call MPI_Barrier(MPI_COMM_WORLD, ierr)
@@ -397,11 +397,13 @@ contains
         call GPTLstop("nn_gbar_before_recv_from_letkf")
       end if
 
-      call GPTLstart("nn_recv_from_letkf")
-      call begin_log_and_timing(TID_NN_RECV_FROM_LETKF, to_str(ts))
-      call nn_recv_from_letkf(6001 + ts, MPI_NN_GROUP)
-      call end_log_and_timing(TID_NN_RECV_FROM_LETKF, to_str(ts))
-      call GPTLstop("nn_recv_from_letkf")
+      if (.not. decouple_enabled) then
+        call GPTLstart("nn_recv_from_letkf")
+        call begin_log_and_timing(TID_NN_RECV_FROM_LETKF, to_str(ts))
+        call nn_recv_from_letkf(6001 + ts, MPI_NN_GROUP)
+        call end_log_and_timing(TID_NN_RECV_FROM_LETKF, to_str(ts))
+        call GPTLstop("nn_recv_from_letkf")
+      end if
 
       call GPTLstart("nn_predict")
       call begin_log_and_timing(TID_NN_PREDICT, to_str(ts))
@@ -409,7 +411,7 @@ contains
       call end_log_and_timing(TID_NN_PREDICT, to_str(ts))
       call GPTLstop("nn_predict")
 
-      if (DIDA_gbar_enabled) then
+      if ((.not. decouple_enabled) .and. DIDA_gbar_enabled) then
         call GPTLstart("nn_gbar_before_send_to_letkf")
         call begin_log_and_timing(TID_GBAR_BEFORE_SEND, to_str(ts))
         call MPI_Barrier(MPI_COMM_WORLD, ierr)
@@ -417,11 +419,13 @@ contains
         call GPTLstop("nn_gbar_before_send_to_letkf")
       end if
 
-      call GPTLstart("nn_send_to_letkf")
-      call begin_log_and_timing(TID_NN_SEND_TO_LETKF, to_str(ts))
-      call nn_send_to_letkf(8001 + ts, .false.)
-      call end_log_and_timing(TID_NN_SEND_TO_LETKF, to_str(ts))
-      call GPTLstop("nn_send_to_letkf")
+      if (.not. decouple_enabled) then
+        call GPTLstart("nn_send_to_letkf")
+        call begin_log_and_timing(TID_NN_SEND_TO_LETKF, to_str(ts))
+        call nn_send_to_letkf(8001 + ts, .false.)
+        call end_log_and_timing(TID_NN_SEND_TO_LETKF, to_str(ts))
+        call GPTLstop("nn_send_to_letkf")
+      end if
 
       call dida_timing_print_summary()
       if (GPTLpr_enabled .and. nn_comm_rk < 512) call GPTLpr(nn_global_rk)

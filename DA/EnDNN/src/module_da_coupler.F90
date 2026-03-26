@@ -130,7 +130,7 @@ contains
       nc_mem = nc_memed - nc_memst + 1
 
       ! ---------- MCT 专用：MCTWorld、DA/NC/NN/Bin 的 GlobalSegMap/Rearranger/AttrVect/Router ----------
-      if (trim(comm_middleware) == 'mct') then
+      if ((.not. decouple_enabled) .and. trim(comm_middleware) == 'mct') then
          call log_print_root("comm_middleware: DA coupler using MCT")
          call MCTWorld_init(ncomps, MPI_COMM_WORLD, MPI_DA_GROUP, DA_Id)
 
@@ -281,7 +281,7 @@ contains
       end if
 
       ! ---------- GT 专用：grid_transfer 网格与传输器 ----------
-      if (trim(comm_middleware) == 'gt') then
+      if ((.not. decouple_enabled) .and. trim(comm_middleware) == 'gt') then
          call log_notice_root("comm_middleware: DA coupler using grid_transfer (GT)")
          call gt_grid%init(MPI_COMM_WORLD, DA_Color, NN_Color, &
             xst, xed, yst, yed, 1, svr_ensemble, n_max)
@@ -294,7 +294,7 @@ contains
             1, num_lon, 1, num_lat, nc_memst, nc_memed, n_max)
          call gt_io_da2nn%init(gt_grid_io, GT_MODE_NAIVE, DA_Color, NN_Color)
          call log_notice_root("grid_transfer: DA IO grid initialized, num_peers="//to_str(gt_grid_io%num_peers))
-      else if (trim(comm_middleware) == 'gtc') then
+      else if ((.not. decouple_enabled) .and. trim(comm_middleware) == 'gtc') then
         call log_notice_root("comm_middleware: DA coupler using GTC (C++)")
         block
           double precision :: t0, t1
@@ -545,7 +545,7 @@ contains
       call MPI_Comm_rank(MPI_COMM_WORLD, myglobalrank, ierr)
       call MPI_Comm_size(MPI_DA_GROUP, lsize_da, ierr)
 
-      if (trim(comm_middleware) == 'mct') then
+      if ((.not. decouple_enabled) .and. trim(comm_middleware) == 'mct') then
          allocate (recvdata(1:avsize))
          allocate (recv_nooverlap(1:av_nsize))
          allocate (nn_data(1:nn_size))
@@ -577,7 +577,7 @@ contains
       call end_log_and_timing(TID_DAFATM_COUPLING_INIT)
       call GPTLstop("dafatm_coupling_init")
 
-      if (.not. ai_use_python .and. DIDA_gbar_enabled) then
+      if ((.not. decouple_enabled) .and. (.not. ai_use_python) .and. DIDA_gbar_enabled) then
          call GPTLstart("letkf_gbar_before_init_members")
          call begin_log_and_timing(TID_GBAR_BEFORE_INIT)
          call MPI_Barrier(MPI_COMM_WORLD, ierr)
@@ -586,7 +586,7 @@ contains
       end if
 
       ! 初值逻辑：init_from_nn 为 true 时由 NN 提供，为 false 时由 LETKF 侧 Perlin/离线读后经组件交互发 NN 再收 9002
-      if (init_enabled) then
+      if (init_enabled .and. (.not. decouple_enabled)) then
         call GPTLstart("letkf_init_members")
         call begin_log_and_timing(TID_LETKF_INIT_MEMBERS)
         call letkf_init_members()
@@ -632,7 +632,7 @@ contains
             call GPTLstop("da_lbar_after_da")
          end if
          
-         if (.not. ai_use_python .and. DIDA_gbar_enabled) then
+         if ((.not. decouple_enabled) .and. (.not. ai_use_python) .and. DIDA_gbar_enabled) then
             call GPTLstart("letkf_gbar_before_send_to_nn")
             call begin_log_and_timing(TID_GBAR_BEFORE_SEND, to_str(ts))
             call MPI_Barrier(MPI_COMM_WORLD, ierr)
@@ -640,11 +640,13 @@ contains
             call GPTLstop("letkf_gbar_before_send_to_nn")
          end if
 
-         call GPTLstart("letkf_send_to_nn")
-         call begin_log_and_timing(TID_LETKF_SEND_TO_NN, to_str(ts))
-         call letkf_send_to_nn(6001 + ts)
-         call end_log_and_timing(TID_LETKF_SEND_TO_NN, to_str(ts))
-         call GPTLstop("letkf_send_to_nn")
+         if (.not. decouple_enabled) then
+            call GPTLstart("letkf_send_to_nn")
+            call begin_log_and_timing(TID_LETKF_SEND_TO_NN, to_str(ts))
+            call letkf_send_to_nn(6001 + ts)
+            call end_log_and_timing(TID_LETKF_SEND_TO_NN, to_str(ts))
+            call GPTLstop("letkf_send_to_nn")
+         end if
 
          ! LETKF checkpoint (overlap with nn predict, then receive from nn)
          if (checkpoint_enabled .and. mod(ts, checkpoint_freq) == 0) then
@@ -663,7 +665,7 @@ contains
             call GPTLstop("letkf_output")
          end if
          
-         if (.not. ai_use_python .and. DIDA_gbar_enabled) then
+         if ((.not. decouple_enabled) .and. (.not. ai_use_python) .and. DIDA_gbar_enabled) then
             call GPTLstart("letkf_gbar_before_recv_from_nn")
             call begin_log_and_timing(TID_GBAR_BEFORE_RECV, to_str(ts))
             call MPI_Barrier(MPI_COMM_WORLD, ierr)
@@ -671,11 +673,13 @@ contains
             call GPTLstop("letkf_gbar_before_recv_from_nn")
          end if
 
-         call GPTLstart("letkf_recv_from_nn")
-         call begin_log_and_timing(TID_LETKF_RECV_FROM_NN, to_str(ts))
-         call letkf_recv_from_nn(8001 + ts)
-         call end_log_and_timing(TID_LETKF_RECV_FROM_NN, to_str(ts))
-         call GPTLstop("letkf_recv_from_nn")
+         if (.not. decouple_enabled) then
+            call GPTLstart("letkf_recv_from_nn")
+            call begin_log_and_timing(TID_LETKF_RECV_FROM_NN, to_str(ts))
+            call letkf_recv_from_nn(8001 + ts)
+            call end_log_and_timing(TID_LETKF_RECV_FROM_NN, to_str(ts))
+            call GPTLstop("letkf_recv_from_nn")
+         end if
 
          call end_log_and_timing(TID_LETKF_CYCLE, to_str(ts))
          call GPTLstop("letkf_cycles")
@@ -701,7 +705,7 @@ contains
       if (allocated(perlin_data)) deallocate (perlin_data)
       if (allocated(nc_data)) deallocate (nc_data)
       if (allocated(temp_data)) deallocate (temp_data)
-      if (trim(comm_middleware) == 'mct') then
+      if ((.not. decouple_enabled) .and. trim(comm_middleware) == 'mct') then
          if (associated(recvdata)) deallocate (recvdata)
          if (associated(recv_nooverlap)) deallocate (recv_nooverlap)
          if (associated(nn_data)) deallocate (nn_data)
@@ -1114,7 +1118,7 @@ contains
       implicit none
       integer :: groupid
 
-      if (trim(comm_middleware) == 'mct') then
+      if ((.not. decouple_enabled) .and. trim(comm_middleware) == 'mct') then
 #if defined ATM_COUPLING
          do groupid = 1, atm_ensemble_group
             call Router_clean(R_DA2ATM(groupid))
@@ -1138,7 +1142,7 @@ contains
          call MCTWorld_clean()
       end if
 
-      if (trim(comm_middleware) == 'gt') then
+      if ((.not. decouple_enabled) .and. trim(comm_middleware) == 'gt') then
          if (allocated(gt_send_data)) deallocate(gt_send_data)
          if (allocated(gt_recv_data_reverse_2stage)) deallocate(gt_recv_data_reverse_2stage)
          if (allocated(gt_io_send)) deallocate(gt_io_send)
@@ -1152,7 +1156,7 @@ contains
          call gt_grid%cleanup()
       end if
 
-      if (trim(comm_middleware) == 'gtc') then
+      if ((.not. decouple_enabled) .and. trim(comm_middleware) == 'gtc') then
          if (allocated(c_io_send)) deallocate(c_io_send)
          call gtc_trans_destroy(c_da2nn_io_ptr)
          call gtc_trans_destroy(c_da2nn_ptr)

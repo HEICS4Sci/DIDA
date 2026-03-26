@@ -129,6 +129,7 @@ module coupler_config
   logical :: DIDA_verbose = .false.
   logical :: DIDA_gbar_enabled = .true.
   logical :: da_lbar_enabled = .true.
+  logical :: decouple_enabled = .false.
   ! DA<->NN 通信中间件: 'mct' 或 'gt'，默认 mct
   character(16) :: comm_middleware = 'gtc'
 
@@ -200,6 +201,7 @@ module coupler_config
     DIDA_verbose       , &
     DIDA_gbar_enabled  , &
     da_lbar_enabled , &
+    decouple_enabled, &
     comm_middleware
 
 end module coupler_config 
