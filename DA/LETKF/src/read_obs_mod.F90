@@ -402,7 +402,7 @@ contains
              if (i > 1) msg = trim(msg) // ","
              msg = trim(msg) // to_str(1 + (i - 1) * pole_lon_step)
           end do
-          call log_notice(trim(msg))
+          call log_notice_root(trim(msg))
        end if
        ! 极地行只统计落在本进程经度范围 [lons, lone] 内的经度，避免 Outside interpolation
        obs_num_count = 0
@@ -418,7 +418,7 @@ contains
        end do
        ! 0 号进程打印 VARIABLE 下全局所有纬度格点 indices（分多行，每行最多 80 个）
        if (myrank == 0 .and. nglobal > 0) then
-          call log_notice("[read_obs_mod] VARIABLE global all " // to_str(nglobal) // " lat indices:")
+          call log_notice_root("[read_obs_mod] VARIABLE global all " // to_str(nglobal) // " lat indices:")
           do line_start = 1, nglobal, 80
              line_end = min(line_start + 79, nglobal)
              msg = ""
@@ -426,11 +426,11 @@ contains
                 if (k > line_start) msg = trim(msg) // ","
                 msg = trim(msg) // to_str(tmp_lat_list(k))
              end do
-             call log_notice("[read_obs_mod]   " // trim(msg))
+             call log_notice_root("[read_obs_mod]   " // trim(msg))
           end do
           ! 观测点纬度间隔：tmp_lat_list(k) - tmp_lat_list(k-1)，k=2..nglobal，共 nglobal-1 个
           if (nglobal >= 2) then
-             call log_notice("[read_obs_mod] VARIABLE global all " // to_str(nglobal - 1) // " lat intervals:")
+             call log_notice_root("[read_obs_mod] VARIABLE global all " // to_str(nglobal - 1) // " lat intervals:")
              do line_start = 2, nglobal, 80
                 line_end = min(line_start + 79, nglobal)
                 msg = ""
@@ -438,7 +438,7 @@ contains
                    if (k > line_start) msg = trim(msg) // ","
                    msg = trim(msg) // to_str(tmp_lat_list(k) - tmp_lat_list(k - 1))
                 end do
-                call log_notice("[read_obs_mod]   " // trim(msg))
+                call log_notice_root("[read_obs_mod]   " // trim(msg))
              end do
           end if
        end if
