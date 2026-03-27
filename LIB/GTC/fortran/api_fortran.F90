@@ -7,13 +7,13 @@ module gtc
   interface
     ! ---- Grid lifecycle ----
 
-    type(c_ptr) function gtc_grid_create(fcomm, my_color, peer_color, &
+    type(c_ptr) function gtc_grid_create_c(fcomm, my_color, &
         xst, xed, yst, yed, zst, zed, wst, wed) bind(C, name="gtc_grid_create_f")
       import :: c_ptr, c_int
-      integer(c_int), value :: fcomm, my_color, peer_color
+      integer(c_int), value :: fcomm, my_color
       integer(c_int), value :: xst, xed, yst, yed
       integer(c_int), value :: zst, zed, wst, wed
-    end function gtc_grid_create
+    end function gtc_grid_create_c
 
     subroutine gtc_grid_destroy(grid) bind(C, name="gtc_grid_destroy")
       import :: c_ptr
@@ -68,14 +68,6 @@ module gtc
       integer(c_int), value :: style
     end subroutine gtc_trans_mstage_set_style
 
-    subroutine gtc_trans_mstage_set_peer_chain_c(transfer, chain, chain_len) &
-        bind(C, name="gtc_trans_mstage_set_peer_chain")
-      import :: c_ptr, c_int
-      type(c_ptr), value :: transfer
-      integer(c_int), intent(in) :: chain(*)
-      integer(c_int), value :: chain_len
-    end subroutine gtc_trans_mstage_set_peer_chain_c
-
     ! ---- Trans run (with layout string) ----
 
     subroutine gtc_trans_run_f32(transfer, data, layout) &
@@ -119,11 +111,15 @@ interface gtc_trans_run
   module procedure gtc_trans_run_i64_wrap
 end interface
 
-interface gtc_trans_mstage_set_peer_chain
-  module procedure gtc_trans_mstage_set_peer_chain_wrap
-end interface
-
 contains
+
+  ! legacy compat: keeps peer_color parameter for existing Fortran callers
+  function gtc_grid_create(fcomm, my_color, peer_color, xst, xed, yst, yed, zst, zed, wst, wed) result(ptr)
+    integer, intent(in) :: fcomm, my_color, peer_color
+    integer, intent(in) :: xst, xed, yst, yed, zst, zed, wst, wed
+    type(c_ptr) :: ptr
+    ptr = gtc_grid_create_c(fcomm, my_color, xst, xed, yst, yed, zst, zed, wst, wed)
+  end function gtc_grid_create
 
   function gtc_trans_create(grid, mode, sender_color, recv_color) result(ptr)
     type(c_ptr), intent(in) :: grid
@@ -132,12 +128,6 @@ contains
     type(c_ptr) :: ptr
     ptr = gtc_trans_create_c(grid, trim(mode)//c_null_char, sender_color, recv_color)
   end function gtc_trans_create
-
-  subroutine gtc_trans_mstage_set_peer_chain_wrap(transfer, chain)
-    type(c_ptr), intent(in) :: transfer
-    integer, intent(in) :: chain(:)
-    call gtc_trans_mstage_set_peer_chain_c(transfer, chain, size(chain))
-  end subroutine gtc_trans_mstage_set_peer_chain_wrap
 
   subroutine gtc_trans_run_f32_wrap(transfer, data, layout)
     type(c_ptr), intent(in) :: transfer

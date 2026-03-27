@@ -1,7 +1,4 @@
-#include "internal.h"
-#include "trans_naive.hpp"
-#include "trans_2stage.hpp"
-#include "trans_mstage.hpp"
+#include "trans.h"
 
 gtc_trans *gtc_trans_create(gtc_grid *grid, const char *mode,
                                   int sender_color, int recv_color) {

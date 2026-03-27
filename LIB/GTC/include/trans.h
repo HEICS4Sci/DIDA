@@ -1,165 +1,16 @@
 #pragma once
 #include "gtc.h"
-#include <mpi.h>
-#include <cstdlib>
-#include <cstring>
-#include <vector>
-
-#define MYS_DECL_LOCAL
-#define MYS_ENABLE_DEBUG_TIMEOUT
-// #define MYS_ENABLE_NUMA
-#include <mys.h>
+#include "util.h"
+#include "grid.h"
 
 #define GTC_MODE_NAIVE   1
 #define GTC_MODE_2STAGE  2
 #define GTC_MODE_MSTAGE  3
 
-struct gtc_peer;
-
-#define GTC_MSTAGE_MAX_STAGES    8
-#define GTC_MSTAGE_MAX_CHAIN_LEN (GTC_MSTAGE_MAX_STAGES + 1)
-struct gtc_mstage_desc {
-    static constexpr int SERIALIZED_SIZE = 2 + GTC_MSTAGE_MAX_CHAIN_LEN;
-
-    int payload_count;                      /* grid peer overlap 计算出的数据元素数量 */
-    int chain_len;                          /* chain 中 rank 的总数（含 src 和 dst） */
-    int chain[GTC_MSTAGE_MAX_CHAIN_LEN];   /* 完整路由路径 [src, hop1, ..., hopN, dst] */
-    gtc_peer *peer;                         /* 对应的 grid peer；
-                                               仅 sender 的 sm->setup_descs 有意义，其余为 nullptr */
-
-    int hop(int i) const { return (i >= 0 && i < chain_len) ? chain[i] : -1; }
-
-    void serialize(int *buf) const {
-        buf[0] = payload_count;
-        buf[1] = chain_len;
-        memcpy(&buf[2], chain, GTC_MSTAGE_MAX_CHAIN_LEN * sizeof(int));
-    }
-
-    static gtc_mstage_desc deserialize(const int *buf) {
-        gtc_mstage_desc d;
-        d.payload_count = buf[0];
-        d.chain_len = buf[1];
-        memcpy(d.chain, &buf[2], GTC_MSTAGE_MAX_CHAIN_LEN * sizeof(int));
-        d.peer = nullptr;
-        return d;
-    }
-};
-
-#define GTC_2STAGE_DESC_SIZE 4
-#define DESC_PAYLOAD(d, i)   ((d)[(i) * GTC_2STAGE_DESC_SIZE + 0])
-#define DESC_SRC(d, i)       ((d)[(i) * GTC_2STAGE_DESC_SIZE + 1])
-#define DESC_FWD(d, i)       ((d)[(i) * GTC_2STAGE_DESC_SIZE + 2])
-#define DESC_DST(d, i)       ((d)[(i) * GTC_2STAGE_DESC_SIZE + 3])
-
-struct gtc_peer {
-    int peer_rank;
-    int peer_color;
-    int overlap_xst, overlap_xed;
-    int overlap_yst, overlap_yed;
-    int overlap_zst, overlap_zed;
-    int overlap_wst, overlap_wed;
-    int payload_count;
-};
-
-struct gtc_grid {
-    MPI_Comm comm;
-    int my_color, my_rank;
-    int world_size;
-    int *all_colors;      /* all_colors[i] = color of rank i */
-    int xst, xed, yst, yed;
-    int zst, zed, wst, wed;
-    int nx, ny, nz, nw;
-    int peer_color;
-    int num_peers;
-    gtc_peer *peers;
-};
-
-struct gtc_trans_naive {
-};
-
-struct gtc_comm_desc {
-    int payload_count;
-    int src_rank;
-    int dst_rank;
-    int forwarder_rank;
-};
-
-struct gtc_trans_2stage {
-    int style;
-    int num_comm_descs;
-    gtc_comm_desc *comm_descs;
-
-    /* Forwarder info (Phase 1-2) */
-    int my_n_fwd_recv;
-    int *fwd_recv_descs;      /* flat [my_n_fwd_recv * DESC_SIZE]: payload,src,fwd,dst */
-    int *fwd_buf_offsets;     /* [my_n_fwd_recv] */
-    int fwd_buf_total_size;
-    int n_unique_dst;
-    int *seg_to_agg;          /* [my_n_fwd_recv] */
-    int *agg_dst;             /* [n_unique_dst] */
-    int *agg_count;           /* [n_unique_dst] */
-    int *agg_offset;          /* [n_unique_dst] */
-
-    /* Receiver info (Phase 3) */
-    int n_stage2_recv;
-    int *stage2_recv_descs;   /* flat [n_stage2_recv * DESC_SIZE] */
-    int *recv_offsets;        /* [n_stage2_recv] */
-    int recv_total_size;
-    int n_fwd_for_recv;
-    int *recv_fwd_ranks;      /* [n_fwd_for_recv] */
-    int *recv_fwd_counts;     /* [n_fwd_for_recv] */
-    int *recv_fwd_offsets;    /* [n_fwd_for_recv] */
-
-    /* Sender info */
-    int *send_offsets;        /* [num_peers] */
-    int total_send_size;
-};
-
-/* ---- mstage structures ---- */
-
-struct gtc_mstage_action {
-    int peer_rank;       /* communication partner */
-    int payload_count;   /* element count */
-    int is_pack;         /* 1 = pack from data (source at stage 0) */
-    int is_unpack;       /* 1 = unpack to data (destination at final stage) */
-    gtc_peer *peer;      /* grid peer for pack/unpack, nullptr for intermediate forwarding */
-    int fwd_buf_idx;     /* index into fwd_bufs for intermediate forwarding, -1 otherwise */
-    int src_rank;        /* original source rank of the chain */
-    int dst_rank;        /* final destination rank of the chain */
-};
-
-struct gtc_mstage_stage_info {
-    std::vector<gtc_mstage_action> sends;
-    std::vector<int> send_buf_offsets;
-    int total_send_size;
-
-    std::vector<gtc_mstage_action> recvs;
-    std::vector<int> recv_buf_offsets;
-    int total_recv_size;
-};
-
-struct gtc_trans_mstage {
-    int style;  /* -1 = unset, >=0 = auto-chain style (0=direct, future: 1=2stage, ...) */
-
-    /* set_peer_chain storage (sender only) */
-    std::vector<gtc_mstage_desc> setup_descs;
-
-    /* computed during setup */
-    int num_stages;
-    std::vector<gtc_mstage_stage_info> stages;
-
-    /* descriptors received by intermediates / receiver during setup, grouped by stage */
-    std::vector<std::vector<gtc_mstage_desc>> intermediate_descs;
-
-    /* pre-allocated buffers (setup-time allocation, reused across runs) */
-    std::vector<void *> send_bufs;  /* [num_stages] */
-    std::vector<void *> recv_bufs;  /* [num_stages] */
-    std::vector<void *> fwd_bufs;   /* per intermediate chain passing through this rank */
-    std::vector<int>    fwd_sizes;  /* payload_count for each fwd_buf entry */
-
-    /* pre-allocated MPI request buffer (sized to max sends+recvs across stages) */
-    std::vector<MPI_Request> reqs_buf;
-};
+struct gtc_trans;
+struct gtc_trans_naive;
+struct gtc_trans_2stage;
+struct gtc_trans_mstage;
 
 struct gtc_trans {
     int mode;
@@ -171,6 +22,44 @@ struct gtc_trans {
     gtc_trans_2stage *s2;
     gtc_trans_mstage *sm;
 };
+
+gtc_trans *gtc_trans_create(gtc_grid *grid, const char *mode, int sender_color, int recv_color);
+void gtc_trans_setup(gtc_trans *t);
+void gtc_trans_destroy(gtc_trans *transfer);
+template <typename T> void gtc_trans_run(gtc_trans *t, T *d, const char *layout);
+
+/*--------------------------------*/
+/* ---- naive ---- */
+/*--------------------------------*/
+
+gtc_trans_naive* gtc_trans_naive_create();
+void gtc_trans_naive_destroy(gtc_trans_naive* s1);
+void gtc_trans_naive_setup(gtc_trans* t);
+template<typename T> void gtc_trans_naive_run(gtc_trans* t, MPI_Comm comm, T* data, const int strides[4]);
+
+/*--------------------------------*/
+/* ---- 2stage ---- */
+/*--------------------------------*/
+
+gtc_trans_2stage* gtc_trans_2stage_create();
+void gtc_trans_2stage_destroy(gtc_trans_2stage* s2);
+void gtc_trans_2stage_setup(gtc_trans* t);
+template<typename T> void gtc_trans_2stage_run(gtc_trans* t, MPI_Comm comm, T* data, const int strides[4]);
+
+/*--------------------------------*/
+/* ---- mstage ---- */
+/*--------------------------------*/
+
+gtc_trans_mstage* gtc_trans_mstage_create();
+void gtc_trans_mstage_destroy(gtc_trans_mstage* sm);
+void gtc_trans_mstage_set_style(gtc_trans* t, int style);
+void gtc_trans_mstage_setup(gtc_trans* t);
+template<typename T> void gtc_trans_mstage_run(gtc_trans* t, MPI_Comm comm, T* data, const int strides[4]);
+
+
+/*--------------------------------*/
+/* ---- other ---- */
+/*--------------------------------*/
 
 static inline int gtc_parse_mode(const char *mode) {
     if (strcmp(mode, "naive")  == 0) return GTC_MODE_NAIVE;
@@ -238,14 +127,14 @@ struct pack_dim_info {
 };
 
 static inline void compute_pack_dims(
-    const int strides[4], const gtc_peer *p,
+    const int strides[4], const gtc_grid_overlap *p,
     int my_xst, int my_yst, int my_zst, int my_wst,
     pack_dim_info dims[4], int order[4])
 {
-    dims[0] = { p->overlap_xed - p->overlap_xst + 1, strides[0], p->overlap_xst - my_xst, 0 };
-    dims[1] = { p->overlap_yed - p->overlap_yst + 1, strides[1], p->overlap_yst - my_yst, 0 };
-    dims[2] = { p->overlap_zed - p->overlap_zst + 1, strides[2], p->overlap_zst - my_zst, 0 };
-    dims[3] = { p->overlap_wed - p->overlap_wst + 1, strides[3], p->overlap_wst - my_wst, 0 };
+    dims[0] = { p->xed - p->xst + 1, strides[0], p->xst - my_xst, 0 };
+    dims[1] = { p->yed - p->yst + 1, strides[1], p->yst - my_yst, 0 };
+    dims[2] = { p->zed - p->zst + 1, strides[2], p->zst - my_zst, 0 };
+    dims[3] = { p->wed - p->wst + 1, strides[3], p->wst - my_wst, 0 };
     /* Canonical buffer layout: x(dim0) varies fastest, then y, z, w outermost.
        Both sender and receiver compute identical overlap counts for the same
        peer pair, so buf_strides are guaranteed to match even when their local
@@ -270,7 +159,7 @@ template <typename T>
 static void pack_overlap(const T *data,
                          int my_xst, int my_yst, int my_zst, int my_wst,
                          const int strides[4],
-                         const gtc_peer *p, T *buf) {
+                         const gtc_grid_overlap *p, T *buf) {
     pack_dim_info dims[4];
     int order[4];
     compute_pack_dims(strides, p, my_xst, my_yst, my_zst, my_wst, dims, order);
@@ -305,7 +194,7 @@ template <typename T>
 static void unpack_overlap(const T *buf, T *data,
                            int my_xst, int my_yst, int my_zst, int my_wst,
                            const int strides[4],
-                           const gtc_peer *p) {
+                           const gtc_grid_overlap *p) {
     pack_dim_info dims[4];
     int order[4];
     compute_pack_dims(strides, p, my_xst, my_yst, my_zst, my_wst, dims, order);

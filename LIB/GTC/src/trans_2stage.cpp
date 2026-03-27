@@ -1,8 +1,48 @@
-#include "internal.h"
-#include <cassert>
-#include <algorithm>
-#include <vector>
-#include <cmath>
+#include "trans.h"
+
+#define GTC_2STAGE_DESC_SIZE 4
+#define DESC_PAYLOAD(d, i)   ((d)[(i) * GTC_2STAGE_DESC_SIZE + 0])
+#define DESC_SRC(d, i)       ((d)[(i) * GTC_2STAGE_DESC_SIZE + 1])
+#define DESC_FWD(d, i)       ((d)[(i) * GTC_2STAGE_DESC_SIZE + 2])
+#define DESC_DST(d, i)       ((d)[(i) * GTC_2STAGE_DESC_SIZE + 3])
+
+struct gtc_comm_desc {
+    int payload_count;
+    int src_rank;
+    int dst_rank;
+    int forwarder_rank;
+};
+
+struct gtc_trans_2stage {
+    int style;
+    int num_comm_descs;
+    gtc_comm_desc *comm_descs;
+
+    /* Forwarder info (Phase 1-2) */
+    int my_n_fwd_recv;
+    int *fwd_recv_descs;      /* flat [my_n_fwd_recv * DESC_SIZE]: payload,src,fwd,dst */
+    int *fwd_buf_offsets;     /* [my_n_fwd_recv] */
+    int fwd_buf_total_size;
+    int n_unique_dst;
+    int *seg_to_agg;          /* [my_n_fwd_recv] */
+    int *agg_dst;             /* [n_unique_dst] */
+    int *agg_count;           /* [n_unique_dst] */
+    int *agg_offset;          /* [n_unique_dst] */
+
+    /* Receiver info (Phase 3) */
+    int n_stage2_recv;
+    int *stage2_recv_descs;   /* flat [n_stage2_recv * DESC_SIZE] */
+    int *recv_offsets;        /* [n_stage2_recv] */
+    int recv_total_size;
+    int n_fwd_for_recv;
+    int *recv_fwd_ranks;      /* [n_fwd_for_recv] */
+    int *recv_fwd_counts;     /* [n_fwd_for_recv] */
+    int *recv_fwd_offsets;    /* [n_fwd_for_recv] */
+
+    /* Sender info */
+    int *send_offsets;        /* [num_overlaps] */
+    int total_send_size;
+};
 
 using std::swap;
 using std::sort;
@@ -26,7 +66,7 @@ void gtc_trans_2stage_setup(gtc_trans *t) {
     MPI_Comm_size(comm, &world_size);
     bool is_sender   = (t->grid->my_color == t->sender_color);
     bool is_receiver = (t->grid->my_color == t->recv_color);
-    int num_peers = t->grid->num_peers;
+    int num_ovlps = t->grid->num_overlaps;
     gtc_trans_2stage *s2 = t->s2;
 
     if (s2->style == 1)
@@ -39,7 +79,7 @@ void gtc_trans_2stage_setup(gtc_trans *t) {
     /* ============================================================ */
     int *n_desc_per_fwd = (int *)calloc(world_size, sizeof(int));
     if (is_sender) {
-        for (int i = 0; i < num_peers; i++)
+        for (int i = 0; i < num_ovlps; i++)
             n_desc_per_fwd[s2->comm_descs[i].forwarder_rank]++;
     }
     MPI_Allreduce(MPI_IN_PLACE, n_desc_per_fwd, world_size, MPI_INT, MPI_SUM, comm);
@@ -47,10 +87,10 @@ void gtc_trans_2stage_setup(gtc_trans *t) {
 
     MPI_Request *s1_reqs = nullptr;
     int *s1_buf = nullptr;
-    if (is_sender && num_peers > 0) {
-        s1_buf  = (int *)malloc(num_peers * GTC_2STAGE_DESC_SIZE * sizeof(int));
-        s1_reqs = (MPI_Request *)malloc(num_peers * sizeof(MPI_Request));
-        for (int i = 0; i < num_peers; i++) {
+    if (is_sender && num_ovlps > 0) {
+        s1_buf  = (int *)malloc(num_ovlps * GTC_2STAGE_DESC_SIZE * sizeof(int));
+        s1_reqs = (MPI_Request *)malloc(num_ovlps * sizeof(MPI_Request));
+        for (int i = 0; i < num_ovlps; i++) {
             DESC_PAYLOAD(s1_buf, i) = s2->comm_descs[i].payload_count;
             DESC_SRC(s1_buf, i)     = world_rank;
             DESC_FWD(s1_buf, i)     = s2->comm_descs[i].forwarder_rank;
@@ -97,8 +137,8 @@ void gtc_trans_2stage_setup(gtc_trans *t) {
         }
     }
 
-    if (is_sender && num_peers > 0) {
-        MPI_Waitall(num_peers, s1_reqs, MPI_STATUSES_IGNORE);
+    if (is_sender && num_ovlps > 0) {
+        MPI_Waitall(num_ovlps, s1_reqs, MPI_STATUSES_IGNORE);
         free(s1_reqs);
         free(s1_buf);
     }
@@ -225,10 +265,10 @@ void gtc_trans_2stage_setup(gtc_trans *t) {
         }
     }
 
-    if (is_sender && num_peers > 0) {
-        s2->send_offsets = (int *)malloc(num_peers * sizeof(int));
+    if (is_sender && num_ovlps > 0) {
+        s2->send_offsets = (int *)malloc(num_ovlps * sizeof(int));
         s2->total_send_size = 0;
-        for (int i = 0; i < num_peers; i++) {
+        for (int i = 0; i < num_ovlps; i++) {
             s2->send_offsets[i] = s2->total_send_size;
             s2->total_send_size += s2->comm_descs[i].payload_count;
         }
@@ -267,7 +307,7 @@ void gtc_trans_2stage_run(gtc_trans *transfer,
                           const int strides[4]) {
     gtc_grid *g = transfer->grid;
     gtc_trans_2stage *s2 = transfer->s2;
-    int n = g->num_peers;
+    int n = g->num_overlaps;
     bool is_sender = (g->my_color == transfer->sender_color);
     int world_rank;
     MPI_Comm_rank(comm, &world_rank);
@@ -284,7 +324,7 @@ void gtc_trans_2stage_run(gtc_trans *transfer,
             pack_overlap<T>(data,
                             g->xst, g->yst, g->zst, g->wst,
                             strides,
-                            &g->peers[i],
+                            &g->overlaps[i],
                             &send_buf[s2->send_offsets[i]]);
         }
         for (int i = 0; i < n; i++) {
@@ -383,7 +423,7 @@ void gtc_trans_2stage_run(gtc_trans *transfer,
                     &recv_agg_buf[s2->recv_offsets[i]], data,
                     g->xst, g->yst, g->zst, g->wst,
                     strides,
-                    &g->peers[peer_idx]);
+                    &g->overlaps[peer_idx]);
             }
         }
         free(recv_agg_buf);
@@ -395,32 +435,37 @@ void gtc_trans_2stage_run(gtc_trans *transfer,
     // }
 }
 
+template void gtc_trans_2stage_run<float>(gtc_trans*, MPI_Comm, float*, const int[4]);
+template void gtc_trans_2stage_run<double>(gtc_trans*, MPI_Comm, double*, const int[4]);
+template void gtc_trans_2stage_run<int32_t>(gtc_trans*, MPI_Comm, int32_t*, const int[4]);
+template void gtc_trans_2stage_run<int64_t>(gtc_trans*, MPI_Comm, int64_t*, const int[4]);
+
 /* ------------------------------------------------------------------ */
 /*  Path calculation                                                   */
 /* ------------------------------------------------------------------ */
 
 static void calc_path_style1(gtc_trans_2stage *s2, gtc_grid *grid,
                              int sender_color, int recv_color, MPI_Comm comm) {
-    int num_peers = grid->num_peers;
+    int num_ovlps = grid->num_overlaps;
     bool is_sender   = (grid->my_color == sender_color);
     bool is_receiver = (grid->my_color == recv_color);
 
-    s2->num_comm_descs = num_peers;
-    s2->comm_descs = (gtc_comm_desc *)malloc(num_peers * sizeof(gtc_comm_desc));
-    for (int i = 0; i < num_peers; i++) {
-        const gtc_peer *p = &grid->peers[i];
-        s2->comm_descs[i].payload_count = p->payload_count;
+    s2->num_comm_descs = num_ovlps;
+    s2->comm_descs = (gtc_comm_desc *)malloc(num_ovlps * sizeof(gtc_comm_desc));
+    for (int i = 0; i < num_ovlps; i++) {
+        const gtc_grid_overlap *p = &grid->overlaps[i];
+        s2->comm_descs[i].payload_count = p->count;
         if (is_sender) {
             s2->comm_descs[i].src_rank = grid->my_rank;
-            s2->comm_descs[i].dst_rank = p->peer_rank;
+            s2->comm_descs[i].dst_rank = p->rank;
         } else {
-            s2->comm_descs[i].src_rank = p->peer_rank;
+            s2->comm_descs[i].src_rank = p->rank;
             s2->comm_descs[i].dst_rank = grid->my_rank;
         }
         s2->comm_descs[i].forwarder_rank = -1;
     }
 
-    if (num_peers <= 0) return;
+    if (num_ovlps <= 0) return;
 
     int world_rank, world_size;
     MPI_Comm_rank(comm, &world_rank);
@@ -457,7 +502,7 @@ static void calc_path_style1(gtc_trans_2stage *s2, gtc_grid *grid,
         for (int i = 0; i < sender_size; i++)
             if (sender_ranks[i] == world_rank) { my_idx_1 = i + 1; break; }
 
-        for (int i = 0; i < num_peers; i++) {
+        for (int i = 0; i < num_ovlps; i++) {
             int recv_idx_1 = -1;
             for (int j = 0; j < recv_size; j++)
                 if (recv_ranks[j] == s2->comm_descs[i].dst_rank) { recv_idx_1 = j + 1; break; }
@@ -468,7 +513,7 @@ static void calc_path_style1(gtc_trans_2stage *s2, gtc_grid *grid,
         for (int j = 0; j < recv_size; j++)
             if (recv_ranks[j] == world_rank) { my_recv_idx_1 = j + 1; break; }
 
-        for (int i = 0; i < num_peers; i++) {
+        for (int i = 0; i < num_ovlps; i++) {
             int sender_idx_1 = -1;
             for (int j = 0; j < sender_size; j++)
                 if (sender_ranks[j] == s2->comm_descs[i].src_rank) { sender_idx_1 = j + 1; break; }
@@ -483,26 +528,26 @@ static void calc_path_style1(gtc_trans_2stage *s2, gtc_grid *grid,
 
 static void calc_path_style2(gtc_trans_2stage *s2, gtc_grid *grid,
                       int sender_color, int recv_color, MPI_Comm comm) {
-    int num_peers = grid->num_peers;
+    int num_ovlps = grid->num_overlaps;
     bool is_sender   = (grid->my_color == sender_color);
     bool is_receiver = (grid->my_color == recv_color);
 
-    s2->num_comm_descs = num_peers;
-    s2->comm_descs = (gtc_comm_desc *)calloc(num_peers, sizeof(gtc_comm_desc));
-    for (int i = 0; i < num_peers; i++) {
-        const gtc_peer *p = &grid->peers[i];
-        s2->comm_descs[i].payload_count = p->payload_count;
+    s2->num_comm_descs = num_ovlps;
+    s2->comm_descs = (gtc_comm_desc *)calloc(num_ovlps, sizeof(gtc_comm_desc));
+    for (int i = 0; i < num_ovlps; i++) {
+        const gtc_grid_overlap *p = &grid->overlaps[i];
+        s2->comm_descs[i].payload_count = p->count;
         if (is_sender) {
             s2->comm_descs[i].src_rank = grid->my_rank;
-            s2->comm_descs[i].dst_rank = p->peer_rank;
+            s2->comm_descs[i].dst_rank = p->rank;
         } else {
-            s2->comm_descs[i].src_rank = p->peer_rank;
+            s2->comm_descs[i].src_rank = p->rank;
             s2->comm_descs[i].dst_rank = grid->my_rank;
         }
         s2->comm_descs[i].forwarder_rank = -1;
     }
 
-    if (num_peers <= 0) return;
+    if (num_ovlps <= 0) return;
 
     int world_rank, world_size;
     MPI_Comm_rank(comm, &world_rank);
@@ -535,7 +580,7 @@ static void calc_path_style2(gtc_trans_2stage *s2, gtc_grid *grid,
             if (senders[i] == world_rank) { my_sidx = i; break; }
         int my_sg = my_sidx / sgrp_size;
 
-        for (int i = 0; i < num_peers; i++) {
+        for (int i = 0; i < num_ovlps; i++) {
             int ridx = -1;
             for (int j = 0; j < R; j++)
                 if (recvers[j] == s2->comm_descs[i].dst_rank) { ridx = j; break; }
@@ -550,7 +595,7 @@ static void calc_path_style2(gtc_trans_2stage *s2, gtc_grid *grid,
             if (recvers[j] == world_rank) { my_ridx = j; break; }
         int my_rg = my_ridx / rgrp_size;
 
-        for (int i = 0; i < num_peers; i++) {
+        for (int i = 0; i < num_ovlps; i++) {
             int sidx = -1;
             for (int j = 0; j < S; j++)
                 if (senders[j] == s2->comm_descs[i].src_rank) { sidx = j; break; }

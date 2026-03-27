@@ -1,4 +1,7 @@
-#include "internal.h"
+#include "trans.h"
+
+struct gtc_trans_naive {
+};
 
 gtc_trans_naive *gtc_trans_naive_create() {
     return (gtc_trans_naive *)calloc(1, sizeof(gtc_trans_naive));
@@ -18,13 +21,13 @@ void gtc_trans_naive_run(gtc_trans *transfer,
                          MPI_Comm comm, T *data,
                          const int strides[4]) {
     gtc_grid *g = transfer->grid;
-    int n = g->num_peers;
+    int n = g->num_overlaps;
     bool is_sender = (g->my_color == transfer->sender_color);
 
     int send_count = 0, recv_count = 0;
     int total_send = 0, total_recv = 0;
     for (int i = 0; i < n; i++) {
-        int pc = g->peers[i].payload_count;
+        int pc = g->overlaps[i].count;
         if (is_sender)
             { send_count++; total_send += pc; }
         else
@@ -49,13 +52,13 @@ void gtc_trans_naive_run(gtc_trans *transfer,
             pack_overlap<T>(data,
                             g->xst, g->yst, g->zst, g->wst,
                             strides,
-                            &g->peers[i], &send_buf[off]);
-            off += g->peers[i].payload_count;
+                            &g->overlaps[i], &send_buf[off]);
+            off += g->overlaps[i].count;
         }
         for (int i = 0; i < n; i++) {
-            int pc = g->peers[i].payload_count;
+            int pc = g->overlaps[i].count;
             MPI_Isend(&send_buf[send_off[i]], pc * sizeof(T), MPI_BYTE,
-                      g->peers[i].peer_rank, 8203, comm,
+                      g->overlaps[i].rank, 8203, comm,
                       &send_reqs[si++]);
         }
     }
@@ -67,12 +70,12 @@ void gtc_trans_naive_run(gtc_trans *transfer,
         int off = 0, ri = 0;
         for (int i = 0; i < n; i++) {
             recv_off[i] = off;
-            off += g->peers[i].payload_count;
+            off += g->overlaps[i].count;
         }
         for (int i = 0; i < n; i++) {
-            int pc = g->peers[i].payload_count;
+            int pc = g->overlaps[i].count;
             MPI_Irecv(&recv_buf[recv_off[i]], pc * sizeof(T), MPI_BYTE,
-                      g->peers[i].peer_rank, 8203, comm,
+                      g->overlaps[i].rank, 8203, comm,
                       &recv_reqs[ri++]);
         }
     }
@@ -83,7 +86,7 @@ void gtc_trans_naive_run(gtc_trans *transfer,
             unpack_overlap<T>(&recv_buf[recv_off[i]], data,
                               g->xst, g->yst, g->zst, g->wst,
                               strides,
-                              &g->peers[i]);
+                              &g->overlaps[i]);
         }
         free(recv_buf);
         free(recv_off);
@@ -97,3 +100,8 @@ void gtc_trans_naive_run(gtc_trans *transfer,
         free(send_reqs);
     }
 }
+
+template void gtc_trans_naive_run<float>(gtc_trans*, MPI_Comm, float*, const int[4]);
+template void gtc_trans_naive_run<double>(gtc_trans*, MPI_Comm, double*, const int[4]);
+template void gtc_trans_naive_run<int32_t>(gtc_trans*, MPI_Comm, int32_t*, const int[4]);
+template void gtc_trans_naive_run<int64_t>(gtc_trans*, MPI_Comm, int64_t*, const int[4]);

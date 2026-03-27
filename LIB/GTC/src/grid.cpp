@@ -1,10 +1,10 @@
-#include "internal.h"
+#include "grid.h"
 #include <algorithm>
 
 using std::max;
 using std::min;
 
-gtc_grid *gtc_grid_create(MPI_Comm comm, int my_color, int peer_color,
+gtc_grid *gtc_grid_create(MPI_Comm comm, int my_color,
                           int xst, int xed, int yst, int yed,
                           int zst, int zed, int wst, int wed) {
     int world_rank, world_size;
@@ -27,7 +27,6 @@ gtc_grid *gtc_grid_create(MPI_Comm comm, int my_color, int peer_color,
     grid->ny        = yed - yst + 1;
     grid->nz        = zed - zst + 1;
     grid->nw        = wed - wst + 1;
-    grid->peer_color = peer_color;
 
     const int GATHER_SIZE = 9;
     int my_data[GATHER_SIZE] = { my_color, xst, xed, yst, yed, zst, zed, wst, wed };
@@ -39,7 +38,7 @@ gtc_grid *gtc_grid_create(MPI_Comm comm, int my_color, int peer_color,
     for (int i = 0; i < world_size; i++) {
         int base = i * GATHER_SIZE;
         int p_color = all_data[base + 0];
-        if (p_color != peer_color) continue;
+        if (p_color == my_color) continue;
         int p_xst = all_data[base + 1];
         int p_xed = all_data[base + 2];
         int p_yst = all_data[base + 3];
@@ -55,14 +54,14 @@ gtc_grid *gtc_grid_create(MPI_Comm comm, int my_color, int peer_color,
             cnt++;
         }
     }
-    grid->num_peers = cnt;
+    grid->num_overlaps = cnt;
 
-    grid->peers = (gtc_peer *)malloc(cnt * sizeof(gtc_peer));
+    grid->overlaps = (gtc_grid_overlap *)malloc(cnt * sizeof(gtc_grid_overlap));
     cnt = 0;
     for (int i = 0; i < world_size; i++) {
         int base = i * GATHER_SIZE;
         int p_color = all_data[base + 0];
-        if (p_color != peer_color) continue;
+        if (p_color == my_color) continue;
         int p_xst = all_data[base + 1];
         int p_xed = all_data[base + 2];
         int p_yst = all_data[base + 3];
@@ -75,21 +74,21 @@ gtc_grid *gtc_grid_create(MPI_Comm comm, int my_color, int peer_color,
             yst <= p_yed && yed >= p_yst &&
             zst <= p_zed && zed >= p_zst &&
             wst <= p_wed && wed >= p_wst) {
-            gtc_peer *p = &grid->peers[cnt];
-            p->peer_rank    = i;
-            p->peer_color   = p_color;
-            p->overlap_xst  = max(xst, p_xst);
-            p->overlap_xed  = min(xed, p_xed);
-            p->overlap_yst  = max(yst, p_yst);
-            p->overlap_yed  = min(yed, p_yed);
-            p->overlap_zst  = max(zst, p_zst);
-            p->overlap_zed  = min(zed, p_zed);
-            p->overlap_wst  = max(wst, p_wst);
-            p->overlap_wed  = min(wed, p_wed);
-            p->payload_count = (p->overlap_xed - p->overlap_xst + 1)
-                             * (p->overlap_yed - p->overlap_yst + 1)
-                             * (p->overlap_zed - p->overlap_zst + 1)
-                             * (p->overlap_wed - p->overlap_wst + 1);
+            gtc_grid_overlap *p = &grid->overlaps[cnt];
+            p->rank   = i;
+            p->color  = p_color;
+            p->xst    = max(xst, p_xst);
+            p->xed    = min(xed, p_xed);
+            p->yst    = max(yst, p_yst);
+            p->yed    = min(yed, p_yed);
+            p->zst    = max(zst, p_zst);
+            p->zed    = min(zed, p_zed);
+            p->wst    = max(wst, p_wst);
+            p->wed    = min(wed, p_wed);
+            p->count  = (p->xed - p->xst + 1)
+                      * (p->yed - p->yst + 1)
+                      * (p->zed - p->zst + 1)
+                      * (p->wed - p->wst + 1);
             cnt++;
         }
     }
@@ -103,26 +102,26 @@ gtc_grid *gtc_grid_create(MPI_Comm comm, int my_color, int peer_color,
     return grid;
 }
 
-gtc_grid *gtc_grid_create_f(int fcomm, int my_color, int peer_color,
+gtc_grid *gtc_grid_create_f(int fcomm, int my_color,
                           int xst, int xed, int yst, int yed,
                           int zst, int zed, int wst, int wed) {
     MPI_Comm comm = MPI_Comm_f2c(fcomm);
-    return gtc_grid_create(comm, my_color, peer_color,
+    return gtc_grid_create(comm, my_color,
                            xst, xed, yst, yed,
                            zst, zed, wst, wed);
 }
 
-int gtc_grid_num_peers(gtc_grid *grid) {
-    return grid->num_peers;
+int gtc_grid_num_overlaps(gtc_grid *grid) {
+    return grid->num_overlaps;
 }
 
-int gtc_grid_peer_rank(gtc_grid *grid, int peer_idx) {
-    return grid->peers[peer_idx].peer_rank;
+int gtc_grid_overlap_rank(gtc_grid *grid, int idx) {
+    return grid->overlaps[idx].rank;
 }
 
 void gtc_grid_destroy(gtc_grid *grid) {
     if (!grid) return;
     free(grid->all_colors);
-    free(grid->peers);
+    free(grid->overlaps);
     free(grid);
 }
