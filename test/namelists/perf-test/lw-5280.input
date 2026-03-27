@@ -59,9 +59,9 @@
     DIDA_verbose = .false.
     DIDA_gbar_enabled = .true.
     da_lbar_enabled = .true.
-    decouple_enabled = .true.
+    decouple_enabled = .false.
     comm_middleware = 'gtc' ! gtc,gt,mct
-    da_skip_obs_num_comm = .true.
+    da_skip_obs_num_comm = .false.
     vert_coord_template = 'wrf_l32'
     vert_coord_scheme = 'hybrid'
 /
