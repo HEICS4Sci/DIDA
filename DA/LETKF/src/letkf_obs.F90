@@ -304,9 +304,12 @@ subroutine comm_obs_data(ntimes)
    integer, allocatable, dimension(:) :: request
    integer, allocatable, dimension(:, :) :: status
    integer :: lats_n, late_n, lons_n, lone_n
-   integer :: n_neigh_dbg
-   integer, allocatable :: neigh_sort(:)
-   integer :: ns, ns2, itmp
+   integer :: n_neigh_dbg, n_comm_neigh_dbg
+   integer, allocatable :: neigh_sort(:), comm_neigh_sort(:), comm_neigh_obs_cnt(:)
+   integer :: ns, ns2, itmp, show_n, obs_cnt_sum
+   logical :: has_obs_neigh
+   character(len=12000) :: line_buf
+   character(len=32) :: id_buf
 
    if (vert_dist .gt. 0) then
       ! 2(send/recv) * 6(lat + lon + pro_yb + dis_yo + obs_rinv + ph) * obs_type_num
@@ -352,37 +355,6 @@ subroutine comm_obs_data(ntimes)
                end do
             end do
          end do
-         n_neigh_dbg = 0
-         do i = -north_n, south_n
-            do j = -obs_lc(i)%west_n, obs_lc(i)%east_n
-               if (i == 0 .and. j == 0) cycle
-               n_neigh_dbg = n_neigh_dbg + 1
-            end do
-         end do
-         allocate (neigh_sort(n_neigh_dbg))
-         ns = 0
-         do i = -north_n, south_n
-            do j = -obs_lc(i)%west_n, obs_lc(i)%east_n
-               if (i == 0 .and. j == 0) cycle
-               ns = ns + 1
-               neigh_sort(ns) = obs_lc(i)%nid(j)
-            end do
-         end do
-         do ns = 1, n_neigh_dbg - 1
-            do ns2 = ns + 1, n_neigh_dbg
-               if (neigh_sort(ns2) < neigh_sort(ns)) then
-                  itmp = neigh_sort(ns)
-                  neigh_sort(ns) = neigh_sort(ns2)
-                  neigh_sort(ns2) = itmp
-               end if
-            end do
-         end do
-         write (*, '(a,i0,a,i0,a)', advance='no') '[LETKF rank', letkf_rk, '] 局地化半径内邻居数=', n_neigh_dbg, ' 邻居号'
-         do ns = 1, n_neigh_dbg
-            write (*, '(1x,i0)', advance='no') neigh_sort(ns)
-         end do
-         write (*, '(a)') ''
-         deallocate (neigh_sort)
          regular_neighbor_obs_num_filled = .true.
       end if
    else
@@ -420,6 +392,87 @@ subroutine comm_obs_data(ntimes)
       end do
 
       call mpi_waitall(requests, request(1:requests), status(:, 1:requests), ierr)
+   end if
+
+   if (ntimes == 0) then
+      n_neigh_dbg = 0
+      do i = -north_n, south_n
+         do j = -obs_lc(i)%west_n, obs_lc(i)%east_n
+            if (i == 0 .and. j == 0) cycle
+            n_neigh_dbg = n_neigh_dbg + 1
+         end do
+      end do
+
+      allocate (neigh_sort(n_neigh_dbg))
+      allocate (comm_neigh_sort(n_neigh_dbg))
+      allocate (comm_neigh_obs_cnt(n_neigh_dbg))
+      ns = 0
+      n_comm_neigh_dbg = 0
+      do i = -north_n, south_n
+         do j = -obs_lc(i)%west_n, obs_lc(i)%east_n
+            if (i == 0 .and. j == 0) cycle
+            ns = ns + 1
+            neigh_sort(ns) = obs_lc(i)%nid(j)
+            has_obs_neigh = .false.
+            obs_cnt_sum = 0
+            do k = 1, obs_type_num
+               obs_cnt_sum = obs_cnt_sum + obs_lc(i)%obs_data(k, j)%obs_num
+               if (obs_lc(i)%obs_data(k, j)%obs_num > 0) then
+                  has_obs_neigh = .true.
+                  exit
+               end if
+            end do
+            if (has_obs_neigh) then
+               n_comm_neigh_dbg = n_comm_neigh_dbg + 1
+               comm_neigh_sort(n_comm_neigh_dbg) = obs_lc(i)%nid(j)
+               comm_neigh_obs_cnt(n_comm_neigh_dbg) = obs_cnt_sum
+            end if
+         end do
+      end do
+
+      do ns = 1, n_neigh_dbg - 1
+         do ns2 = ns + 1, n_neigh_dbg
+            if (neigh_sort(ns2) < neigh_sort(ns)) then
+               itmp = neigh_sort(ns)
+               neigh_sort(ns) = neigh_sort(ns2)
+               neigh_sort(ns2) = itmp
+            end if
+         end do
+      end do
+      do ns = 1, n_comm_neigh_dbg - 1
+         do ns2 = ns + 1, n_comm_neigh_dbg
+            if (comm_neigh_sort(ns2) < comm_neigh_sort(ns)) then
+               itmp = comm_neigh_sort(ns)
+               comm_neigh_sort(ns) = comm_neigh_sort(ns2)
+               comm_neigh_sort(ns2) = itmp
+               itmp = comm_neigh_obs_cnt(ns)
+               comm_neigh_obs_cnt(ns) = comm_neigh_obs_cnt(ns2)
+               comm_neigh_obs_cnt(ns2) = itmp
+            end if
+         end do
+      end do
+
+      write (line_buf, '(a,i0,a,i0,a)') '[LETKF rank', letkf_rk, '] 局地化半径内邻居数=', n_neigh_dbg, ' 邻居号'
+      show_n = min(n_neigh_dbg, 100)
+      do ns = 1, show_n
+         write (id_buf, '(1x,i0)') neigh_sort(ns)
+         line_buf = trim(line_buf) // trim(id_buf)
+      end do
+      if (n_neigh_dbg > 100) line_buf = trim(line_buf) // ' ...'
+      write (*, '(a)') trim(line_buf)
+
+      write (line_buf, '(a,i0,a,i0,a)') '[LETKF rank', letkf_rk, '] 实际通信邻居数(有私有观测)=', n_comm_neigh_dbg, ' 邻居号'
+      show_n = min(n_comm_neigh_dbg, 100)
+      do ns = 1, show_n
+         write (id_buf, '(1x,i0,a,i0)') comm_neigh_sort(ns), ':', comm_neigh_obs_cnt(ns)
+         line_buf = trim(line_buf) // trim(id_buf)
+      end do
+      if (n_comm_neigh_dbg > 100) line_buf = trim(line_buf) // ' ...'
+      write (*, '(a)') trim(line_buf)
+
+      deallocate (comm_neigh_obs_cnt)
+      deallocate (comm_neigh_sort)
+      deallocate (neigh_sort)
    end if
 
    call end_log_and_timing(TID_COMM_OBS_NUM_MPI)
