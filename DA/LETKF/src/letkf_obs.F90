@@ -339,6 +339,7 @@ subroutine comm_obs_data(ntimes)
    call begin_log_and_timing(TID_COMM_OBS_NUM_MPI)
 
    if (if_regular .and. da_skip_obs_num_comm) then
+      call log_notice_root("SKIP obs_num_comm")
       requests = 0
       if (.not. regular_neighbor_obs_num_filled) then
          do i = -north_n, south_n
@@ -376,15 +377,16 @@ subroutine comm_obs_data(ntimes)
                end if
             end do
          end do
-         ! write (*, '(a,i0,a,i0,a)', advance='no') '[LETKF rank', letkf_rk, '] 局地化半径内邻居数=', n_neigh_dbg, ' 邻居号'
-         ! do ns = 1, n_neigh_dbg
-         !    write (*, '(1x,i0)', advance='no') neigh_sort(ns)
-         ! end do
-         ! write (*, '(a)') ''
+         write (*, '(a,i0,a,i0,a)', advance='no') '[LETKF rank', letkf_rk, '] 局地化半径内邻居数=', n_neigh_dbg, ' 邻居号'
+         do ns = 1, n_neigh_dbg
+            write (*, '(1x,i0)', advance='no') neigh_sort(ns)
+         end do
+         write (*, '(a)') ''
          deallocate (neigh_sort)
          regular_neighbor_obs_num_filled = .true.
       end if
    else
+      call log_notice_root("PERFORM obs_num_comm")
       requests = 0
       do i = -north_n, south_n
          do j = -obs_lc(i)%west_n, obs_lc(i)%east_n

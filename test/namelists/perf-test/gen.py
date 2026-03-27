@@ -61,6 +61,16 @@ CONFIG_SETS = {
         (2200, 29664,  288, 103),
         (2200, 46368,  288, 161),
     ],
+    "strong-s264-3650": [
+        # Strong scaling: fixed ensemble=3650, LETKF procs = s264 weak rows (200~3650)
+        (3650,  4224,   96,  44),
+        (3650,  6336,  144,  44),
+        (3650, 10560,  160,  66),
+        (3650, 18000,  180, 100),
+        (3650, 29664,  288, 103),
+        (3650, 46368,  288, 161),
+        (3650, 77040,  720, 107),
+    ],
 }
 
 DEFAULT_CONFIG = "s210"
@@ -140,7 +150,11 @@ def main():
     out_path_base = os.path.join(script_dir, outdir)
     os.makedirs(out_path_base, exist_ok=True)
 
-    with open(TEMPLATE, "r") as f:
+    if args.config == "strong-s264-3650":
+        template_path = os.path.join(script_dir, "s264", "3650.input")
+    else:
+        template_path = TEMPLATE
+    with open(template_path, "r") as f:
         template_lines = f.readlines()
 
     filter_ens = set(args.ensembles) if args.ensembles else None

@@ -133,7 +133,7 @@ module coupler_config
   ! DA<->NN 通信中间件: 'mct' 或 'gt'，默认 mct
   character(16) :: comm_middleware = 'gtc'
   ! if_regular 且为 .true. 时，跳过 LETKF 内 obs_num 的 MPI 交换，改用与 read_obs 一致的本地计数（见 read_obs_mod::regular_obs_num_for_bounds）
-  logical :: da_skip_obs_num_comm = .true.
+  logical :: da_skip_obs_num_comm = .false.
 
   !statements that specify the namelists
   namelist /namelist_total/ &

@@ -43,7 +43,9 @@ elif [[ "$DIDA_PLATFORM" == "kp" ]]; then
   export CC=mpicc
   export CXX=mpicxx
   export FC=mpifort
-  export FFLAGS="-fopenmp -ffree-line-length-none -fallow-argument-mismatch"
+  export CFLAGS="-g -O3 -mcpu=hip11"
+  export CXXFLAGS="-g -O3 -mcpu=hip11"
+  export FFLAGS="-fopenmp -ffree-line-length-none -fallow-argument-mismatch -mcpu=hip11"
 elif [[ "$DIDA_PLATFORM" == "sw" ]]; then
   export CC=mpicc
   export CXX=mpicxx
