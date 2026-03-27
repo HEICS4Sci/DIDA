@@ -7,6 +7,7 @@
 #include "trans.h"
 
 #define GTC_DEBUG 1
+#warning "FAST GTC"
 
 #define GTC_MSTAGE_MAX_STAGES    8
 #define GTC_MSTAGE_MAX_CHAIN_LEN (GTC_MSTAGE_MAX_STAGES + 1)
