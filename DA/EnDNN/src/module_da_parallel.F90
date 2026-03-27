@@ -115,9 +115,7 @@ contains
     integer, intent(in)  :: rk
     integer, intent(in)  :: px, py
     integer, intent(out) :: mycoords(2)
-    ! y is fastest varying
-    mycoords(2) = mod(rk, py)   ! y
-    mycoords(1) = rk/py       ! x
+    call da_rank_to_coords(rk, px, py, mycoords(1), mycoords(2))
   end subroutine rank_to_coords
 
   ! get kernel & stride number, calculate layers
@@ -154,7 +152,7 @@ contains
     end if
     call MPI_Cart_create(MPI_DA_GROUP, 2, dims, periods, .false., comm_cart, ierrs)
     call MPI_Comm_rank(comm_cart, lrank, ierrs)
-    call MPI_Cart_coords(comm_cart, lrank, 2, coords, ierrs)
+    call da_rank_to_coords(lrank, dims(1), dims(2), coords(1), coords(2))
 
     !da_rc=RedisConnect(trim(redis_address))
 

@@ -1433,8 +1433,7 @@ contains
       dims(2) = 0
       call MPI_Dims_create(da_size, 2, dims, ierr)
 
-      coords(1) = my_da_rank / dims(2)
-      coords(2) = mod(my_da_rank, dims(2))
+      call da_rank_to_coords(my_da_rank, dims(1), dims(2), coords(1), coords(2))
 
       x_sec = num_lon / dims(1)
       x_res = mod(num_lon, dims(1))
@@ -1983,8 +1982,7 @@ contains
         if (da_ranks(da_idx) .eq. world_rank) exit
       end do
 
-      coords(1) = (da_idx - 1)/dims(2)
-      coords(2) = mod(da_idx - 1, dims(2))
+      call da_rank_to_coords(da_idx - 1, dims(1), dims(2), coords(1), coords(2))
 
       x_sec = num_lon/dims(1)
       x_res = mod(num_lon, dims(1))
@@ -2016,8 +2014,7 @@ contains
       nn_total_msg_count = 0
       allocate(nn_msg_counts(da_size))
       do da_idx = 1, da_size
-        coords(1) = (da_idx - 1)/dims(2)
-        coords(2) = mod(da_idx - 1, dims(2))
+        call da_rank_to_coords(da_idx - 1, dims(1), dims(2), coords(1), coords(2))
 
         x_sec = num_lon/dims(1)
         x_res = mod(num_lon, dims(1))

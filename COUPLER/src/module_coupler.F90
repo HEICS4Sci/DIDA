@@ -28,13 +28,29 @@ contains
     read (10, nml=namelist_total)
     close (10)
 
+    da_proc_partition = to_lower_ascii(trim(adjustl(da_proc_partition)))
     if (trim(comm_middleware) /= 'gt' .and. trim(comm_middleware) /= 'mct' .and. trim(comm_middleware) /= 'gtc') then
       call log_error_root("comm_middleware must be 'gt', 'gtc', or 'mct', got: '"//trim(comm_middleware)//"'")
+      call MPI_Abort(MPI_COMM_WORLD, 1, ierr)
+    end if
+    if (trim(da_proc_partition) /= 'lat_contiguous' .and. trim(da_proc_partition) /= 'lon_contiguous') then
+      call log_error_root("da_proc_partition must be 'lat_contiguous' or 'lon_contiguous', got: '"//trim(da_proc_partition)//"'")
       call MPI_Abort(MPI_COMM_WORLD, 1, ierr)
     end if
 
     call log_print_namelist()
   end subroutine
+
+  pure function to_lower_ascii(s) result(out)
+    character(*), intent(in) :: s
+    character(len=len(s)) :: out
+    integer :: i, ic
+    out = s
+    do i = 1, len(s)
+      ic = iachar(out(i:i))
+      if (ic >= iachar('A') .and. ic <= iachar('Z')) out(i:i) = achar(ic + 32)
+    end do
+  end function to_lower_ascii
 
   subroutine init_coupler()
     use coupler_log

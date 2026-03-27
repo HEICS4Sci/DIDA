@@ -118,6 +118,10 @@ module coupler_config
   integer :: da_stride
   integer :: da_px = 0
   integer :: da_py = 0
+  ! DA 进程号在 (lon,lat) 进程网格上的线性化方式：
+  ! lat_contiguous: 同一经度列上沿纬度连续（默认，兼容现有）
+  ! lon_contiguous: 同一纬度行上沿经度连续
+  character(32) :: da_proc_partition = 'lat_contiguous'
   integer :: da_root
   logical :: da_nc_enabled
   logical :: da_nc_force_fp32
@@ -192,6 +196,7 @@ module coupler_config
     da_stride             , &
     da_px                 , &
     da_py                 , &
+    da_proc_partition     , &
     da_root               , &
     da_nc_enabled         , &
     da_nc_force_fp32       , &
@@ -206,5 +211,37 @@ module coupler_config
     decouple_enabled, &
     comm_middleware, &
     da_skip_obs_num_comm
+
+contains
+
+  pure logical function da_partition_is_lon_contiguous()
+    da_partition_is_lon_contiguous = (trim(adjustl(da_proc_partition)) == 'lon_contiguous')
+  end function da_partition_is_lon_contiguous
+
+  ! rank -> coords, coords(1)=lon block index (0-based), coords(2)=lat block index (0-based)
+  pure subroutine da_rank_to_coords(rank, px, py, cx, cy)
+    integer, intent(in) :: rank, px, py
+    integer, intent(out) :: cx, cy
+
+    if (da_partition_is_lon_contiguous()) then
+      cx = mod(rank, px)
+      cy = rank / px
+    else
+      cx = rank / py
+      cy = mod(rank, py)
+    end if
+  end subroutine da_rank_to_coords
+
+  ! coords -> rank, coords(1)=lon block index (0-based), coords(2)=lat block index (0-based)
+  pure subroutine da_coords_to_rank(cx, cy, px, py, rank)
+    integer, intent(in) :: cx, cy, px, py
+    integer, intent(out) :: rank
+
+    if (da_partition_is_lon_contiguous()) then
+      rank = cy * px + cx
+    else
+      rank = cx * py + cy
+    end if
+  end subroutine da_coords_to_rank
 
 end module coupler_config 

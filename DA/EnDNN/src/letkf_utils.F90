@@ -1,7 +1,7 @@
 subroutine pos2id(pi, pj, id)
     integer, intent(in) :: pi, pj
     integer, intent(out):: id
-    integer :: myrank, ierrs
+    integer :: ierrs
 
     integer :: my_dims(2), my_coords(2)
     logical :: my_periods(2)
@@ -20,7 +20,7 @@ subroutine pos2id(pi, pj, id)
     if (pi < 0 .or. pi >= my_dims(2)) then
         id = -1
     else
-        id = mod(pj + my_dims(1), my_dims(1))*my_dims(2) + pi
+        call da_coords_to_rank(mod(pj + my_dims(1), my_dims(1)), pi, my_dims(1), my_dims(2), id)
     end if
 
 end subroutine

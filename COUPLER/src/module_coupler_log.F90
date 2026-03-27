@@ -496,6 +496,7 @@ contains
     call log_print_root("da_group           :" // to_str(da_group           ))
     call log_print_root("da_group_num       :" // to_str(da_group_num       ))
     call log_print_root("da_stride          :" // to_str(da_stride          ))
+    call log_print_root("da_proc_partition  :" // trim(da_proc_partition))
     call log_print_root("da_root            :" // to_str(da_root            ))
   end subroutine
 
