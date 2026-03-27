@@ -52,7 +52,8 @@ template<typename T> void gtc_trans_2stage_run(gtc_trans* t, MPI_Comm comm, T* d
 
 gtc_trans_mstage* gtc_trans_mstage_create();
 void gtc_trans_mstage_destroy(gtc_trans_mstage* sm);
-void gtc_trans_mstage_set_style(gtc_trans* t, int style);
+void gtc_trans_mstage_set_style(gtc_trans* t, const char *style);
+void gtc_trans_mstage_set_style_int(gtc_trans* t, int style); // old API
 void gtc_trans_mstage_setup(gtc_trans* t);
 template<typename T> void gtc_trans_mstage_run(gtc_trans* t, MPI_Comm comm, T* data, const int strides[4]);
 

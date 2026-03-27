@@ -32,45 +32,79 @@ ulimit -c unlimited
 
 KP_SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
-# 获取所有节点列表并存入数组
-nodes=($(awk '{print $1}' ${CCS_ALLOC_FILE} | sort -u))
-
 # 初始化 Rankfile
-LETKF_RFPATH=${CCS_JOB_ID}-letkf-rankfile
-AI_RFPATH=${CCS_JOB_ID}-ai-rankfile
-GLOBAL_RANK=0
-curr_node_idx=0
-
-# 与下方 rankfile 中 TARGET_NUMA 一致：STEP=16/ntasks，slot 绑定在对应 NUMA
-write_rankfile_slots() {
-    local outfile=$1 nproc=$2 ntasks=$3
-    local count=0 STEP TARGET_NUMA
-    : >"$outfile"
-    while [ $count -lt $nproc ]; do
-        NODE=${nodes[$curr_node_idx]}
-        STEP=$((16 / ntasks))
-        for ((i = 0; i < ntasks && count < nproc; i++)); do
-            TARGET_NUMA=$((i * STEP))
-            echo "rank $GLOBAL_RANK=$NODE slot=$(($TARGET_NUMA * 38))-$((TARGET_NUMA * 38 + 35))" >>"$outfile"
-            GLOBAL_RANK=$((GLOBAL_RANK + 1))
-            count=$((count + 1))
-        done
-        curr_node_idx=$((curr_node_idx + 1))
-    done
-}
+RFPATH=${CCS_JOB_ID}-rankfile
 
 # --- 1./2. 生成 Rankfile（LETKF + AI）并合并 ---
 echo "=== rankfile begin $(date '+%Y-%m-%d %H:%M:%S.%N') ==="
-write_rankfile_slots "${LETKF_RFPATH}" "$num_proc_da" "$ntasks_per_node_da"
+nodes_file=$(mktemp)
+awk '{print $1}' "${CCS_ALLOC_FILE}" | sort -u > "${nodes_file}"
 
-# --- 2. 生成 AI Rankfile ---
-# 注意：AI 的起始节点索引紧接在 DA 节点之后
-write_rankfile_slots "${AI_RFPATH}" "$num_proc_ai" "$ntasks_per_node_ai"
+# 与下方 rankfile 中 TARGET_NUMA 一致：STEP=16/ntasks，slot 绑定在对应 NUMA
+awk -v nodes_file="${nodes_file}" \
+    -v nproc_da="${num_proc_da}" \
+    -v nt_da="${ntasks_per_node_da}" \
+    -v nproc_ai="${num_proc_ai}" \
+    -v nt_ai="${ntasks_per_node_ai}" \
+    -v numa_per_node=16 \
+    -v slots_per_numa=38 '
+BEGIN {
+    node_count = 0
+    while ((getline line < nodes_file) > 0) {
+        nodes[node_count] = line
+        node_count++
+    }
+    close(nodes_file)
 
-# echo "Rankfiles generated: DA nodes: $num_nodes_da, AI nodes: $num_nodes_ai"
-RFPATH=${CCS_JOB_ID}-rankfile
-cat ${LETKF_RFPATH} ${AI_RFPATH} >${RFPATH}
+    if (nt_da <= 0 || nt_ai <= 0) {
+        print "[ERROR] ntasks_per_node_da/ai 必须 > 0" > "/dev/stderr"
+        exit 1
+    }
+    if ((numa_per_node % nt_da) != 0 || (numa_per_node % nt_ai) != 0) {
+        print "[ERROR] ntasks_per_node_da/ai 不能整除 NUMA 数 " numa_per_node > "/dev/stderr"
+        exit 1
+    }
+
+    step_da = int(numa_per_node / nt_da)
+    step_ai = int(numa_per_node / nt_ai)
+
+    rank = 0
+    node_idx = 0
+
+    # --- 1. 生成 LETKF Rankfile ---
+    for (cnt = 0; cnt < nproc_da; ) {
+        node = nodes[node_idx]
+        for (i = 0; i < nt_da && cnt < nproc_da; i++) {
+            target_numa = i * step_da
+            slot_start = target_numa * slots_per_numa
+            slot_end = slot_start + slots_per_numa - 3
+            printf("rank %d=%s slot=%d-%d\n", rank, node, slot_start, slot_end)
+            rank++; cnt++
+        }
+        node_idx++
+    }
+
+    # --- 2. 生成 AI Rankfile ---
+    # 注意：AI 的起始节点索引紧接在 DA 节点之后
+    for (cnt = 0; cnt < nproc_ai; ) {
+        node = nodes[node_idx]
+        for (i = 0; i < nt_ai && cnt < nproc_ai; i++) {
+            target_numa = i * step_ai
+            slot_start = target_numa * slots_per_numa
+            slot_end = slot_start + slots_per_numa - 3
+            printf("rank %d=%s slot=%d-%d\n", rank, node, slot_start, slot_end)
+            rank++; cnt++
+        }
+        node_idx++
+    }
+}
+' > "${RFPATH}"
+rm -f "${nodes_file}"
+
+echo "Rankfiles generated: DA nodes: $num_nodes_da, AI nodes: $num_nodes_ai"
 echo "=== rankfile end   $(date '+%Y-%m-%d %H:%M:%S.%N') ==="
+    # -x UCX_TLS=sm,ud \
+    # -x UCX_NET_DEVICES=roceroh0:1 \
 
     # plm_rsh：-q 抑制 “Permanently added … known hosts”；LogLevel=ERROR 减少 ssh 诊断输出
 COMMON_ARGS="--mca rmaps_rank_file_physical true \
@@ -82,7 +116,9 @@ COMMON_ARGS="--mca rmaps_rank_file_physical true \
     -x DIDA_TEST_MXN=0 \
     -x PATH \
     -x LD_LIBRARY_PATH \
+    -x UCX_WARN_UNUSED_ENV_VARS=n \
     -x UCX_TLS=sm,rc \
+    -x UCX_NET_DEVICES=roceroh0:1 \
     -x UCX_RC_VERBS_ROCE_LOCAL_SUBNET=y \
     -x UCX_UD_VERBS_ROCE_LOCAL_SUBNET=y \
     -x UCX_RNDV_THRESH=512K \
@@ -152,47 +188,43 @@ fi
 DIDA_EXE="./dida.exe"
 if [[ "${ENABLE_NUMA_DUPLICATION}" == "1" ]]; then
     echo "=== NUMA duplication begin $(date '+%Y-%m-%d %H:%M:%S.%N') ==="
-    NUMA_DUP_SH="${KP_SCRIPT_DIR}/numa_duplication.sh"
-    if [[ ! -f "${NUMA_DUP_SH}" ]]; then
-        echo "[ERROR] ENABLE_NUMA_DUPLICATION=1 但未找到 ${NUMA_DUP_SH}" >&2
-        exit 1
-    fi
-    if [[ ! -f "./patchelf" ]]; then
-        echo "[WARN] 当前目录无 ./patchelf，numa_duplication.sh 可能失败（请将 patchelf 放到作业目录或 PATH）" >&2
-    fi
-    echo "=== NUMA duplication: ${NUMA_DUP_SH} ./dida.exe ==="
-    bash "${NUMA_DUP_SH}" ./dida.exe
-
     DIDA_NUMA_LAUNCHER=${CCS_JOB_ID}-dida-numa-launch.sh
     JOB_RUNDIR=$(pwd)
+    NUMA_ROOT_DIR="${JOB_RUNDIR}/../../build/noshared_libraries"
+    if [[ ! -d "${NUMA_ROOT_DIR}" ]]; then
+        echo "[ERROR] 未找到目录: ${NUMA_ROOT_DIR}" >&2
+        echo "[ERROR] 请先在 build 目录完成 numa_duplication 生成后再运行。" >&2
+        exit 1
+    fi
     cat >"${DIDA_NUMA_LAUNCHER}" <<EOF
 #!/bin/bash
 # CPU/NUMA：优先 taskset -p -c（sched_getaffinity），否则 /proc/self/status 的 Cpus_allowed_list；取 CPU 最小编号 /38 -> nu
 rank=\${OMPI_COMM_WORLD_RANK:-0}
 RUNDIR="${JOB_RUNDIR}"
+NUMA_ROOT_DIR="${NUMA_ROOT_DIR}"
 affinity_raw=""
 cpu_list_str=""
 taskset_out=\$(taskset -pc \$\$ 2>/dev/null) && affinity_raw=\$taskset_out
 if [[ -n "\$affinity_raw" ]]; then
   cpu_list_str=\$(echo "\$affinity_raw" | sed 's/.*:[[:space:]]*//')
-  # echo "[dida-numa] taskset -pc \$\$ => \${affinity_raw}" >&2
+#  echo "[dida-numa] taskset -pc \$\$ => \${affinity_raw}" >&2
 else
   proc_line=\$(grep '^Cpus_allowed_list:' /proc/self/status 2>/dev/null || true)
   affinity_raw=\$proc_line
   cpu_list_str=\$(echo "\$proc_line" | awk '{print \$2}')
-  # echo "[dida-numa] /proc/self/status => \${proc_line}" >&2
+#  echo "[dida-numa] /proc/self/status => \${proc_line}" >&2
 fi
 if [[ -z "\$cpu_list_str" ]]; then
-  # echo "[dida-numa] ERROR: 无法取得 CPU 列表（无 taskset 或 Cpus_allowed_list 为空）" >&2
+#  echo "[dida-numa] ERROR: 无法取得 CPU 列表（无 taskset 或 Cpus_allowed_list 为空）" >&2
   exit 1
 fi
 min_cpu=\$(echo "\$cpu_list_str" | grep -oE '[0-9]+' | sort -n | head -1)
 if [[ -z "\$min_cpu" ]]; then
-  # echo "[dida-numa] ERROR: 无法从 CPU 列表解析数字: cpu_list_str=\$cpu_list_str" >&2
+#  echo "[dida-numa] ERROR: 无法从 CPU 列表解析数字: cpu_list_str=\$cpu_list_str" >&2
   exit 1
 fi
 nu=\$((min_cpu / 38))
-DIDA_PATH="\${RUNDIR}/noshared_libraries/numa_\${nu}/dida.exe"
+DIDA_PATH="\${NUMA_ROOT_DIR}/numa_\${nu}/dida.exe"
 # echo "[dida-numa] host=\$(hostname) OMPI_COMM_WORLD_RANK=\${rank} min_cpu=\${min_cpu} nu=\${nu} DIDA=\${DIDA_PATH}" >&2
 exec "\$DIDA_PATH" "\$@"
 EOF

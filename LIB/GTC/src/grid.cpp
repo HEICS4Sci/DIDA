@@ -98,6 +98,10 @@ gtc_grid *gtc_grid_create(MPI_Comm comm, int my_color,
     for (int i = 0; i < world_size; i++)
         grid->all_colors[i] = all_data[i * GATHER_SIZE + 0];
 
+    grid->all_grids = (int *)malloc(world_size * 8 * sizeof(int));
+    for (int i = 0; i < world_size; i++)
+        memcpy(&grid->all_grids[i * 8], &all_data[i * GATHER_SIZE + 1], 8 * sizeof(int));
+
     free(all_data);
     return grid;
 }
@@ -122,6 +126,7 @@ int gtc_grid_overlap_rank(gtc_grid *grid, int idx) {
 void gtc_grid_destroy(gtc_grid *grid) {
     if (!grid) return;
     free(grid->all_colors);
+    free(grid->all_grids);
     free(grid->overlaps);
     free(grid);
 }

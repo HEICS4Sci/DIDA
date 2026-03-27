@@ -594,6 +594,12 @@ subroutine comm_obs_data(ntimes)
    deallocate(request)
    deallocate(status)
 
+   call GPTLstart("barrier_in_comm_obs_data")
+   call begin_log_and_timing(TID_LBAR_IN_COMM_OBS)
+   call MPI_Barrier(comm_letkf, ierr)
+   call end_log_and_timing(TID_LBAR_IN_COMM_OBS)
+   call GPTLstop("barrier_in_comm_obs_data")
+   
    !call mpi_barrier(comm_letkf, ierr)
 
 end subroutine

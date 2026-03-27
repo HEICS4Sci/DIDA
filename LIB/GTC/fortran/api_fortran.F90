@@ -61,12 +61,19 @@ module gtc
       integer(c_int), value :: style
     end subroutine gtc_trans_2stage_set_style
 
-    subroutine gtc_trans_mstage_set_style(transfer, style) &
+    subroutine gtc_trans_mstage_set_style_str(transfer, style) &
         bind(C, name="gtc_trans_mstage_set_style")
+      import :: c_ptr, c_char
+      type(c_ptr), value :: transfer
+      character(c_char), intent(in) :: style(*)
+    end subroutine gtc_trans_mstage_set_style_str
+
+    subroutine gtc_trans_mstage_set_style_int(transfer, style) &
+        bind(C, name="gtc_trans_mstage_set_style_int")
       import :: c_ptr, c_int
       type(c_ptr), value :: transfer
       integer(c_int), value :: style
-    end subroutine gtc_trans_mstage_set_style
+    end subroutine gtc_trans_mstage_set_style_int
 
     ! ---- Trans run (with layout string) ----
 
@@ -109,6 +116,12 @@ interface gtc_trans_run
   module procedure gtc_trans_run_f64_wrap
   module procedure gtc_trans_run_i32_wrap
   module procedure gtc_trans_run_i64_wrap
+end interface
+
+! Generic set_style: dispatches on style type (integer or character string)
+interface gtc_trans_mstage_set_style
+  module procedure gtc_trans_mstage_set_style_int_wrap
+  module procedure gtc_trans_mstage_set_style_str_wrap
 end interface
 
 contains
@@ -155,6 +168,18 @@ contains
     integer(8) :: data(:,:,:,:)
     character(len=*), intent(in) :: layout
     call gtc_trans_run_i64(transfer, data, trim(layout)//c_null_char)
+  end subroutine
+
+  subroutine gtc_trans_mstage_set_style_str_wrap(transfer, style)
+    type(c_ptr), intent(in) :: transfer
+    character(len=*), intent(in) :: style
+    call gtc_trans_mstage_set_style_str(transfer, trim(style)//c_null_char)
+  end subroutine
+
+  subroutine gtc_trans_mstage_set_style_int_wrap(transfer, style)
+    type(c_ptr), intent(in) :: transfer
+    integer, intent(in) :: style
+    call gtc_trans_mstage_set_style_int(transfer, style)
   end subroutine
 
 end module gtc

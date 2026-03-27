@@ -32,7 +32,8 @@ gtc_trans *gtc_trans_create(gtc_grid *grid, const char *mode,
 void gtc_trans_destroy(gtc_trans *transfer);
 void gtc_trans_setup(gtc_trans *t);
 void gtc_trans_2stage_set_style(gtc_trans *t, int style);
-void gtc_trans_mstage_set_style(gtc_trans *t, int style);
+void gtc_trans_mstage_set_style(gtc_trans *t, const char *style);
+void gtc_trans_mstage_set_style_int(gtc_trans *t, int style); // old API
 void gtc_trans_run_f32(gtc_trans *transfer, float   *data, const char *data_layout);
 void gtc_trans_run_f64(gtc_trans *transfer, double  *data, const char *data_layout);
 void gtc_trans_run_i32(gtc_trans *transfer, int32_t *data, const char *data_layout);

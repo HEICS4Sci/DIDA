@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <cassert>
 #include <cmath>
+#include <string>
 #include <vector>
 
 #include "trans.h"
@@ -63,7 +64,7 @@ struct gtc_mstage_stage_info {
 };
 
 struct gtc_trans_mstage {
-    int style;  /* -1 = unset, >=0 = auto-chain style (0=direct, future: 1=2stage, ...) */
+    std::string style_name;
 
     /* set_peer_chain storage (sender only) */
     std::vector<gtc_mstage_desc> setup_descs;
@@ -85,17 +86,19 @@ struct gtc_trans_mstage {
     std::vector<MPI_Request> reqs_buf;
 };
 
-void calc_mstage_chains_naive(gtc_trans_mstage* sm, gtc_grid* g);
+void calc_naive_chains(gtc_trans_mstage* sm, gtc_grid* g, int sender_color, int recv_color);
 void calc_mstage_chains_2stage_xiting(gtc_trans_mstage* sm, gtc_grid* g, int sender_color, int recv_color);
-void calc_mstage_chains_2stage_grouping(gtc_trans_mstage* sm, gtc_grid* g, int sender_color, int recv_color);
-void calc_mstage_chains_3stage_grouping(gtc_trans_mstage* sm, gtc_grid* g, int sender_color, int recv_color);
+void calc_2stage_grouping_chains(gtc_trans_mstage* sm, gtc_grid* g, int sender_color, int recv_color);
+void calc_3stage_grouping_chains(gtc_trans_mstage* sm, gtc_grid* g, int sender_color, int recv_color);
+void distribute_chain_descriptors(gtc_trans* t);
+void distribute_chain_descriptors_2stage_grouping_fast(gtc_trans_mstage* sm, gtc_grid* g, int sender_color, int recv_color);
+void distribute_chain_descriptors_3stage_grouping_fast(gtc_trans_mstage* sm, gtc_grid* g, int sender_color, int recv_color);
+void build_chain_actions(gtc_trans* t);
 
 gtc_trans_mstage* gtc_trans_mstage_create()
 {
     auto* sm       = new gtc_trans_mstage();
-    sm->style      = -1;
     sm->num_stages = 0;
-    DLOG(0, "HAHAHA 1.0");
     return sm;
 }
 
@@ -109,37 +112,346 @@ void gtc_trans_mstage_destroy(gtc_trans_mstage* sm)
     delete sm;
 }
 
-void gtc_trans_mstage_set_style(gtc_trans* t, int style)
+void gtc_trans_mstage_set_style(gtc_trans* t, const char *style)
 {
-    t->sm->style   = style;
-    gtc_grid* g    = t->grid;
-    bool is_sender = (g->my_color == t->sender_color);
-    if (!is_sender)
-        return;
+    t->sm->style_name = std::string(style);
+}
 
-    if (style == 97) { // da2nn_io
-        calc_mstage_chains_naive(t->sm, g);
-    } else if (style == 98) { // da2nn
-        // calc_mstage_chains_2stage_grouping(t->sm, g, t->sender_color, t->recv_color);
-        calc_mstage_chains_3stage_grouping(t->sm, g, t->sender_color, t->recv_color);
-    } else if (style == 99) { // nn2da
-        // calc_mstage_chains_2stage_grouping(t->sm, g, t->sender_color, t->recv_color);
-        calc_mstage_chains_3stage_grouping(t->sm, g, t->sender_color, t->recv_color);
+void gtc_trans_mstage_set_style_int(gtc_trans* t, int style)
+{
+    if (style == 97) {
+        gtc_trans_mstage_set_style(t, "naive");
+    } else if (style == 98) {
+        gtc_trans_mstage_set_style(t, "3stage-fastsetup");
+    } else if (style == 99) {
+        gtc_trans_mstage_set_style(t, "3stage-fastsetup");
     } else {
-        fprintf(stderr, "gtc_trans_mstage_set_style: unknown style %d\n", style);
+        fprintf(stderr, "gtc_trans_mstage_set_style_int: unknown style int %d\n", style);
         MPI_Abort(MPI_COMM_WORLD, 1);
-        // calc_mstage_chains_naive(t->sm, g);
-        // calc_mstage_chains_2stage_xiting(t->sm, g, t->sender_color, t->recv_color);
-        // calc_mstage_chains_2stage_grouping(t->sm, g, t->sender_color, t->recv_color);
-        // calc_mstage_chains_3stage_grouping(t->sm, g, t->sender_color, t->recv_color);
     }
 }
 
-/* ------------------------------------------------------------------ */
-/*  mstage: setup                                                      */
-/* ------------------------------------------------------------------ */
-
 void gtc_trans_mstage_setup(gtc_trans* t)
+{
+    double t0 = MPI_Wtime();
+    gtc_trans_mstage* sm = t->sm;
+    gtc_grid* g          = t->grid;
+
+    if (sm->style_name == "naive") {
+        calc_naive_chains(sm, g, t->sender_color, t->recv_color);
+        distribute_chain_descriptors(t);
+        build_chain_actions(t);
+    } else if (sm->style_name == "2stage") {
+        calc_2stage_grouping_chains(sm, g, t->sender_color, t->recv_color);
+        distribute_chain_descriptors(t);
+        build_chain_actions(t);
+    } else if (sm->style_name == "3stage") {
+        calc_3stage_grouping_chains(sm, g, t->sender_color, t->recv_color);
+        distribute_chain_descriptors(t);
+        build_chain_actions(t);
+    } else if (sm->style_name == "2stage-fastsetup") {
+        calc_2stage_grouping_chains(sm, g, t->sender_color, t->recv_color);
+        distribute_chain_descriptors_2stage_grouping_fast(sm, g, t->sender_color, t->recv_color);
+        build_chain_actions(t);
+    } else if (sm->style_name == "3stage-fastsetup") {
+        calc_3stage_grouping_chains(sm, g, t->sender_color, t->recv_color);
+        distribute_chain_descriptors_3stage_grouping_fast(sm, g, t->sender_color, t->recv_color);
+        build_chain_actions(t);
+    } else {
+        fprintf(stderr, "gtc_trans_mstage_setup: unknown style \"%s\"\n", sm->style_name.c_str());
+        MPI_Abort(MPI_COMM_WORLD, 1);
+    }
+
+#if GTC_DEBUG
+    {
+        double dt = MPI_Wtime() - t0;
+        mys_aggregate_t agg = mys_aggregate_analysis(dt);
+        DLOG(0, "mstage setup (%s) total | self %6.3f | avg %6.3f | min %6.3f (%6d) | max %6.3f (%6d)",
+             sm->style_name.c_str(), agg.self, agg.avg, agg.min, agg.loc_min, agg.max, agg.loc_max);
+    }
+#endif
+}
+
+template<typename T> void gtc_trans_mstage_run(gtc_trans* t, MPI_Comm comm, T* data, const int strides[4])
+{
+    gtc_grid* g          = t->grid;
+    gtc_trans_mstage* sm = t->sm;
+
+    for (int s = 0; s < sm->num_stages; s++) {
+        auto& st  = sm->stages[s];
+        T* sbuf   = (T*)sm->send_bufs[s];
+        T* rbuf   = (T*)sm->recv_bufs[s];
+        int nreqs = 0;
+
+        /* Prepare send buffer */
+        for (int i = 0; i < (int)st.sends.size(); i++) {
+            const auto& act = st.sends[i];
+            if (act.type == PACK_SEND) {
+                pack_overlap<T>(
+                    data, g->xst, g->yst, g->zst, g->wst, strides, act.pack_send.ovlp,
+                    &sbuf[st.send_buf_offsets[i]]
+                );
+            } else {
+                memcpy(&sbuf[st.send_buf_offsets[i]], (T*)sm->fwd_bufs[act.fwd_send.fwd_buf_idx], act.payload_count * sizeof(T));
+            }
+        }
+
+        /* Post Irecv */
+        for (int i = 0; i < (int)st.recvs.size(); i++) {
+            const auto& act = st.recvs[i];
+            MPI_Irecv(
+                &rbuf[st.recv_buf_offsets[i]], act.payload_count * (int)sizeof(T), MPI_BYTE, act.peer_rank, 8310 + s, comm,
+                &sm->reqs_buf[nreqs++]
+            );
+        }
+
+        /* Post Isend */
+        for (int i = 0; i < (int)st.sends.size(); i++) {
+            const auto& act = st.sends[i];
+            MPI_Isend(
+                &sbuf[st.send_buf_offsets[i]], act.payload_count * (int)sizeof(T), MPI_BYTE, act.peer_rank, 8310 + s, comm,
+                &sm->reqs_buf[nreqs++]
+            );
+        }
+
+        /* Waitall */
+        if (nreqs > 0)
+            MPI_Waitall(nreqs, sm->reqs_buf.data(), MPI_STATUSES_IGNORE);
+
+        /* Process received data */
+        for (int i = 0; i < (int)st.recvs.size(); i++) {
+            const auto& act = st.recvs[i];
+            if (act.type == RECV_UNPACK) {
+                unpack_overlap<T>(
+                    &rbuf[st.recv_buf_offsets[i]], data, g->xst, g->yst, g->zst, g->wst, strides,
+                    act.recv_unpack.ovlp
+                );
+            } else {
+                memcpy((T*)sm->fwd_bufs[act.fwd_recv.fwd_buf_idx], &rbuf[st.recv_buf_offsets[i]], act.payload_count * sizeof(T));
+            }
+        }
+    }
+}
+
+template void gtc_trans_mstage_run<float>(gtc_trans*, MPI_Comm, float*, const int[4]);
+template void gtc_trans_mstage_run<double>(gtc_trans*, MPI_Comm, double*, const int[4]);
+template void gtc_trans_mstage_run<int32_t>(gtc_trans*, MPI_Comm, int32_t*, const int[4]);
+template void gtc_trans_mstage_run<int64_t>(gtc_trans*, MPI_Comm, int64_t*, const int[4]);
+
+void calc_naive_chains(gtc_trans_mstage* sm, gtc_grid* g, int sender_color, int recv_color)
+{
+    sm->num_stages = 1;
+    if (g->my_color != sender_color) return;
+    for (int i = 0; i < g->num_overlaps; i++) {
+        gtc_mstage_desc c = {};
+        c.ovlp            = &g->overlaps[i];
+        c.payload_count   = c.ovlp->count;
+        c.chain_len       = 2;
+        c.chain[0]        = g->my_rank;
+        c.chain[1]        = c.ovlp->rank;
+        sm->setup_descs.push_back(c);
+    }
+}
+
+void calc_mstage_chains_2stage_xiting(gtc_trans_mstage* sm, gtc_grid* g, int sender_color, int recv_color)
+{
+    int world_size  = g->world_size;
+    int* all_colors = g->all_colors;
+
+    int sender_size = 0, recv_size = 0;
+    for (int i = 0; i < world_size; i++) {
+        if (all_colors[i] == sender_color)
+            sender_size++;
+        if (all_colors[i] == recv_color)
+            recv_size++;
+    }
+
+    std::vector<int> sender_ranks(sender_size), recv_ranks(recv_size);
+    int si = 0, ri = 0;
+    for (int i = 0; i < world_size; i++) {
+        if (all_colors[i] == sender_color)
+            sender_ranks[si++] = i;
+        if (all_colors[i] == recv_color)
+            recv_ranks[ri++] = i;
+    }
+
+    auto calc_fwd = [&](int sender_local_idx_1, int recv_idx_1) -> int {
+        int group_size = recv_size;
+        int grp        = (sender_local_idx_1 - 1) / group_size;
+        int fwd        = grp * group_size + recv_idx_1;
+        if (fwd > sender_size)
+            fwd = ((fwd - 1) % sender_size) + 1;
+        return sender_ranks[fwd - 1];
+    };
+
+    int my_idx_1 = -1;
+    for (int i = 0; i < sender_size; i++)
+        if (sender_ranks[i] == g->my_rank) {
+            my_idx_1 = i + 1;
+            break;
+        }
+
+    for (int i = 0; i < g->num_overlaps; i++) {
+        int recv_idx_1 = -1;
+        for (int j = 0; j < recv_size; j++)
+            if (recv_ranks[j] == g->overlaps[i].rank) {
+                recv_idx_1 = j + 1;
+                break;
+            }
+        int fwd_rank = calc_fwd(my_idx_1, recv_idx_1);
+
+        gtc_mstage_desc c = {};
+        c.ovlp            = &g->overlaps[i];
+        c.payload_count   = c.ovlp->count;
+        c.chain_len       = 3;
+        c.chain[0]        = g->my_rank;
+        c.chain[1]        = fwd_rank;
+        c.chain[2]        = c.ovlp->rank;
+        sm->setup_descs.push_back(c);
+    }
+}
+
+void calc_2stage_grouping_chains(gtc_trans_mstage* sm, gtc_grid* g, int sender_color, int recv_color)
+{
+    sm->num_stages = 2;
+    if (g->my_color != sender_color) return;
+    int world_size  = g->world_size;
+    int* all_colors = g->all_colors;
+
+    std::vector<int> senders, recvers;
+    for (int i = 0; i < world_size; i++) {
+        if (all_colors[i] == sender_color)
+            senders.push_back(i);
+        if (all_colors[i] == recv_color)
+            recvers.push_back(i);
+    }
+
+    int S = (int)senders.size();
+    int R = (int)recvers.size();
+
+    int Gs              = (int)ceil(sqrt((double)S));
+    int Gr              = (int)ceil(sqrt((double)R));
+    int sgrp_size       = (S + Gs - 1) / Gs;
+    int rgrp_size       = (R + Gr - 1) / Gr;
+    int total_fwd_slots = Gs * Gr;
+
+    std::vector<int> fwd_ranks(total_fwd_slots);
+    for (int k = 0; k < total_fwd_slots; k++) fwd_ranks[k] = (int)((long long)k * world_size / total_fwd_slots);
+
+    int my_sidx = -1;
+    for (int i = 0; i < S; i++)
+        if (senders[i] == g->my_rank) {
+            my_sidx = i;
+            break;
+        }
+    int my_sg = my_sidx / sgrp_size;
+
+    for (int i = 0; i < g->num_overlaps; i++) {
+        int ridx = -1;
+        for (int j = 0; j < R; j++)
+            if (recvers[j] == g->overlaps[i].rank) {
+                ridx = j;
+                break;
+            }
+        int rg   = ridx / rgrp_size;
+        int slot = my_sg * Gr + rg;
+        assert(slot >= 0 && slot < total_fwd_slots);
+        int fwd_rank = fwd_ranks[slot];
+
+        gtc_mstage_desc c = {};
+        c.ovlp            = &g->overlaps[i];
+        c.payload_count   = c.ovlp->count;
+        c.chain_len       = 3;
+        c.chain[0]        = g->my_rank;
+        c.chain[1]        = fwd_rank;
+        c.chain[2]        = c.ovlp->rank;
+        sm->setup_descs.push_back(c);
+    }
+}
+
+/*
+ * 3-stage grouping: sender → fwd1 → fwd2 → receiver  (chain_len = 4)
+ *
+ * Uses cbrt-based decomposition so every stage has fan-in/fan-out ≈ cbrt(N):
+ *   - Senders:   Gs1 super-groups × Gs2 sub-groups, each sub-group ≈ cbrt(S) members
+ *   - Receivers: Gr1 super-groups × Gr2 sub-groups, each sub-group ≈ cbrt(R) members
+ *   - fwd1 indexed by (sender_sub_group, receiver_super_group)
+ *       fan-in  from senders  ≈ cbrt(S)   (one sub-group)
+ *       fan-out to fwd2       ≈ cbrt(R)   (Gr2 sub-groups inside one receiver super-group)
+ *   - fwd2 indexed by (sender_super_group, receiver_sub_group)
+ *       fan-in  from fwd1     ≈ cbrt(S)   (Gs2 sub-groups inside one sender super-group)
+ *       fan-out to receivers  ≈ cbrt(R)   (one sub-group)
+ */
+void calc_3stage_grouping_chains(gtc_trans_mstage* sm, gtc_grid* g, int sender_color, int recv_color)
+{
+    sm->num_stages = 3;
+    if (g->my_color != sender_color) return;
+    int world_size  = g->world_size;
+    int* all_colors = g->all_colors;
+
+    std::vector<int> senders, recvers;
+    for (int i = 0; i < world_size; i++) {
+        if (all_colors[i] == sender_color) senders.push_back(i);
+        if (all_colors[i] == recv_color)   recvers.push_back(i);
+    }
+
+    int S = (int)senders.size();
+    int R = (int)recvers.size();
+
+    int Gs1 = std::max(1, (int)ceil(cbrt((double)S)));
+    int Gs2 = std::max(1, (int)ceil(cbrt((double)S)));
+    int total_sender_subgroups   = Gs1 * Gs2;
+    int sgrp_size                = (S + total_sender_subgroups - 1) / total_sender_subgroups;
+
+    int Gr1 = std::max(1, (int)ceil(cbrt((double)R)));
+    int Gr2 = std::max(1, (int)ceil(cbrt((double)R)));
+    int total_receiver_subgroups = Gr1 * Gr2;
+    int rgrp_size                = (R + total_receiver_subgroups - 1) / total_receiver_subgroups;
+
+    int total_fwd1_slots = total_sender_subgroups * Gr1;
+    int total_fwd2_slots = Gs1 * total_receiver_subgroups;
+
+    std::vector<int> fwd1_ranks(total_fwd1_slots);
+    std::vector<int> fwd2_ranks(total_fwd2_slots);
+    for (int k = 0; k < total_fwd1_slots; k++)
+        fwd1_ranks[k] = (int)((long long)k * world_size / total_fwd1_slots);
+    for (int k = 0; k < total_fwd2_slots; k++)
+        fwd2_ranks[k] = (int)((long long)k * world_size / total_fwd2_slots);
+
+    int my_sidx = -1;
+    for (int i = 0; i < S; i++)
+        if (senders[i] == g->my_rank) { my_sidx = i; break; }
+    int my_gssl = my_sidx / sgrp_size;   // global sender sub-group index
+    int my_ssg  = my_gssl / Gs2;          // sender super-group index
+
+    DLOG(0, "mstage 3stage_grouping: S=%d R=%d Gs1=%d Gs2=%d sgrp_size=%d Gr1=%d Gr2=%d rgrp_size=%d fwd1_slots=%d fwd2_slots=%d",
+         S, R, Gs1, Gs2, sgrp_size, Gr1, Gr2, rgrp_size, total_fwd1_slots, total_fwd2_slots);
+
+    for (int i = 0; i < g->num_overlaps; i++) {
+        int ridx = -1;
+        for (int j = 0; j < R; j++)
+            if (recvers[j] == g->overlaps[i].rank) { ridx = j; break; }
+        int grsl = ridx / rgrp_size;     // global receiver sub-group index
+        int rsg  = grsl / Gr2;            // receiver super-group index
+
+        int fwd1_slot = my_gssl * Gr1 + rsg;
+        int fwd2_slot = my_ssg * total_receiver_subgroups + grsl;
+        assert(fwd1_slot >= 0 && fwd1_slot < total_fwd1_slots);
+        assert(fwd2_slot >= 0 && fwd2_slot < total_fwd2_slots);
+
+        gtc_mstage_desc c = {};
+        c.ovlp            = &g->overlaps[i];
+        c.payload_count   = c.ovlp->count;
+        c.chain_len       = 4;
+        c.chain[0]        = g->my_rank;
+        c.chain[1]        = fwd1_ranks[fwd1_slot];
+        c.chain[2]        = fwd2_ranks[fwd2_slot];
+        c.chain[3]        = c.ovlp->rank;
+        sm->setup_descs.push_back(c);
+    }
+}
+
+void distribute_chain_descriptors(gtc_trans* t)
 {
     MPI_Comm comm = t->grid->comm;
     int world_rank, world_size;
@@ -149,37 +461,6 @@ void gtc_trans_mstage_setup(gtc_trans* t)
     gtc_grid* g          = t->grid;
     bool is_sender       = (g->my_color == t->sender_color);
 
-    double t0 = MPI_Wtime();
-
-    /* ============================================================ */
-    /* Phase 0: Sync global num_stages (before relay)               */
-    /* ============================================================ */
-    int local_max_stage = 0;
-    if (is_sender) {
-        for (const auto& c : sm->setup_descs)
-            if (c.chain_len - 1 > local_max_stage)
-                local_max_stage = c.chain_len - 1;
-    }
-    MPI_Allreduce(MPI_IN_PLACE, &local_max_stage, 1, MPI_INT, MPI_MAX, comm);
-    sm->num_stages = local_max_stage;
-    assert(sm->num_stages <= GTC_MSTAGE_MAX_STAGES);
-#if GTC_DEBUG
-    {
-        double dt = MPI_Wtime() - t0;
-        mys_aggregate_t agg = mys_aggregate_analysis(dt);
-        DLOG(0, "mstage Phase0 | self %6.3f | avg %6.3f | min %6.3f (%6d) | max %6.3f (%6d) | num_stages=%d",
-             agg.self, agg.avg, agg.min, agg.loc_min, agg.max, agg.loc_max, sm->num_stages);
-    }
-#endif
-    /* ============================================================ */
-    /* Phase 1: Hop-by-hop descriptor relay                         */
-    /*   Each hop does Allreduce + Isend/Recv.                      */
-    /*   Sender sends to chain[1]; fwd1 forwards to chain[2]; etc.  */
-    /*   Each rank accumulates descs in intermediate_descs[h].       */
-    /* ============================================================ */
-    /* Descs queued for forwarding at the next hop.
-    At hop 0 the sender populates this from sm->setup_descs.
-    At hop h>=1 this is filled from the previous hop's received descs. */
     sm->intermediate_descs.resize(sm->num_stages);
 
     for (int h = 0; h < sm->num_stages; h++) {
@@ -394,6 +675,263 @@ void gtc_trans_mstage_setup(gtc_trans* t)
         }
 #endif
     }
+}
+
+static int grid_overlap_count(const int* all_grids, int rank_a, int rank_b)
+{
+    const int* ea = &all_grids[rank_a * 8];
+    const int* eb = &all_grids[rank_b * 8];
+    int count = 1;
+    for (int d = 0; d < 4; d++) {
+        int lo = std::max(ea[d * 2], eb[d * 2]);
+        int hi = std::min(ea[d * 2 + 1], eb[d * 2 + 1]);
+        if (hi < lo) return 0;
+        count *= (hi - lo + 1);
+    }
+    return count;
+}
+
+void distribute_chain_descriptors_2stage_grouping_fast(gtc_trans_mstage* sm, gtc_grid* g, int sender_color, int recv_color)
+{
+    int world_size   = g->world_size;
+    int my_rank      = g->my_rank;
+    int* all_colors  = g->all_colors;
+    int* all_grids = g->all_grids;
+
+    std::vector<int> senders, recvers;
+    for (int i = 0; i < world_size; i++) {
+        if (all_colors[i] == sender_color) senders.push_back(i);
+        if (all_colors[i] == recv_color)   recvers.push_back(i);
+    }
+
+    int S = (int)senders.size();
+    int R = (int)recvers.size();
+
+    int Gs              = (int)ceil(sqrt((double)S));
+    int Gr              = (int)ceil(sqrt((double)R));
+    int sgrp_size       = (S + Gs - 1) / Gs;
+    int rgrp_size       = (R + Gr - 1) / Gr;
+    int total_fwd_slots = Gs * Gr;
+
+    std::vector<int> fwd_ranks(total_fwd_slots);
+    for (int k = 0; k < total_fwd_slots; k++)
+        fwd_ranks[k] = (int)((long long)k * world_size / total_fwd_slots);
+
+    sm->intermediate_descs.resize(2);
+
+    /* Pre-count matching slots for reserve() */
+    int my_fwd_slots = 0;
+    for (int k = 0; k < total_fwd_slots; k++)
+        if (fwd_ranks[k] == my_rank) my_fwd_slots++;
+
+    sm->intermediate_descs[0].reserve(my_fwd_slots * sgrp_size * rgrp_size);
+    if (g->my_color == recv_color)
+        sm->intermediate_descs[1].reserve(S);
+
+    /* --- Fwd role: I appear in fwd_ranks[] --- */
+    for (int k = 0; k < total_fwd_slots; k++) {
+        if (fwd_ranks[k] != my_rank) continue;
+        int sg = k / Gr;   /* sender group */
+        int rg = k % Gr;   /* receiver group */
+
+        int s_start = sg * sgrp_size;
+        int s_end   = std::min(s_start + sgrp_size, S);
+        int r_start = rg * rgrp_size;
+        int r_end   = std::min(r_start + rgrp_size, R);
+
+        for (int si = s_start; si < s_end; si++) {
+            for (int ri = r_start; ri < r_end; ri++) {
+                gtc_mstage_desc d = {};
+                d.payload_count = grid_overlap_count(all_grids, senders[si], recvers[ri]);
+                d.chain_len = 3;
+                d.chain[0] = senders[si];
+                d.chain[1] = my_rank;
+                d.chain[2] = recvers[ri];
+                d.ovlp = nullptr;
+                sm->intermediate_descs[0].push_back(d);
+            }
+        }
+    }
+
+    /* --- Receiver role --- */
+    if (g->my_color == recv_color) {
+        int my_ridx = -1;
+        for (int i = 0; i < R; i++)
+            if (recvers[i] == my_rank) { my_ridx = i; break; }
+        int my_rg = my_ridx / rgrp_size;
+
+        for (int si = 0; si < S; si++) {
+            int sg   = si / sgrp_size;
+            int slot = sg * Gr + my_rg;
+
+            gtc_mstage_desc d = {};
+            d.payload_count = grid_overlap_count(all_grids, senders[si], my_rank);
+            d.chain_len = 3;
+            d.chain[0] = senders[si];
+            d.chain[1] = fwd_ranks[slot];
+            d.chain[2] = my_rank;
+            d.ovlp = nullptr;
+            sm->intermediate_descs[1].push_back(d);
+        }
+    }
+
+    DLOG(0, "fast_calc 2stage: S=%d R=%d Gs=%d Gr=%d fwd_descs=%d recv_descs=%d",
+         S, R, Gs, Gr, (int)sm->intermediate_descs[0].size(), (int)sm->intermediate_descs[1].size());
+}
+
+void distribute_chain_descriptors_3stage_grouping_fast(gtc_trans_mstage* sm, gtc_grid* g, int sender_color, int recv_color)
+{
+    int world_size   = g->world_size;
+    int my_rank      = g->my_rank;
+    int* all_colors  = g->all_colors;
+    int* all_grids = g->all_grids;
+
+    std::vector<int> senders, recvers;
+    for (int i = 0; i < world_size; i++) {
+        if (all_colors[i] == sender_color) senders.push_back(i);
+        if (all_colors[i] == recv_color)   recvers.push_back(i);
+    }
+
+    int S = (int)senders.size();
+    int R = (int)recvers.size();
+
+    int Gs1 = std::max(1, (int)ceil(cbrt((double)S)));
+    int Gs2 = std::max(1, (int)ceil(cbrt((double)S)));
+    int total_sender_subgroups   = Gs1 * Gs2;
+    int sgrp_size                = (S + total_sender_subgroups - 1) / total_sender_subgroups;
+
+    int Gr1 = std::max(1, (int)ceil(cbrt((double)R)));
+    int Gr2 = std::max(1, (int)ceil(cbrt((double)R)));
+    int total_receiver_subgroups = Gr1 * Gr2;
+    int rgrp_size                = (R + total_receiver_subgroups - 1) / total_receiver_subgroups;
+
+    int total_fwd1_slots = total_sender_subgroups * Gr1;
+    int total_fwd2_slots = Gs1 * total_receiver_subgroups;
+
+    std::vector<int> fwd1_ranks(total_fwd1_slots);
+    std::vector<int> fwd2_ranks(total_fwd2_slots);
+    for (int k = 0; k < total_fwd1_slots; k++)
+        fwd1_ranks[k] = (int)((long long)k * world_size / total_fwd1_slots);
+    for (int k = 0; k < total_fwd2_slots; k++)
+        fwd2_ranks[k] = (int)((long long)k * world_size / total_fwd2_slots);
+
+    sm->intermediate_descs.resize(3);
+
+    /* Pre-count matching slots for reserve() */
+    int my_fwd1_slots = 0, my_fwd2_slots = 0;
+    for (int k = 0; k < total_fwd1_slots; k++)
+        if (fwd1_ranks[k] == my_rank) my_fwd1_slots++;
+    for (int k = 0; k < total_fwd2_slots; k++)
+        if (fwd2_ranks[k] == my_rank) my_fwd2_slots++;
+
+    sm->intermediate_descs[0].reserve(my_fwd1_slots * sgrp_size * Gr2 * rgrp_size);
+    sm->intermediate_descs[1].reserve(my_fwd2_slots * Gs2 * sgrp_size * rgrp_size);
+    if (g->my_color == recv_color)
+        sm->intermediate_descs[2].reserve(S);
+
+    /* --- Fwd1 role: I appear in fwd1_ranks[] --- */
+    for (int k = 0; k < total_fwd1_slots; k++) {
+        if (fwd1_ranks[k] != my_rank) continue;
+        int sg  = k / Gr1;   /* sender sub-group */
+        int rsg = k % Gr1;   /* receiver super-group */
+        int ssg = sg / Gs2;  /* sender super-group (for fwd2 lookup) */
+
+        int s_start = sg * sgrp_size;
+        int s_end   = std::min(s_start + sgrp_size, S);
+        int rsub_start = rsg * Gr2;
+        int rsub_end   = std::min(rsub_start + Gr2, total_receiver_subgroups);
+
+        for (int si = s_start; si < s_end; si++) {
+            for (int rsi = rsub_start; rsi < rsub_end; rsi++) {
+                int r_start = rsi * rgrp_size;
+                int r_end   = std::min(r_start + rgrp_size, R);
+                int fwd2_slot = ssg * total_receiver_subgroups + rsi;
+                for (int ri = r_start; ri < r_end; ri++) {
+                    gtc_mstage_desc d = {};
+                    d.payload_count = grid_overlap_count(all_grids, senders[si], recvers[ri]);
+                    d.chain_len = 4;
+                    d.chain[0] = senders[si];
+                    d.chain[1] = my_rank;
+                    d.chain[2] = fwd2_ranks[fwd2_slot];
+                    d.chain[3] = recvers[ri];
+                    d.ovlp = nullptr;
+                    sm->intermediate_descs[0].push_back(d);
+                }
+            }
+        }
+    }
+
+    /* --- Fwd2 role: I appear in fwd2_ranks[] --- */
+    for (int k = 0; k < total_fwd2_slots; k++) {
+        if (fwd2_ranks[k] != my_rank) continue;
+        int ssg  = k / total_receiver_subgroups;   /* sender super-group */
+        int grsl = k % total_receiver_subgroups;   /* receiver sub-group */
+        int rsg  = grsl / Gr2;                     /* receiver super-group (for fwd1 lookup) */
+
+        int sg_start = ssg * Gs2;
+        int sg_end   = std::min(sg_start + Gs2, total_sender_subgroups);
+        int r_start  = grsl * rgrp_size;
+        int r_end    = std::min(r_start + rgrp_size, R);
+
+        for (int sg = sg_start; sg < sg_end; sg++) {
+            int s_start = sg * sgrp_size;
+            int s_end   = std::min(s_start + sgrp_size, S);
+            int fwd1_slot = sg * Gr1 + rsg;
+            for (int si = s_start; si < s_end; si++) {
+                for (int ri = r_start; ri < r_end; ri++) {
+                    gtc_mstage_desc d = {};
+                    d.payload_count = grid_overlap_count(all_grids, senders[si], recvers[ri]);
+                    d.chain_len = 4;
+                    d.chain[0] = senders[si];
+                    d.chain[1] = fwd1_ranks[fwd1_slot];
+                    d.chain[2] = my_rank;
+                    d.chain[3] = recvers[ri];
+                    d.ovlp = nullptr;
+                    sm->intermediate_descs[1].push_back(d);
+                }
+            }
+        }
+    }
+
+    /* --- Receiver role --- */
+    if (g->my_color == recv_color) {
+        int my_ridx = -1;
+        for (int i = 0; i < R; i++)
+            if (recvers[i] == my_rank) { my_ridx = i; break; }
+        int my_grsl = my_ridx / rgrp_size;
+        int my_rsg  = my_grsl / Gr2;
+
+        for (int si = 0; si < S; si++) {
+            int gssl = si / sgrp_size;
+            int ssg  = gssl / Gs2;
+            int fwd1_slot = gssl * Gr1 + my_rsg;
+            int fwd2_slot = ssg * total_receiver_subgroups + my_grsl;
+
+            gtc_mstage_desc d = {};
+            d.payload_count = grid_overlap_count(all_grids, senders[si], my_rank);
+            d.chain_len = 4;
+            d.chain[0] = senders[si];
+            d.chain[1] = fwd1_ranks[fwd1_slot];
+            d.chain[2] = fwd2_ranks[fwd2_slot];
+            d.chain[3] = my_rank;
+            d.ovlp = nullptr;
+            sm->intermediate_descs[2].push_back(d);
+        }
+    }
+
+    DLOG(0, "fast_calc 3stage: S=%d R=%d fwd1_descs=%d fwd2_descs=%d recv_descs=%d",
+         S, R, (int)sm->intermediate_descs[0].size(), (int)sm->intermediate_descs[1].size(),
+         (int)sm->intermediate_descs[2].size());
+}
+
+void build_chain_actions(gtc_trans* t)
+{
+    MPI_Comm comm = t->grid->comm;
+    int world_rank;
+    MPI_Comm_rank(comm, &world_rank);
+    gtc_trans_mstage* sm = t->sm;
+    gtc_grid* g          = t->grid;
+    bool is_sender       = (g->my_color == t->sender_color);
 
     /* ============================================================ */
     /* Phase 3: Build per-stage action tables                       */
@@ -454,9 +992,7 @@ void gtc_trans_mstage_setup(gtc_trans* t)
                         }
                     }
                     if (!act.recv_unpack.ovlp) {
-                        fprintf(
-                            stdout, "rank %d: mstage receiver cannot find overlap for src_rank %d\n", world_rank, src_rank
-                        );
+                        fprintf(stdout, "rank %d: mstage receiver cannot find overlap for src_rank %d\n", world_rank, src_rank);
                         MPI_Abort(MPI_COMM_WORLD, 1);
                     }
                 }
@@ -488,16 +1024,10 @@ void gtc_trans_mstage_setup(gtc_trans* t)
              agg.self, agg.avg, agg.min, agg.loc_min, agg.max, agg.loc_max);
     }
 #endif
-    /* Sort actions by (peer_rank, src_rank, dst_rank) so that both sides of
-       a communication pair process messages in the same deterministic order.
-       (peer_rank, src_rank) alone is insufficient when a sender has multiple
-       chains routed through the same forwarder to different destinations. */
     double t3sort = MPI_Wtime();
     auto action_cmp = [](const gtc_mstage_action& a, const gtc_mstage_action& b) {
-        if (a.peer_rank != b.peer_rank)
-            return a.peer_rank < b.peer_rank;
-        if (a.src_rank != b.src_rank)
-            return a.src_rank < b.src_rank;
+        if (a.peer_rank != b.peer_rank) return a.peer_rank < b.peer_rank;
+        if (a.src_rank != b.src_rank) return a.src_rank < b.src_rank;
         return a.dst_rank < b.dst_rank;
     };
     for (int s = 0; s < sm->num_stages; s++) {
@@ -547,8 +1077,7 @@ void gtc_trans_mstage_setup(gtc_trans* t)
     int max_reqs = 0;
     for (int s = 0; s < sm->num_stages; s++) {
         int n = (int)sm->stages[s].sends.size() + (int)sm->stages[s].recvs.size();
-        if (n > max_reqs)
-            max_reqs = n;
+        if (n > max_reqs) max_reqs = n;
     }
     sm->reqs_buf.resize(max_reqs);
 #if GTC_DEBUG
@@ -559,8 +1088,7 @@ void gtc_trans_mstage_setup(gtc_trans* t)
             send_bytes += sm->stages[s].total_send_size * sizeof(double);
             recv_bytes += sm->stages[s].total_recv_size * sizeof(double);
         }
-        for (int i = 0; i < (int)sm->fwd_sizes.size(); i++)
-            fwd_bytes += sm->fwd_sizes[i] * sizeof(double);
+        for (int i = 0; i < (int)sm->fwd_sizes.size(); i++) fwd_bytes += sm->fwd_sizes[i] * sizeof(double);
         double dt = MPI_Wtime() - t4;
         double total_mb = (send_bytes + fwd_bytes + recv_bytes) * TO_MB;
         double vals[5] = { dt, total_mb, send_bytes * TO_MB, fwd_bytes * TO_MB, recv_bytes * TO_MB };
@@ -586,16 +1114,10 @@ void gtc_trans_mstage_setup(gtc_trans* t)
         for (int i = 0; i < g->num_overlaps; i++) {
             bool found = false;
             for (const auto& chain : sm->setup_descs) {
-                if (chain.ovlp == &g->overlaps[i]) {
-                    found = true;
-                    break;
-                }
+                if (chain.ovlp == &g->overlaps[i]) { found = true; break; }
             }
             if (!found) {
-                fprintf(
-                    stdout, "rank %d: mstage overlap %d (rank %d) has no chain assigned\n", world_rank, i,
-                    g->overlaps[i].rank
-                );
+                fprintf(stdout, "rank %d: mstage overlap %d (rank %d) has no chain assigned\n", world_rank, i, g->overlaps[i].rank);
                 MPI_Abort(MPI_COMM_WORLD, 1);
             }
         }
@@ -607,289 +1129,6 @@ void gtc_trans_mstage_setup(gtc_trans* t)
         DLOG(0, "mstage Phase5 verify    | self %6.3f | avg %6.3f | min %6.3f (%6d) | max %6.3f (%6d)",
              agg.self, agg.avg, agg.min, agg.loc_min, agg.max, agg.loc_max);
     }
-    {
-        double dt = MPI_Wtime() - t0;
-        mys_aggregate_t agg = mys_aggregate_analysis(dt);
-        DLOG(0, "mstage setup total      | self %6.3f | avg %6.3f | min %6.3f (%6d) | max %6.3f (%6d)",
-             agg.self, agg.avg, agg.min, agg.loc_min, agg.max, agg.loc_max);
-    }
 #endif
 }
 
-/* ------------------------------------------------------------------ */
-/*  mstage: run                                                        */
-/* ------------------------------------------------------------------ */
-
-template<typename T> void gtc_trans_mstage_run(gtc_trans* t, MPI_Comm comm, T* data, const int strides[4])
-{
-    gtc_grid* g          = t->grid;
-    gtc_trans_mstage* sm = t->sm;
-
-    for (int s = 0; s < sm->num_stages; s++) {
-        auto& st  = sm->stages[s];
-        T* sbuf   = (T*)sm->send_bufs[s];
-        T* rbuf   = (T*)sm->recv_bufs[s];
-        int nreqs = 0;
-
-        /* Prepare send buffer */
-        for (int i = 0; i < (int)st.sends.size(); i++) {
-            const auto& act = st.sends[i];
-            if (act.type == PACK_SEND) {
-                pack_overlap<T>(
-                    data, g->xst, g->yst, g->zst, g->wst, strides, act.pack_send.ovlp,
-                    &sbuf[st.send_buf_offsets[i]]
-                );
-            } else {
-                memcpy(&sbuf[st.send_buf_offsets[i]], (T*)sm->fwd_bufs[act.fwd_send.fwd_buf_idx], act.payload_count * sizeof(T));
-            }
-        }
-
-        /* Post Irecv */
-        for (int i = 0; i < (int)st.recvs.size(); i++) {
-            const auto& act = st.recvs[i];
-            MPI_Irecv(
-                &rbuf[st.recv_buf_offsets[i]], act.payload_count * (int)sizeof(T), MPI_BYTE, act.peer_rank, 8310 + s, comm,
-                &sm->reqs_buf[nreqs++]
-            );
-        }
-
-        /* Post Isend */
-        for (int i = 0; i < (int)st.sends.size(); i++) {
-            const auto& act = st.sends[i];
-            MPI_Isend(
-                &sbuf[st.send_buf_offsets[i]], act.payload_count * (int)sizeof(T), MPI_BYTE, act.peer_rank, 8310 + s, comm,
-                &sm->reqs_buf[nreqs++]
-            );
-        }
-
-        /* Waitall */
-        if (nreqs > 0)
-            MPI_Waitall(nreqs, sm->reqs_buf.data(), MPI_STATUSES_IGNORE);
-
-        /* Process received data */
-        for (int i = 0; i < (int)st.recvs.size(); i++) {
-            const auto& act = st.recvs[i];
-            if (act.type == RECV_UNPACK) {
-                unpack_overlap<T>(
-                    &rbuf[st.recv_buf_offsets[i]], data, g->xst, g->yst, g->zst, g->wst, strides,
-                    act.recv_unpack.ovlp
-                );
-            } else {
-                memcpy((T*)sm->fwd_bufs[act.fwd_recv.fwd_buf_idx], &rbuf[st.recv_buf_offsets[i]], act.payload_count * sizeof(T));
-            }
-        }
-    }
-}
-
-
-template void gtc_trans_mstage_run<float>(gtc_trans*, MPI_Comm, float*, const int[4]);
-template void gtc_trans_mstage_run<double>(gtc_trans*, MPI_Comm, double*, const int[4]);
-template void gtc_trans_mstage_run<int32_t>(gtc_trans*, MPI_Comm, int32_t*, const int[4]);
-template void gtc_trans_mstage_run<int64_t>(gtc_trans*, MPI_Comm, int64_t*, const int[4]);
-
-void calc_mstage_chains_naive(gtc_trans_mstage* sm, gtc_grid* g)
-{
-    for (int i = 0; i < g->num_overlaps; i++) {
-        gtc_mstage_desc c = {};
-        c.ovlp            = &g->overlaps[i];
-        c.payload_count   = c.ovlp->count;
-        c.chain_len       = 2;
-        c.chain[0]        = g->my_rank;
-        c.chain[1]        = c.ovlp->rank;
-        sm->setup_descs.push_back(c);
-    }
-}
-
-void calc_mstage_chains_2stage_xiting(gtc_trans_mstage* sm, gtc_grid* g, int sender_color, int recv_color)
-{
-    int world_size  = g->world_size;
-    int* all_colors = g->all_colors;
-
-    int sender_size = 0, recv_size = 0;
-    for (int i = 0; i < world_size; i++) {
-        if (all_colors[i] == sender_color)
-            sender_size++;
-        if (all_colors[i] == recv_color)
-            recv_size++;
-    }
-
-    std::vector<int> sender_ranks(sender_size), recv_ranks(recv_size);
-    int si = 0, ri = 0;
-    for (int i = 0; i < world_size; i++) {
-        if (all_colors[i] == sender_color)
-            sender_ranks[si++] = i;
-        if (all_colors[i] == recv_color)
-            recv_ranks[ri++] = i;
-    }
-
-    auto calc_fwd = [&](int sender_local_idx_1, int recv_idx_1) -> int {
-        int group_size = recv_size;
-        int grp        = (sender_local_idx_1 - 1) / group_size;
-        int fwd        = grp * group_size + recv_idx_1;
-        if (fwd > sender_size)
-            fwd = ((fwd - 1) % sender_size) + 1;
-        return sender_ranks[fwd - 1];
-    };
-
-    int my_idx_1 = -1;
-    for (int i = 0; i < sender_size; i++)
-        if (sender_ranks[i] == g->my_rank) {
-            my_idx_1 = i + 1;
-            break;
-        }
-
-    for (int i = 0; i < g->num_overlaps; i++) {
-        int recv_idx_1 = -1;
-        for (int j = 0; j < recv_size; j++)
-            if (recv_ranks[j] == g->overlaps[i].rank) {
-                recv_idx_1 = j + 1;
-                break;
-            }
-        int fwd_rank = calc_fwd(my_idx_1, recv_idx_1);
-
-        gtc_mstage_desc c = {};
-        c.ovlp            = &g->overlaps[i];
-        c.payload_count   = c.ovlp->count;
-        c.chain_len       = 3;
-        c.chain[0]        = g->my_rank;
-        c.chain[1]        = fwd_rank;
-        c.chain[2]        = c.ovlp->rank;
-        sm->setup_descs.push_back(c);
-    }
-}
-
-void calc_mstage_chains_2stage_grouping(gtc_trans_mstage* sm, gtc_grid* g, int sender_color, int recv_color)
-{
-    int world_size  = g->world_size;
-    int* all_colors = g->all_colors;
-
-    std::vector<int> senders, recvers;
-    for (int i = 0; i < world_size; i++) {
-        if (all_colors[i] == sender_color)
-            senders.push_back(i);
-        if (all_colors[i] == recv_color)
-            recvers.push_back(i);
-    }
-
-    int S = (int)senders.size();
-    int R = (int)recvers.size();
-
-    int Gs              = (int)ceil(sqrt((double)S));
-    int Gr              = (int)ceil(sqrt((double)R));
-    int sgrp_size       = (S + Gs - 1) / Gs;
-    int rgrp_size       = (R + Gr - 1) / Gr;
-    int total_fwd_slots = Gs * Gr;
-
-    std::vector<int> fwd_ranks(total_fwd_slots);
-    for (int k = 0; k < total_fwd_slots; k++) fwd_ranks[k] = (int)((long long)k * world_size / total_fwd_slots);
-
-    int my_sidx = -1;
-    for (int i = 0; i < S; i++)
-        if (senders[i] == g->my_rank) {
-            my_sidx = i;
-            break;
-        }
-    int my_sg = my_sidx / sgrp_size;
-
-    for (int i = 0; i < g->num_overlaps; i++) {
-        int ridx = -1;
-        for (int j = 0; j < R; j++)
-            if (recvers[j] == g->overlaps[i].rank) {
-                ridx = j;
-                break;
-            }
-        int rg   = ridx / rgrp_size;
-        int slot = my_sg * Gr + rg;
-        assert(slot >= 0 && slot < total_fwd_slots);
-        int fwd_rank = fwd_ranks[slot];
-
-        gtc_mstage_desc c = {};
-        c.ovlp            = &g->overlaps[i];
-        c.payload_count   = c.ovlp->count;
-        c.chain_len       = 3;
-        c.chain[0]        = g->my_rank;
-        c.chain[1]        = fwd_rank;
-        c.chain[2]        = c.ovlp->rank;
-        sm->setup_descs.push_back(c);
-    }
-}
-
-/*
- * 3-stage grouping: sender → fwd1 → fwd2 → receiver  (chain_len = 4)
- *
- * Uses cbrt-based decomposition so every stage has fan-in/fan-out ≈ cbrt(N):
- *   - Senders:   Gs1 super-groups × Gs2 sub-groups, each sub-group ≈ cbrt(S) members
- *   - Receivers: Gr1 super-groups × Gr2 sub-groups, each sub-group ≈ cbrt(R) members
- *   - fwd1 indexed by (sender_sub_group, receiver_super_group)
- *       fan-in  from senders  ≈ cbrt(S)   (one sub-group)
- *       fan-out to fwd2       ≈ cbrt(R)   (Gr2 sub-groups inside one receiver super-group)
- *   - fwd2 indexed by (sender_super_group, receiver_sub_group)
- *       fan-in  from fwd1     ≈ cbrt(S)   (Gs2 sub-groups inside one sender super-group)
- *       fan-out to receivers  ≈ cbrt(R)   (one sub-group)
- */
-void calc_mstage_chains_3stage_grouping(gtc_trans_mstage* sm, gtc_grid* g, int sender_color, int recv_color)
-{
-    int world_size  = g->world_size;
-    int* all_colors = g->all_colors;
-
-    std::vector<int> senders, recvers;
-    for (int i = 0; i < world_size; i++) {
-        if (all_colors[i] == sender_color) senders.push_back(i);
-        if (all_colors[i] == recv_color)   recvers.push_back(i);
-    }
-
-    int S = (int)senders.size();
-    int R = (int)recvers.size();
-
-    int Gs1 = std::max(1, (int)ceil(cbrt((double)S)));
-    int Gs2 = std::max(1, (int)ceil(cbrt((double)S)));
-    int total_sender_subgroups   = Gs1 * Gs2;
-    int sgrp_size                = (S + total_sender_subgroups - 1) / total_sender_subgroups;
-
-    int Gr1 = std::max(1, (int)ceil(cbrt((double)R)));
-    int Gr2 = std::max(1, (int)ceil(cbrt((double)R)));
-    int total_receiver_subgroups = Gr1 * Gr2;
-    int rgrp_size                = (R + total_receiver_subgroups - 1) / total_receiver_subgroups;
-
-    int total_fwd1_slots = total_sender_subgroups * Gr1;
-    int total_fwd2_slots = Gs1 * total_receiver_subgroups;
-
-    std::vector<int> fwd1_ranks(total_fwd1_slots);
-    std::vector<int> fwd2_ranks(total_fwd2_slots);
-    for (int k = 0; k < total_fwd1_slots; k++)
-        fwd1_ranks[k] = (int)((long long)k * world_size / total_fwd1_slots);
-    for (int k = 0; k < total_fwd2_slots; k++)
-        fwd2_ranks[k] = (int)((long long)k * world_size / total_fwd2_slots);
-
-    int my_sidx = -1;
-    for (int i = 0; i < S; i++)
-        if (senders[i] == g->my_rank) { my_sidx = i; break; }
-    int my_gssl = my_sidx / sgrp_size;   // global sender sub-group index
-    int my_ssg  = my_gssl / Gs2;          // sender super-group index
-
-    DLOG(0, "mstage 3stage_grouping: S=%d R=%d Gs1=%d Gs2=%d sgrp_size=%d Gr1=%d Gr2=%d rgrp_size=%d fwd1_slots=%d fwd2_slots=%d",
-         S, R, Gs1, Gs2, sgrp_size, Gr1, Gr2, rgrp_size, total_fwd1_slots, total_fwd2_slots);
-
-    for (int i = 0; i < g->num_overlaps; i++) {
-        int ridx = -1;
-        for (int j = 0; j < R; j++)
-            if (recvers[j] == g->overlaps[i].rank) { ridx = j; break; }
-        int grsl = ridx / rgrp_size;     // global receiver sub-group index
-        int rsg  = grsl / Gr2;            // receiver super-group index
-
-        int fwd1_slot = my_gssl * Gr1 + rsg;
-        int fwd2_slot = my_ssg * total_receiver_subgroups + grsl;
-        assert(fwd1_slot >= 0 && fwd1_slot < total_fwd1_slots);
-        assert(fwd2_slot >= 0 && fwd2_slot < total_fwd2_slots);
-
-        gtc_mstage_desc c = {};
-        c.ovlp            = &g->overlaps[i];
-        c.payload_count   = c.ovlp->count;
-        c.chain_len       = 4;
-        c.chain[0]        = g->my_rank;
-        c.chain[1]        = fwd1_ranks[fwd1_slot];
-        c.chain[2]        = fwd2_ranks[fwd2_slot];
-        c.chain[3]        = c.ovlp->rank;
-        sm->setup_descs.push_back(c);
-    }
-}

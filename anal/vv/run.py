@@ -165,7 +165,8 @@ def launch_verification(output_path, use_nc, namelist_path, platform, num_proces
                     os.environ["bin_to_nc_script"] = bin_to_nc_script
                     os.environ["bin_to_nc_num_proc"] = str(bin_to_nc_num_proc)
                     cmd_bin_to_nc = [
-                        "dsub", "-q", "q_ky_debug",
+                        # "dsub", "-q", "q_ky_debug",
+                        "dsub", "-q", "q_dida",
                         "-nn", str(bin_to_nc_num_nodes), "--replica", str(bin_to_nc_num_nodes),
                         "-n", "dida_bin_to_nc", "-x", "job",
                         "-oo", os.path.join(pwdcase, "bin_to_nc_log.out"),
@@ -252,12 +253,14 @@ if __name__ == "__main__":
     base_root = "/home/share/zhouyongxiao/weihao/DIDA26-output/test"
     base_root = "/home/share/zhouyongxiao/DIDA-zyx/test/"
     base_root = "/home/thdida_group/zhouyx/data/DIDA/test/"
+    base_root = "/home/share/zhouyongxiao/huanghaopeng/DIDA26-260325/test/"
     # cases = ["ht-3600.1", "ht-5280.1"]
     # cases = ["ht-3600.1"]
     # cases = ["ht-s256-192.1", "ht-s256-288.1", "ht-s256-480.1", "ht-s256-1392.1", "ht-s364-192", "ht-s364-480"]
     # cases = ["ht-s256-1392.1"]
     # cases = ["L1-25km-cfengwu-gt-x86", "L1-25km-python-mct-x86", "L1-25km-cfengwu-gtc-x86"]
-    cases = ["L1-25km-gtc"]
+    # cases = ["L1-25km-gtc"]
+    cases = ["hhp.s264-850.10"]
 
     # 检测平台
     platform = get_platform()

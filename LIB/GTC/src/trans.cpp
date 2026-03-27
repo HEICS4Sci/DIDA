@@ -18,12 +18,13 @@ gtc_trans *gtc_trans_create(gtc_grid *grid, const char *mode,
 
 void gtc_trans_setup(gtc_trans *t) {
     if (t->setup_done) return;
-    if (t->mode == GTC_MODE_NAIVE)
+    if (t->mode == GTC_MODE_NAIVE) {
         gtc_trans_naive_setup(t);
-    else if (t->mode == GTC_MODE_2STAGE)
+    } else if (t->mode == GTC_MODE_2STAGE) {
         gtc_trans_2stage_setup(t);
-    else if (t->mode == GTC_MODE_MSTAGE)
+    } else if (t->mode == GTC_MODE_MSTAGE) {
         gtc_trans_mstage_setup(t);
+    }
     t->setup_done = 1;
 }
 

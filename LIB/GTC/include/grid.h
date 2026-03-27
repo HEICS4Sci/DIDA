@@ -17,6 +17,7 @@ struct gtc_grid {
     int my_color, my_rank;
     int world_size;
     int *all_colors;      /* all_colors[i] = color of rank i */
+    int *all_grids;     /* all_grids[i*8+0..7] = {xst,xed,yst,yed,zst,zed,wst,wed} of rank i */
     int xst, xed, yst, yed;
     int zst, zed, wst, wed;
     int nx, ny, nz, nw;

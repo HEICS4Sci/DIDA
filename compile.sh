@@ -3,10 +3,14 @@
 # 默认 0；改为 1 或 ON，或 export DIDA_BUILD_STATIC_LIB=1
 # DIDA_BUILD_STATIC_LIB=1
 : "${DIDA_BUILD_STATIC_LIB:=0}"
+# KP 静态配置：是否在编译完成后生成 NUMA 独立副本（build/noshared_libraries）
+# 0=关闭，1=开启（仅对 DIDA_PLATFORM=kp 生效）
+ENABLE_NUMA_DUPLICATION=1
 
 DIDAROOT=$PWD
 build_dir=build
 threads=24
+
 
 # 如果传入第一个参数，优先用它设置DIDA_PLATFORM，否则用环境变量
 if [[ -n "$1" ]]; then
@@ -104,8 +108,31 @@ fi
 
 if [ -e dida.exe ]; then
   echo '     'dida.exe created!
+  # KP：可选在 build 目录内生成 NUMA 独立副本（noshared_libraries/numa_*）
+  if [[ "$DIDA_PLATFORM" == "kp" && "$ENABLE_NUMA_DUPLICATION" == "1" ]]; then
+    if [[ -x "./dida.exe" ]]; then
+      NUMA_DUP_SH="${DIDAROOT}/test/submit/numa_duplication.sh"
+      PATCH_ELF_SRC="${DIDAROOT}/test/submit/patchelf"
+      if [[ ! -f "${NUMA_DUP_SH}" ]]; then
+        echo "[WARN] ENABLE_NUMA_DUPLICATION=1 但未找到 ${NUMA_DUP_SH}，跳过。"
+      elif [[ ! -x "./patchelf" ]]; then
+        if [[ -x "${PATCH_ELF_SRC}" ]]; then
+          ln -sf "${PATCH_ELF_SRC}" ./patchelf
+        else
+          echo "[WARN] 未找到可执行 patchelf（${PATCH_ELF_SRC}），跳过 NUMA duplication。"
+        fi
+      fi
+
+      if [[ -f "${NUMA_DUP_SH}" && -x "./patchelf" ]]; then
+        echo "=== NUMA duplication begin $(date '+%Y-%m-%d %H:%M:%S.%N') ==="
+        bash "${NUMA_DUP_SH}" ./dida.exe
+        echo "=== NUMA duplication end   $(date '+%Y-%m-%d %H:%M:%S.%N') ==="
+        echo "NUMA binaries generated at: ${PWD}/noshared_libraries"
+      fi
+    else
+      echo "[WARN] dida.exe 不存在或不可执行，跳过 NUMA duplication。"
+    fi
+  fi
 else
   echo '     'dida.exe NOT created!
 fi
-sleep 1
-
