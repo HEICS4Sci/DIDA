@@ -110,6 +110,8 @@ subroutine letkf_init(nlat_in, nlon_in, n_in, pid_in, &
 
    call comm_info_init(pos2id)
 
+   regular_neighbor_obs_num_filled = .false.
+
    ! call mpal_init(precision)
 
 ! #if (DEBUG_PRINT == 1)

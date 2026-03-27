@@ -483,6 +483,111 @@ contains
 
   end subroutine allocate_obslist_regular
 
+  ! 与 allocate_obslist_regular 中 obs_num 计数一致，供 da_skip_obs_num_comm 时本地填充邻居 obs_num（不分配观测数组）
+  subroutine regular_obs_num_for_bounds(lats, late, lons, lone, nout)
+    integer, intent(in)  :: lats, late, lons, lone
+    integer, intent(out) :: nout
+
+    integer :: obs_lon_num, obs_lat_num
+    integer :: obs_vertex_id(4)
+    real(8), parameter :: pi = 4.0d0*atan(1.0d0)
+    real(8) :: avg_lat, lat_deg, lat_abs, factor
+    integer :: j, last_taken, step_lat_i, nglobal, iloc
+    integer :: j_mid, j_sym, i, m, itmp, k, ii
+    integer :: obs_num_count
+    integer, allocatable :: tmp_lat_list(:)
+    integer, allocatable :: lat_idx_loc(:)
+    integer :: pln, plstep
+
+#if (SINGLE_POINT == 1)
+    nout = 1
+#else
+    obs_vertex_id(1) = obs_hrz_interval_lon - mod(lons - 1, obs_hrz_interval_lon) + lons
+    obs_vertex_id(2) = -mod(lone - 1, obs_hrz_interval_lon) + lone
+    if (mod(lons - 1, obs_hrz_interval_lon) < 1) then
+      obs_vertex_id(1) = obs_vertex_id(1) - obs_hrz_interval_lon
+    end if
+    obs_lon_num = (obs_vertex_id(2) - obs_vertex_id(1)) / obs_hrz_interval_lon + 1
+
+    if (lat_a >= 90.0d0 .or. lat_b >= 90.0d0) then
+      obs_vertex_id(3) = obs_hrz_interval_lat - mod(lats - mod(num_lat/2, obs_hrz_interval_lat), obs_hrz_interval_lat) + lats
+      obs_vertex_id(4) = -mod(late - mod(num_lat/2, obs_hrz_interval_lat), obs_hrz_interval_lat) + late
+      if (mod(lats - mod(num_lat/2, obs_hrz_interval_lat), obs_hrz_interval_lat) < 1) &
+        obs_vertex_id(3) = obs_vertex_id(3) - obs_hrz_interval_lat
+      obs_lat_num = (obs_vertex_id(4) - obs_vertex_id(3)) / obs_hrz_interval_lat + 1
+      nout = obs_lon_num * obs_lat_num
+    else
+      avg_lat = 180.0d0 / dble(num_lat - 1)
+      j_mid = (num_lat + 1) / 2
+      allocate(tmp_lat_list(num_lat))
+      nglobal = 0
+      last_taken = 1
+      do j = 1, j_mid
+        lat_deg = 90.0d0 - dble(j - 1)*avg_lat
+        lat_abs = abs(lat_deg)
+        if (lat_abs <= lat_a) then
+          factor = 1.0d0
+        else if (lat_abs <= lat_b) then
+          factor = cos(lat_abs*pi/180.0d0) / cos(lat_a*pi/180.0d0)
+        else
+          factor = cos(lat_b*pi/180.0d0) / cos(lat_a*pi/180.0d0)
+        end if
+        step_lat_i = max(1, floor(dble(obs_hrz_interval_lat) / factor))
+        if ((j == 1) .or. (j - last_taken) >= step_lat_i) then
+          nglobal = nglobal + 1
+          tmp_lat_list(nglobal) = j
+          last_taken = j
+        end if
+      end do
+      do k = 1, nglobal
+        j_sym = num_lat + 1 - tmp_lat_list(k)
+        if (j_sym > j_mid) then
+          nglobal = nglobal + 1
+          tmp_lat_list(nglobal) = j_sym
+        end if
+      end do
+      do i = 1, nglobal - 1
+        m = i
+        do k = i + 1, nglobal
+          if (tmp_lat_list(k) < tmp_lat_list(m)) m = k
+        end do
+        if (m /= i) then
+          itmp = tmp_lat_list(i)
+          tmp_lat_list(i) = tmp_lat_list(m)
+          tmp_lat_list(m) = itmp
+        end if
+      end do
+      obs_lat_num = 0
+      do k = 1, nglobal
+        if (tmp_lat_list(k) >= lats .and. tmp_lat_list(k) <= late) obs_lat_num = obs_lat_num + 1
+      end do
+      allocate(lat_idx_loc(obs_lat_num))
+      iloc = 0
+      do k = 1, nglobal
+        if (tmp_lat_list(k) >= lats .and. tmp_lat_list(k) <= late) then
+          iloc = iloc + 1
+          lat_idx_loc(iloc) = tmp_lat_list(k)
+        end if
+      end do
+      pln = min(obs_pole_lon_num, num_lon)
+      plstep = max(1, num_lon / pln)
+      obs_num_count = 0
+      do k = 1, obs_lat_num
+        if (lat_idx_loc(k) == 1 .or. lat_idx_loc(k) == num_lat) then
+          do ii = 1, pln
+            if (1 + (ii - 1)*plstep >= lons .and. 1 + (ii - 1)*plstep <= lone) obs_num_count = obs_num_count + 1
+          end do
+        else
+          obs_num_count = obs_num_count + obs_lon_num
+        end if
+      end do
+      nout = obs_num_count
+      deallocate(lat_idx_loc)
+      deallocate(tmp_lat_list)
+    end if
+#endif
+  end subroutine regular_obs_num_for_bounds
+
   subroutine allocate_obslist_by_num(obstypename, obs_num_in, obsinfo)
 
     integer, intent(in) :: obs_num_in

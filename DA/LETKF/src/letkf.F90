@@ -11,6 +11,8 @@ module letkf_mod
 
   use read_obs_mod
   use pro_info
+  use coupler_config, only: da_skip_obs_num_comm
+  use da_namelist_mod, only: if_regular
   use flogger
   use check_nan_mod
   use dida_timing_mod
@@ -163,6 +165,8 @@ module letkf_mod
 
 ! comm_letkf : communication group
   integer :: comm_letkf
+
+  logical, save :: regular_neighbor_obs_num_filled = .false.
 
 ! redis rc
   ! type(c_ptr) :: letkf_rc
