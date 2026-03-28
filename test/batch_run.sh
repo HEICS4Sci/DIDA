@@ -57,3 +57,13 @@ sh run.sh strong-s264-3650-l18000 namelists/perf-test/strong-s264-3650/l18000.in
 sh run.sh strong-s264-3650-l29664 namelists/perf-test/strong-s264-3650/l29664.input
 sh run.sh strong-s264-3650-l46368 namelists/perf-test/strong-s264-3650/l46368.input
 sh run.sh strong-s264-3650-l77040 namelists/perf-test/strong-s264-3650/l77040.input
+
+# --- strong-s264-5300 (strong scaling: fixed ens=5300, varying LETKF procs) ---
+sh run.sh strong-s264-5300-l4224 namelists/perf-test/strong-s264-5300/l4224.input
+sh run.sh strong-s264-5300-l6336 namelists/perf-test/strong-s264-5300/l6336.input
+sh run.sh strong-s264-5300-l10560 namelists/perf-test/strong-s264-5300/l10560.input
+sh run.sh strong-s264-5300-l18000 namelists/perf-test/strong-s264-5300/l18000.input
+sh run.sh strong-s264-5300-l29664 namelists/perf-test/strong-s264-5300/l29664.input
+sh run.sh strong-s264-5300-l46368 namelists/perf-test/strong-s264-5300/l46368.input
+sh run.sh strong-s264-5300-l77040 namelists/perf-test/strong-s264-5300/l77040.input
+sh run.sh strong-s264-5300-l111840 namelists/perf-test/strong-s264-5300/l111840.input

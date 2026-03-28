@@ -66,6 +66,9 @@
     da_skip_obs_num_comm = .true.
     vert_coord_template = 'wrf_l32'
     vert_coord_scheme = 'hybrid'
+    decouple_enabled = .false.
+    da_obs_comm_ngroup = 1
+    fengwu_duplication = 16
 /
 
 &namelist_atm

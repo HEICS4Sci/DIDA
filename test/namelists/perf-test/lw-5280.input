@@ -64,6 +64,11 @@
     da_skip_obs_num_comm = .false.
     vert_coord_template = 'wrf_l32'
     vert_coord_scheme = 'hybrid'
+    da_px = 0
+    da_py = 0
+    da_proc_partition = 'lon_contiguous'
+    da_obs_comm_ngroup = 1
+    fengwu_duplication = 16
 /
 
 &namelist_atm
