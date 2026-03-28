@@ -187,9 +187,46 @@ contains
     call begin_log_and_timing(TID_NN_MODEL_INIT)
     ! cfengwu 时先 init 并取模型通道数，再按模型 in/out 分配 buffer（out 可为 138）；否则用 dnn_max
     if (cfengwu_enabled) then
-      call log_notice_root("BEGIN: fengwu_init")
-      nn_ierr = fengwu_init_opt(trim(fengwu_config_file), trim(fengwu_checkpoint_path), &
-                                trim(fengwu_mean_file), trim(fengwu_std_file))
+      block
+        integer :: ncopy_eff, iseg, iv, fw_base, fw_rem, fw_thr
+        character(512) :: fw_cfg, fw_ckpt, fw_mean, fw_std
+
+        ncopy_eff = fengwu_duplication
+        if (ncopy_eff < 1) ncopy_eff = 1
+
+        if (ncopy_eff > 1) then
+          fw_base = nn_comm_sz / ncopy_eff
+          fw_rem = mod(nn_comm_sz, ncopy_eff)
+          fw_thr = fw_rem * (fw_base + 1)
+          if (nn_comm_rk < fw_thr) then
+            iseg = nn_comm_rk / (fw_base + 1) + 1
+          else
+            iseg = fw_rem + (nn_comm_rk - fw_thr) / fw_base + 1
+          end if
+          fw_cfg = trim(fengwu_config_file)//'.'//to_str(iseg)
+          fw_ckpt = trim(fengwu_checkpoint_path)//'.'//to_str(iseg)
+          fw_mean = trim(fengwu_mean_file)//'.'//to_str(iseg)
+          fw_std = trim(fengwu_std_file)//'.'//to_str(iseg)
+          call log_notice("fengwu_duplication="//to_str(ncopy_eff)//" nn_comm_rk="//to_str(nn_comm_rk)// &
+            " -> segment "//to_str(iseg))
+          call log_notice_root("fengwu_duplication="//to_str(ncopy_eff)//" nn_comm_sz="//to_str(nn_comm_sz)// &
+            ": listing all suffixed FengWu paths (segments 1.."//to_str(ncopy_eff)//")")
+          do iv = 1, ncopy_eff
+            call log_notice_root("fengwu["//to_str(iv)//"] config_file: "//trim(fengwu_config_file)//'.'//to_str(iv))
+            call log_notice_root("fengwu["//to_str(iv)//"] checkpoint: "//trim(fengwu_checkpoint_path)//'.'//to_str(iv))
+            call log_notice_root("fengwu["//to_str(iv)//"] mean_file: "//trim(fengwu_mean_file)//'.'//to_str(iv))
+            call log_notice_root("fengwu["//to_str(iv)//"] std_file: "//trim(fengwu_std_file)//'.'//to_str(iv))
+          end do
+        else
+          fw_cfg = fengwu_config_file
+          fw_ckpt = fengwu_checkpoint_path
+          fw_mean = fengwu_mean_file
+          fw_std = fengwu_std_file
+        end if
+
+        call log_notice_root("BEGIN: fengwu_init")
+        nn_ierr = fengwu_init_opt(trim(fw_cfg), trim(fw_ckpt), trim(fw_mean), trim(fw_std))
+      end block
       if (nn_ierr /= fengwu_ok) then
         call log_error_root("fengwu_init failed with code "//to_str(nn_ierr))
         nn_fengwu_in_ch = dnn_max

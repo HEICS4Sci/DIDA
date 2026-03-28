@@ -41,6 +41,7 @@
     ai_model_name             = "Fengwu" ! 支持 "Fuxi" or "Fengwu"
     ai_num_lev                = 69 ! Fuxi 70 ;  Fengwu 69
     cfengwu_enabled            = .true.
+    fengwu_duplication       = 1
     fengwu_config_file       = "/online1/thdida_group/share/exptest/fengwu-lite/configs/model_1440x721.yaml"
     fengwu_checkpoint_path   = "/online1/thdida_group/share/exptest/fengwu-lite/configs/weights_128x256_22.bin"
     fengwu_mean_file         = "/online1/thdida_group/share/exptest/fengwu-lite/configs/fengwu_mean.npy"

@@ -104,6 +104,8 @@ module coupler_config
   character(256) :: ai_model_name
   ! FengWu: enable/disable all FengWu API calls (init/run/normalization/finalize)
   logical :: cfengwu_enabled = .false.
+  ! FengWu: >1 时将 NN 进程均分为若干段，每段使用带下标的权重/配置路径（见 nn_coupler）
+  integer :: fengwu_duplication = 1
   ! FengWu: config/checkpoint/mean/std (EXPTEST_ROOT=/online1/thdida_group/share/exptest; 25km=1440x721, 100km=128x256)
   character(500) :: fengwu_config_file
   character(500) :: fengwu_checkpoint_path
@@ -183,6 +185,7 @@ module coupler_config
     ai_model_name         , &
     ai_num_lev            , &
     cfengwu_enabled       , &
+    fengwu_duplication    , &
     fengwu_config_file    , &
     fengwu_checkpoint_path, &
     fengwu_mean_file      , &
