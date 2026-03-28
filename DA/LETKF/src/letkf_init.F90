@@ -110,6 +110,9 @@ subroutine letkf_init(nlat_in, nlon_in, n_in, pid_in, &
 
    call comm_info_init(pos2id)
 
+   if (allocated(obs_comm_li)) deallocate (obs_comm_li)
+   if (allocated(obs_comm_lj)) deallocate (obs_comm_lj)
+   n_obs_comm_links = 0
    regular_neighbor_obs_num_filled = .false.
 
    ! call mpal_init(precision)

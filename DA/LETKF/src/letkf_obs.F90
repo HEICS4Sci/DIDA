@@ -301,12 +301,13 @@ subroutine comm_obs_data(ntimes)
 
    integer :: ierr
    integer :: requests, id
+   integer :: igroup, ns, ifield, nfield
    integer, allocatable, dimension(:) :: request
    integer, allocatable, dimension(:, :) :: status
    integer :: lats_n, late_n, lons_n, lone_n
    integer :: n_neigh_dbg, n_comm_neigh_dbg
    integer, allocatable :: neigh_sort(:), comm_neigh_sort(:), comm_neigh_obs_cnt(:)
-   integer :: ns, ns2, itmp, show_n, obs_cnt_sum
+   integer :: ns2, itmp, show_n, obs_cnt_sum
    logical :: has_obs_neigh
    character(len=12000) :: line_buf
    character(len=32) :: id_buf
@@ -341,10 +342,27 @@ subroutine comm_obs_data(ntimes)
    call GPTLstart("obs num comm")
    call begin_log_and_timing(TID_COMM_OBS_NUM_MPI)
 
-   if (if_regular .and. da_skip_obs_num_comm) then
-      call log_notice_root("SKIP obs_num_comm")
-      requests = 0
-      if (.not. regular_neighbor_obs_num_filled) then
+   ! 全局一次：邻居 (i,j) 链接表；skip 时再在此填本地邻居 obs_num
+   if (.not. regular_neighbor_obs_num_filled) then
+      n_obs_comm_links = 0
+      do i = -north_n, south_n
+         do j = -obs_lc(i)%west_n, obs_lc(i)%east_n
+            if (i == 0 .and. j == 0) cycle
+            n_obs_comm_links = n_obs_comm_links + 1
+         end do
+      end do
+      allocate (obs_comm_li(n_obs_comm_links))
+      allocate (obs_comm_lj(n_obs_comm_links))
+      ns = 0
+      do i = -north_n, south_n
+         do j = -obs_lc(i)%west_n, obs_lc(i)%east_n
+            if (i == 0 .and. j == 0) cycle
+            ns = ns + 1
+            obs_comm_li(ns) = i
+            obs_comm_lj(ns) = j
+         end do
+      end do
+      if (if_regular .and. da_skip_obs_num_comm) then
          do i = -north_n, south_n
             do j = -obs_lc(i)%west_n, obs_lc(i)%east_n
                if (i == 0 .and. j == 0) cycle
@@ -355,73 +373,48 @@ subroutine comm_obs_data(ntimes)
                end do
             end do
          end do
-         regular_neighbor_obs_num_filled = .true.
       end if
-   else
-      call log_notice_root("PERFORM obs_num_comm")
+      regular_neighbor_obs_num_filled = .true.
+   end if
+
+   if (if_regular .and. da_skip_obs_num_comm) then
+      call log_notice_root("[letkf_obs] SKIP obs_num_comm: da_obs_comm_ngroup="//to_str(da_obs_comm_ngroup)// &
+         " n_neighbor_links="//to_str(n_obs_comm_links)//" (group key mod(letkf_rk+neighbour_id,N))")
       requests = 0
-      do i = -north_n, south_n
-         do j = -obs_lc(i)%west_n, obs_lc(i)%east_n
-            if (i .ne. 0 .or. j .ne. 0) then
+   else
+      call log_notice_root("[letkf_obs] PERFORM obs_num_comm: da_obs_comm_ngroup="//to_str(da_obs_comm_ngroup)// &
+         " n_neighbor_links="//to_str(n_obs_comm_links)//" (group key mod(letkf_rk+neighbour_id,N))")
 
-               ! tx = global_bx + i
-               ! ty = mod(global_by + j - 1, global_ny) + 1
-               !call pos2id(tx - 1, ty - 1, neighbour_id)
-
-               neighbour_id = obs_lc(i)%nid(j)
-
-               do k = 1, obs_type_num
-
-                  requests = requests + 1
-
-                  call mpi_irecv(obs_lc(i)%obs_data(k, j)%obs_num, 1, &
-                     MPI_INTEGER, neighbour_id, k, comm_letkf, &
-                     request(requests), ierr)
-
-                  ! requests = requests + 1
-
-                  ! call mpi_isend(obs_lc(0)%obs_data(k, 0)%obs_num, 1, &
-                  !    MPI_INTEGER, neighbour_id, k, comm_letkf, &
-                  !    request(requests), ierr)
-
-                  !print *, "LETKF id:", pid, trim(obs_type_list(k)), obs_lc(0)%obs_data(k, 0)%obs_num
-
-               end do
-            end if
+      do igroup = 0, da_obs_comm_ngroup - 1
+         requests = 0
+         do ns = 1, n_obs_comm_links
+            i = obs_comm_li(ns)
+            j = obs_comm_lj(ns)
+            neighbour_id = obs_lc(i)%nid(j)
+            if (mod(letkf_rk + neighbour_id, da_obs_comm_ngroup) /= igroup) cycle
+            do k = 1, obs_type_num
+               requests = requests + 1
+               call mpi_irecv(obs_lc(i)%obs_data(k, j)%obs_num, 1, &
+                  MPI_INTEGER, neighbour_id, k, comm_letkf, &
+                  request(requests), ierr)
+            end do
          end do
-      end do
 
-      do i = -north_n, south_n
-         do j = -obs_lc(i)%west_n, obs_lc(i)%east_n
-            if (i .ne. 0 .or. j .ne. 0) then
-
-               ! tx = global_bx + i
-               ! ty = mod(global_by + j - 1, global_ny) + 1
-               !call pos2id(tx - 1, ty - 1, neighbour_id)
-
-               neighbour_id = obs_lc(i)%nid(j)
-
-               do k = 1, obs_type_num
-
-                  ! requests = requests + 1
-
-                  ! call mpi_irecv(obs_lc(i)%obs_data(k, j)%obs_num, 1, &
-                  !    MPI_INTEGER, neighbour_id, k, comm_letkf, &
-                  !    request(requests), ierr)
-
-                  ! requests = requests + 1
-
-                  call mpi_send(obs_lc(0)%obs_data(k, 0)%obs_num, 1, &
-                     MPI_INTEGER, neighbour_id, k, comm_letkf, ierr)
-
-                  !print *, "LETKF id:", pid, trim(obs_type_list(k)), obs_lc(0)%obs_data(k, 0)%obs_num
-
-               end do
-            end if
+         do ns = 1, n_obs_comm_links
+            i = obs_comm_li(ns)
+            j = obs_comm_lj(ns)
+            neighbour_id = obs_lc(i)%nid(j)
+            if (mod(letkf_rk + neighbour_id, da_obs_comm_ngroup) /= igroup) cycle
+            do k = 1, obs_type_num
+               call mpi_send(obs_lc(0)%obs_data(k, 0)%obs_num, 1, &
+                  MPI_INTEGER, neighbour_id, k, comm_letkf, ierr)
+            end do
          end do
-      end do
 
-      call mpi_waitall(requests, request(1:requests), status(:, 1:requests), ierr)
+         if (requests > 0) then
+            call mpi_waitall(requests, request(1:requests), status(:, 1:requests), ierr)
+         end if
+      end do
    end if
 
    ! if (ntimes == 0) then
@@ -508,8 +501,6 @@ subroutine comm_obs_data(ntimes)
    call end_log_and_timing(TID_COMM_OBS_NUM_MPI)
    call GPTLstop("obs num comm")
 
-   !call log_notice("obs num comm done!")
-
    call GPTLstart("obs num allocate")
    call begin_log_and_timing(TID_COMM_OBS_ALLOCATE)
 
@@ -537,17 +528,6 @@ subroutine comm_obs_data(ntimes)
 #define dest obs_lc(i)%obs_data(k, j)
 #define self obs_lc(0)%obs_data(k, 0)
 
-!     do i = -north_n, south_n
-!         do j = -obs_lc(i)%west_n, obs_lc(i)%east_n
-!             do k = 1, obs_type_num
-!                 print 668, "LETKF id: ", pid, " lc", i, "ea", j, &
-!                 "num", dest%obs_num, "neighbour", obs_lc(i)%nid(j)
-! 668             format(A10, I5, A3, I5, A3, I5, A4, I5, A10, I5)
-!                 print *
-!             end do
-!         end do
-!     end do
-
    call GPTLstart("barrier_in_comm_obs_data")
    call begin_log_and_timing(TID_LBAR_IN_COMM_OBS)
    call MPI_Barrier(comm_letkf, ierr)
@@ -557,118 +537,228 @@ subroutine comm_obs_data(ntimes)
    call GPTLstart("obs data comm")
    call begin_log_and_timing(TID_COMM_OBS_DATA_MPI)
 
-   requests = 0
-   do k = 1, obs_type_num
+   if (vert_dist .gt. 0) then
+      nfield = 6
+   else
+      nfield = 5
+   end if
 
-      do i = -north_n, south_n
-         do j = -obs_lc(i)%west_n, obs_lc(i)%east_n
-            if (i .ne. 0 .or. j .ne. 0) then
+   if (ntimes .gt. 0) then
+      call log_notice_root("[letkf_obs] obs_data_comm: mode=bulk ntimes="//to_str(ntimes)//" nfield="//to_str(nfield)// &
+         " da_obs_comm_ngroup="//to_str(da_obs_comm_ngroup))
+   else
+      call log_notice_root("[letkf_obs] obs_data_comm: mode=staged(field x group) ntimes="//to_str(ntimes)//" nfield="// &
+         to_str(nfield)//" da_obs_comm_ngroup="//to_str(da_obs_comm_ngroup)//" n_neighbor_links="//to_str(n_obs_comm_links))
+   end if
 
-               ! tx = global_bx + i
-               ! ty = mod(global_by + j - 1, global_ny) + 1
-               ! call pos2id(tx - 1, ty - 1, neighbour_id)
+   ! ntimes==0：分变量+分组；ntimes>0：大块通信（skip 与 PERFORM 均已具备 obs_comm）
+   if (ntimes .gt. 0) then
 
-               neighbour_id = obs_lc(i)%nid(j)
+      requests = 0
+      do k = 1, obs_type_num
 
-               !print *, "LETKF id", pid, "lc", i, "ea", j, neighbour_id
+         do i = -north_n, south_n
+            do j = -obs_lc(i)%west_n, obs_lc(i)%east_n
+               if (i .ne. 0 .or. j .ne. 0) then
 
-               !do k = 1, obs_type_num
-               !print *, "letkf_obs_debug", i, j, dest%obs_num
+                  neighbour_id = obs_lc(i)%nid(j)
 
-               if (dest%obs_num > 0) then
+                  if (dest%obs_num > 0) then
 
-                  requests = requests + 1
-                  recv_size = dest%obs_num
-                  call mpi_irecv(dest%lat(1), recv_size, &
-                     MPI_REAL8, neighbour_id, k * 6 + 1, comm_letkf, request(requests), ierr)
-
-                  requests = requests + 1
-                  recv_size = dest%obs_num
-                  call mpi_irecv(dest%lon(1), recv_size, &
-                     MPI_REAL8, neighbour_id, k * 6 + 2, comm_letkf, request(requests), ierr)
-
-                  requests = requests + 1
-                  recv_size = dest%obs_num * dest%obs_nz * dest%obs_nvar
-                  call mpi_irecv(dest%dis_yo(1, 1, 1), recv_size, &
-                     AYB_MPI_TYPE, neighbour_id, k * 6 + 3, comm_letkf, request(requests), ierr)
-
-                  requests = requests + 1
-                  recv_size = dest%obs_num * dest%obs_nz * dest%obs_nvar * ens
-                  call mpi_irecv(dest%pro_yb(1, 1, 1, 1), recv_size, &
-                     YB_MPI_TYPE, neighbour_id, k * 6 + 4, comm_letkf, request(requests), ierr)
-
-                  requests = requests + 1
-                  recv_size = dest%obs_num * dest%obs_nz * dest%obs_nvar
-                  call mpi_irecv(dest%obs_rinv(1, 1, 1), recv_size, &
-                     MPI_REAL8, neighbour_id, k * 6 + 5, comm_letkf, request(requests), ierr)
-                  
-                  if (vert_dist .gt. 0) then
                      requests = requests + 1
-                     recv_size = dest%obs_num * dest%obs_nz
-                     call mpi_irecv(dest%ph(1,1), recv_size, &
-                     MPI_REAL8, neighbour_id, k * 6 + 6, comm_letkf, request(requests), ierr)
-                  end if
- 
-               end if
+                     recv_size = dest%obs_num
+                     call mpi_irecv(dest%lat(1), recv_size, &
+                        MPI_REAL8, neighbour_id, k * 6 + 1, comm_letkf, request(requests), ierr)
 
-               !end do
+                     requests = requests + 1
+                     recv_size = dest%obs_num
+                     call mpi_irecv(dest%lon(1), recv_size, &
+                        MPI_REAL8, neighbour_id, k * 6 + 2, comm_letkf, request(requests), ierr)
 
-            end if
-         end do
-      end do
-   end do
+                     requests = requests + 1
+                     recv_size = dest%obs_num * dest%obs_nz * dest%obs_nvar
+                     call mpi_irecv(dest%dis_yo(1, 1, 1), recv_size, &
+                        AYB_MPI_TYPE, neighbour_id, k * 6 + 3, comm_letkf, request(requests), ierr)
 
-   do k = 1, obs_type_num
+                     requests = requests + 1
+                     recv_size = dest%obs_num * dest%obs_nz * dest%obs_nvar * ens
+                     call mpi_irecv(dest%pro_yb(1, 1, 1, 1), recv_size, &
+                        YB_MPI_TYPE, neighbour_id, k * 6 + 4, comm_letkf, request(requests), ierr)
 
-      do i = south_n, -north_n, -1
-         do j = obs_lc(i)%east_n, -obs_lc(i)%west_n, -1
+                     requests = requests + 1
+                     recv_size = dest%obs_num * dest%obs_nz * dest%obs_nvar
+                     call mpi_irecv(dest%obs_rinv(1, 1, 1), recv_size, &
+                        MPI_REAL8, neighbour_id, k * 6 + 5, comm_letkf, request(requests), ierr)
 
-            if (i .ne. 0 .or. j .ne. 0) then
+                     if (vert_dist .gt. 0) then
+                        requests = requests + 1
+                        recv_size = dest%obs_num * dest%obs_nz
+                        call mpi_irecv(dest%ph(1,1), recv_size, &
+                        MPI_REAL8, neighbour_id, k * 6 + 6, comm_letkf, request(requests), ierr)
+                     end if
 
-               neighbour_id = obs_lc(i)%nid(j)
-
-               !do k = 1, obs_type_num
-
-               if (self%obs_num > 0) then
-
-                  send_size = self%obs_num
-                  call mpi_send(self%lat(1), send_size, &
-                     MPI_REAL8, neighbour_id, k * 6 + 1, comm_letkf, ierr)
-
-                  send_size = self%obs_num
-                  call mpi_send(self%lon(1), send_size, &
-                     MPI_REAL8, neighbour_id, k * 6 + 2, comm_letkf, ierr)
-
-                  send_size = self%obs_num * self%obs_nz * self%obs_nvar
-                  call mpi_send(self%dis_yo(1, 1, 1), send_size, &
-                     AYB_MPI_TYPE, neighbour_id, k * 6 + 3, comm_letkf, ierr)
-
-                  send_size = self%obs_num * self%obs_nz * self%obs_nvar * ens
-                  call mpi_send(self%pro_yb(1, 1, 1, 1), send_size, &
-                     YB_MPI_TYPE, neighbour_id, k * 6 + 4, comm_letkf, ierr)
-
-                  send_size = self%obs_num * self%obs_nz * self%obs_nvar
-                  call mpi_send(self%obs_rinv(1, 1, 1), send_size, &
-                     MPI_REAL8, neighbour_id, k * 6 + 5, comm_letkf, ierr)
-                  
-                  if (vert_dist .gt. 0) then
-                     send_size = self%obs_num * self%obs_nz
-                     call mpi_send(self%ph(1,1), send_size, &
-                     MPI_REAL8, neighbour_id, k * 6 + 6, comm_letkf, ierr)
                   end if
 
                end if
-
-               !end do
-
-            end if
-
+            end do
          end do
       end do
 
-   end do
+      do k = 1, obs_type_num
 
-   call mpi_waitall(requests, request(1:requests), status(:, 1:requests), ierr)
+         do i = south_n, -north_n, -1
+            do j = obs_lc(i)%east_n, -obs_lc(i)%west_n, -1
+
+               if (i .ne. 0 .or. j .ne. 0) then
+
+                  neighbour_id = obs_lc(i)%nid(j)
+
+                  if (self%obs_num > 0) then
+
+                     send_size = self%obs_num
+                     call mpi_send(self%lat(1), send_size, &
+                        MPI_REAL8, neighbour_id, k * 6 + 1, comm_letkf, ierr)
+
+                     send_size = self%obs_num
+                     call mpi_send(self%lon(1), send_size, &
+                        MPI_REAL8, neighbour_id, k * 6 + 2, comm_letkf, ierr)
+
+                     send_size = self%obs_num * self%obs_nz * self%obs_nvar
+                     call mpi_send(self%dis_yo(1, 1, 1), send_size, &
+                        AYB_MPI_TYPE, neighbour_id, k * 6 + 3, comm_letkf, ierr)
+
+                     send_size = self%obs_num * self%obs_nz * self%obs_nvar * ens
+                     call mpi_send(self%pro_yb(1, 1, 1, 1), send_size, &
+                        YB_MPI_TYPE, neighbour_id, k * 6 + 4, comm_letkf, ierr)
+
+                     send_size = self%obs_num * self%obs_nz * self%obs_nvar
+                     call mpi_send(self%obs_rinv(1, 1, 1), send_size, &
+                        MPI_REAL8, neighbour_id, k * 6 + 5, comm_letkf, ierr)
+
+                     if (vert_dist .gt. 0) then
+                        send_size = self%obs_num * self%obs_nz
+                        call mpi_send(self%ph(1,1), send_size, &
+                        MPI_REAL8, neighbour_id, k * 6 + 6, comm_letkf, ierr)
+                     end if
+
+                  end if
+
+               end if
+
+            end do
+         end do
+
+      end do
+
+      call mpi_waitall(requests, request(1:requests), status(:, 1:requests), ierr)
+
+   else
+
+      do ifield = 1, nfield
+         do igroup = 0, da_obs_comm_ngroup - 1
+            ! 每组在 comm_letkf 上的代表 rank：letkf_rk==igroup（与 mod(rk,N)==igroup 中最小 rank 一致）
+            if (letkf_rk == igroup) then
+               if (letkf_rk == 0) then
+                  call log_notice_root("[letkf_obs] staged obs_data: ifield="//to_str(ifield)//" igroup="//to_str(igroup)// &
+                     " (1=lat,2=lon,3=dis_yo,4=pro_yb,5=rinv,6=ph)")
+               else
+                  call log_notice("[letkf_obs] staged obs_data: ifield="//to_str(ifield)//" igroup="//to_str(igroup)// &
+                     " letkf_rk="//to_str(letkf_rk))
+               end if
+            end if
+            requests = 0
+            do k = 1, obs_type_num
+               do ns = 1, n_obs_comm_links
+                  i = obs_comm_li(ns)
+                  j = obs_comm_lj(ns)
+                  neighbour_id = obs_lc(i)%nid(j)
+                  if (mod(letkf_rk + neighbour_id, da_obs_comm_ngroup) /= igroup) cycle
+                  if (dest%obs_num > 0) then
+                     select case (ifield)
+                     case (1)
+                        requests = requests + 1
+                        recv_size = dest%obs_num
+                        call mpi_irecv(dest%lat(1), recv_size, &
+                           MPI_REAL8, neighbour_id, k * 6 + 1, comm_letkf, request(requests), ierr)
+                     case (2)
+                        requests = requests + 1
+                        recv_size = dest%obs_num
+                        call mpi_irecv(dest%lon(1), recv_size, &
+                           MPI_REAL8, neighbour_id, k * 6 + 2, comm_letkf, request(requests), ierr)
+                     case (3)
+                        requests = requests + 1
+                        recv_size = dest%obs_num * dest%obs_nz * dest%obs_nvar
+                        call mpi_irecv(dest%dis_yo(1, 1, 1), recv_size, &
+                           AYB_MPI_TYPE, neighbour_id, k * 6 + 3, comm_letkf, request(requests), ierr)
+                     case (4)
+                        requests = requests + 1
+                        recv_size = dest%obs_num * dest%obs_nz * dest%obs_nvar * ens
+                        call mpi_irecv(dest%pro_yb(1, 1, 1, 1), recv_size, &
+                           YB_MPI_TYPE, neighbour_id, k * 6 + 4, comm_letkf, request(requests), ierr)
+                     case (5)
+                        requests = requests + 1
+                        recv_size = dest%obs_num * dest%obs_nz * dest%obs_nvar
+                        call mpi_irecv(dest%obs_rinv(1, 1, 1), recv_size, &
+                           MPI_REAL8, neighbour_id, k * 6 + 5, comm_letkf, request(requests), ierr)
+                     case (6)
+                        if (vert_dist .gt. 0) then
+                           requests = requests + 1
+                           recv_size = dest%obs_num * dest%obs_nz
+                           call mpi_irecv(dest%ph(1,1), recv_size, &
+                           MPI_REAL8, neighbour_id, k * 6 + 6, comm_letkf, request(requests), ierr)
+                        end if
+                     end select
+                  end if
+               end do
+            end do
+
+            do k = 1, obs_type_num
+               do i = south_n, -north_n, -1
+                  do j = obs_lc(i)%east_n, -obs_lc(i)%west_n, -1
+                     if (i == 0 .and. j == 0) cycle
+                     neighbour_id = obs_lc(i)%nid(j)
+                     if (mod(letkf_rk + neighbour_id, da_obs_comm_ngroup) /= igroup) cycle
+                     if (self%obs_num > 0) then
+                        select case (ifield)
+                        case (1)
+                           send_size = self%obs_num
+                           call mpi_send(self%lat(1), send_size, &
+                              MPI_REAL8, neighbour_id, k * 6 + 1, comm_letkf, ierr)
+                        case (2)
+                           send_size = self%obs_num
+                           call mpi_send(self%lon(1), send_size, &
+                              MPI_REAL8, neighbour_id, k * 6 + 2, comm_letkf, ierr)
+                        case (3)
+                           send_size = self%obs_num * self%obs_nz * self%obs_nvar
+                           call mpi_send(self%dis_yo(1, 1, 1), send_size, &
+                              AYB_MPI_TYPE, neighbour_id, k * 6 + 3, comm_letkf, ierr)
+                        case (4)
+                           send_size = self%obs_num * self%obs_nz * self%obs_nvar * ens
+                           call mpi_send(self%pro_yb(1, 1, 1, 1), send_size, &
+                              YB_MPI_TYPE, neighbour_id, k * 6 + 4, comm_letkf, ierr)
+                        case (5)
+                           send_size = self%obs_num * self%obs_nz * self%obs_nvar
+                           call mpi_send(self%obs_rinv(1, 1, 1), send_size, &
+                              MPI_REAL8, neighbour_id, k * 6 + 5, comm_letkf, ierr)
+                        case (6)
+                           if (vert_dist .gt. 0) then
+                              send_size = self%obs_num * self%obs_nz
+                              call mpi_send(self%ph(1,1), send_size, &
+                              MPI_REAL8, neighbour_id, k * 6 + 6, comm_letkf, ierr)
+                           end if
+                        end select
+                     end if
+                  end do
+               end do
+            end do
+
+            if (requests > 0) then
+               call mpi_waitall(requests, request(1:requests), status(:, 1:requests), ierr)
+            end if
+         end do
+      end do
+
+   end if
 
    obs_ordered%obs_num = 0
    ! call log_notice("[letkf_obs] obs_ordered%obs_num init=0 ntimes=" // to_str(ntimes) // " rank=" // to_str(letkf_rk))

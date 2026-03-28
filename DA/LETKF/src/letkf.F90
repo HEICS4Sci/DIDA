@@ -11,7 +11,7 @@ module letkf_mod
 
   use read_obs_mod
   use pro_info
-  use coupler_config, only: da_skip_obs_num_comm
+  use coupler_config, only: da_skip_obs_num_comm, da_obs_comm_ngroup
   use da_namelist_mod, only: if_regular
   use flogger
   use check_nan_mod
@@ -167,6 +167,11 @@ module letkf_mod
   integer :: comm_letkf
 
   logical, save :: regular_neighbor_obs_num_filled = .false.
+
+  ! 非 skip 路径：comm_obs_data 一次枚举邻居 (i,j)（除 0,0），与 mpi 双层循环顺序一致
+  integer, dimension(:), allocatable, save :: obs_comm_li
+  integer, dimension(:), allocatable, save :: obs_comm_lj
+  integer, save :: n_obs_comm_links = 0
 
 ! redis rc
   ! type(c_ptr) :: letkf_rc

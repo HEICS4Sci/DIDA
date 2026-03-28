@@ -37,6 +37,10 @@ contains
       call log_error_root("da_proc_partition must be 'lat_contiguous' or 'lon_contiguous', got: '"//trim(da_proc_partition)//"'")
       call MPI_Abort(MPI_COMM_WORLD, 1, ierr)
     end if
+    if (da_obs_comm_ngroup < 1) then
+      call log_warning_root("da_obs_comm_ngroup must be >= 1; invalid value ignored, using 1")
+      da_obs_comm_ngroup = 1
+    end if
 
     call log_print_namelist()
   end subroutine
