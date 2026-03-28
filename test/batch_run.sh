@@ -24,6 +24,11 @@ sh run.sh s264-5300 namelists/perf-test/s264/5300.input
 sh run.sh s264-7700 namelists/perf-test/s264/7700.input
 sh run.sh s264-10250 namelists/perf-test/s264/10250.input
 
+sh run.sh s264-5300.1 namelists/perf-test/s264/5300.input
+sh run.sh s264-5300.2 namelists/perf-test/s264/5300.input
+sh run.sh s264-3650.lon-skip namelists/perf-test/s264/3650-lon-skip.input
+sh run.sh s264-5300.lon-skip namelists/perf-test/s264/5300-lon-skip.input
+
 # --- s312 ---
 sh run.sh s312-200 namelists/perf-test/s312/200.input
 sh run.sh s312-300 namelists/perf-test/s312/300.input

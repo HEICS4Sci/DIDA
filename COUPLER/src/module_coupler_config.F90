@@ -121,7 +121,7 @@ module coupler_config
   ! DA 进程号在 (lon,lat) 进程网格上的线性化方式：
   ! lat_contiguous: 同一经度列上沿纬度连续（默认，兼容现有）
   ! lon_contiguous: 同一纬度行上沿经度连续
-  character(32) :: da_proc_partition = 'lat_contiguous'
+  character(32) :: da_proc_partition = 'lon_contiguous'
   integer :: da_root
   logical :: da_nc_enabled
   logical :: da_nc_force_fp32

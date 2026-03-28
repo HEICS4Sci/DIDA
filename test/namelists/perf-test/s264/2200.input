@@ -50,6 +50,7 @@
     da_stride = 46368
     da_px = 288 ! 经度
     da_py = 161 ! 纬度
+    da_proc_partition = 'lon_contiguous' ! lat_contiguous
     da_root = 0
     da_nc_enabled = .true.
     da_nc_force_fp32 = .true.
