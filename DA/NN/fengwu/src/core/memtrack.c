@@ -66,7 +66,8 @@ void memtrack_init(void) {
     g_total_free_bytes = 0;
     g_stage_count = 0;
     g_active_stage = -1;
-    g_initialized = 1;
+    const char* env = getenv("FENGWU_MEMTRACK");
+    g_initialized = (env && strcmp(env, "0") == 0) ? 0 : 1;
 }
 
 void memtrack_alloc(size_t bytes) {
@@ -206,7 +207,7 @@ void memtrack_print_report(void) {
             fmt_bytes(s->peak_during, buf1, sizeof(buf1));
 
             int64_t net_delta = (int64_t)s->alloc_bytes - (int64_t)s->free_bytes;
-            char delta_buf[80];
+            char delta_buf[64];
             if (net_delta >= 0) {
                 fmt_bytes((size_t)net_delta, buf2, sizeof(buf2));
                 snprintf(delta_buf, sizeof(delta_buf), "+%s", buf2);

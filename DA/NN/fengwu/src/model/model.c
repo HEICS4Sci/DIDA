@@ -437,6 +437,10 @@ static void load_model_config(const char* config_file, FengWuModel* model) {
     }
     
     fclose(fp);
+    // 计算并打印预期的encoder输出尺寸
+    int downsample_factor = 1 << model->num_enc_stages;  // 2^num_enc_stages
+    int enc_H = model->img_size[0] / downsample_factor;
+    int enc_W = model->img_size[1] / downsample_factor;
 }
 
 // 模型创建 - 完整实现
@@ -537,6 +541,7 @@ FengWuModel* model_create(const char* config_file, int32_t numa_node) {
             int32_t down_in = stage_dim * 4;
             int64_t downsample_weight_shape[] = {down_out, down_in};
             layer->downsample[s].reduction_weight = tensor_create(downsample_weight_shape, 2, DTYPE_FP32, model->numa_node);
+            layer->downsample[s].reduction_weight_T = NULL;
             
             if (layer->downsample[s].reduction_weight) {
                 float* weight = (float*)layer->downsample[s].reduction_weight->data;
@@ -565,6 +570,7 @@ FengWuModel* model_create(const char* config_file, int32_t numa_node) {
         for (int s = model->num_enc_stages - 1; s < 2; s++) {
             layer->downsample[s].dim = 0;
             layer->downsample[s].reduction_weight = NULL;
+            layer->downsample[s].reduction_weight_T = NULL;
             layer->downsample[s].norm_gamma = NULL;
             layer->downsample[s].norm_beta = NULL;
         }
@@ -1210,6 +1216,11 @@ static void free_rope_tables(WindowAttnConfig* cfg) {
 void model_destroy(FengWuModel* model) {
     if (!model) return;
     
+#if defined(USE_FP16_GEMM)
+    // 先释放 FP16 权重缓冲区
+    model_free_fp16_weights(model);
+#endif
+    
     // 释放encoder资源
     if (model->encoder.layers) {
         for (int i = 0; i < model->encoder.num_layers; i++) {
@@ -1255,6 +1266,7 @@ void model_destroy(FengWuModel* model) {
             // 释放patch merging - 使用数组
             for (int j = 0; j < 2; j++) {
                 if (layer->downsample[j].reduction_weight) tensor_destroy(layer->downsample[j].reduction_weight);
+                if (layer->downsample[j].reduction_weight_T) tensor_destroy(layer->downsample[j].reduction_weight_T);
                 if (layer->downsample[j].norm_gamma) tensor_destroy(layer->downsample[j].norm_gamma);
                 if (layer->downsample[j].norm_beta) tensor_destroy(layer->downsample[j].norm_beta);
             }
@@ -2275,8 +2287,16 @@ int model_load_weights(FengWuModel* model, const char* checkpoint_path) {
     // 预转置所有MLP的fc2权重，避免推理时重复转置
     model_pretranspose_mlp_weights(model);
     
+    // 预转置所有PatchMerging的reduction权重，避免推理时重复转置
+    model_pretranspose_patch_merging_weights(model);
+    
     // 预计算所有RoPE sin/cos表，避免推理时重复计算
     model_precompute_rope_tables(model);
+    
+#if defined(USE_FP16_GEMM)
+    // 将权重转换为 FP16，用于混合精度 shgemm 计算
+    model_convert_weights_to_fp16(model);
+#endif
     
     return 0;
 }
@@ -2359,10 +2379,11 @@ void model_pretranspose_mlp_weights(FengWuModel* model) {
     
     // Decoder blocks
     if (model->decoder.layers) {
+        int total_blocks_per_decoder = 2 * model->num_enc_stages;
         for (int i = 0; i < model->decoder.num_layers; i++) {
             TransformerDecoderLayer* layer = &model->decoder.layers[i];
             if (layer->blocks) {
-                for (int j = 0; j < layer->depth; j++) {
+                for (int j = 0; j < total_blocks_per_decoder; j++) {
                     pretranspose_mlp_fc1(&layer->blocks[j].mlp, numa_node);
                     pretranspose_mlp_fc2(&layer->blocks[j].mlp, numa_node);
                     count++;
@@ -2372,6 +2393,52 @@ void model_pretranspose_mlp_weights(FengWuModel* model) {
     }
     
     fengwu_printf("Pre-transposed fc1+fc2 weights for %d MLP blocks\n", count);
+}
+
+// 预转置单个PatchMerging的reduction权重: W[2*C, 4*C] -> W_T[4*C, 2*C]
+static void pretranspose_patch_merging(PatchMerging* pm, int32_t numa_node) {
+    if (!pm->reduction_weight || pm->reduction_weight_T) return;  // 无权重或已转置
+    
+    int64_t out_C = pm->reduction_weight->shape[0];  // 2*C
+    int64_t in_C  = pm->reduction_weight->shape[1];  // 4*C
+    
+    pm->reduction_weight_T = tensor_create((int64_t[]){in_C, out_C}, 2, DTYPE_FP32, numa_node);
+    if (!pm->reduction_weight_T) return;
+    
+    const float* src = (const float*)pm->reduction_weight->data;
+    float* dst = (float*)pm->reduction_weight_T->data;
+    
+    for (int64_t i = 0; i < out_C; i++) {
+        for (int64_t j = 0; j < in_C; j++) {
+            dst[j * out_C + i] = src[i * in_C + j];
+        }
+    }
+    
+    // 释放原始权重，reduction_weight_T 已包含全部信息
+    tensor_destroy(pm->reduction_weight);
+    pm->reduction_weight = NULL;
+}
+
+void model_pretranspose_patch_merging_weights(FengWuModel* model) {
+    if (!model) return;
+    
+    int32_t numa_node = model->numa_node;
+    int count = 0;
+    
+    // Encoder layers 的 downsample
+    if (model->encoder.layers) {
+        for (int i = 0; i < model->encoder.num_layers; i++) {
+            TransformerEncoderLayer* layer = &model->encoder.layers[i];
+            for (int j = 0; j < 2; j++) {
+                if (layer->downsample[j].reduction_weight) {
+                    pretranspose_patch_merging(&layer->downsample[j], numa_node);
+                    count++;
+                }
+            }
+        }
+    }
+    
+    fengwu_printf("Pre-transposed reduction weights for %d PatchMerging layers\n", count);
 }
 
 // 预计算单个 WindowAttnConfig 的 RoPE sin/cos 表
@@ -2453,10 +2520,11 @@ void model_precompute_rope_tables(FengWuModel* model) {
 
     // Decoder blocks
     if (model->decoder.layers) {
+        int total_blocks_per_decoder = 2 * model->num_enc_stages;
         for (int i = 0; i < model->decoder.num_layers; i++) {
             TransformerDecoderLayer* layer = &model->decoder.layers[i];
             if (layer->blocks) {
-                for (int j = 0; j < layer->depth; j++) {
+                for (int j = 0; j < total_blocks_per_decoder; j++) {
                     int32_t head_dim = layer->blocks[j].dim / layer->blocks[j].attn_config.num_heads;
                     precompute_rope_for_config(&layer->blocks[j].attn_config, head_dim, numa_node);
                     count++;
@@ -2489,6 +2557,7 @@ void model_forward(FengWuModel* model, const Tensor* input, Tensor* output) {
     OpContext ctx = {
         .num_threads = max_th,
         .numa_node = model->numa_node,
+        .use_hbm = fengwu_hbm_available(),
         .workspace = NULL,
         .workspace_size = 0
     };
@@ -2497,6 +2566,7 @@ void model_forward(FengWuModel* model, const Tensor* input, Tensor* output) {
     OpContext ctx = {
         .num_threads = 8,
         .numa_node = model->numa_node,
+        .use_hbm = 0,
         .workspace = NULL,
         .workspace_size = 0
     };
@@ -2512,7 +2582,7 @@ void model_forward(FengWuModel* model, const Tensor* input, Tensor* output) {
     int64_t enc_W = model->img_size[1] / downsample_factor;
     
     int64_t encoder_out_shape[] = {1, enc_H, enc_W, 1152};  // encoder输出1152通道，必须与encoder_forward写入一致
-    Tensor* encoder_out = tensor_create(encoder_out_shape, 4, DTYPE_FP32, model->numa_node);
+    Tensor* encoder_out = tensor_create_hbm(encoder_out_shape, 4, DTYPE_FP32, model->numa_node);
     if (!encoder_out) {
         fengwu_printf("Failed to create encoder output tensor\n");
         return;
@@ -2548,31 +2618,13 @@ void model_forward(FengWuModel* model, const Tensor* input, Tensor* output) {
     
     // 2. LG Net前向
     TIMING_START("model_forward::lg_net_preparation");
-    // 输入输出shape相同: [B, H/4, W/4, 1152]
-    Tensor* lg_out = tensor_create(encoder_out->shape, encoder_out->ndim, DTYPE_FP32, model->numa_node);
-    if (!lg_out) {
-        fengwu_printf("Failed to create LG net output tensor\n");
-        tensor_destroy(encoder_out);
-        // 清理skip_connections
-        int32_t num_encoders = 6;
-        for (int i = 0; i < num_encoders; i++) {
-            if (skip_connections[i]) {
-                for (int j = 0; j < model->num_enc_stages; j++) {
-                    if (skip_connections[i][j]) tensor_destroy(skip_connections[i][j]);
-                }
-                fengwu_free(skip_connections[i]);
-            }
-        }
-        fengwu_free(skip_connections);
-        return;
-    }
     TIMING_END("model_forward::lg_net_preparation");
     
     fengwu_printf("Running LG Net...\n");
     fflush(stdout);
     memtrack_stage_begin("lg_net_forward");
     TIMING_START("model_forward::lg_net_forward");
-    lg_net_forward(&model->lg_net, encoder_out, lg_out, &ctx, encoder_out);
+    Tensor* lg_out = lg_net_forward(&model->lg_net, encoder_out, &ctx, encoder_out);
     TIMING_END("model_forward::lg_net_forward");
     memtrack_stage_end("lg_net_forward");
     // encoder_out 已在 lg_net_forward 内部 position encoding 完成后释放
@@ -2581,12 +2633,13 @@ void model_forward(FengWuModel* model, const Tensor* input, Tensor* output) {
            lg_out->shape[0], lg_out->shape[1], 
            lg_out->shape[2], lg_out->shape[3]);
     
-    // 打印lg_net输出统计
+#if FENGWU_VERBOSE
+    // 打印lg_net输出统计（两遍遍历 ~18.7M floats，仅调试时启用）
     {
         const float* lg_data = (const float*)lg_out->data;
         int64_t lg_size = lg_out->size;
         float lg_mean = 0.0f, lg_min = lg_data[0], lg_max = lg_data[0];
-        int64_t min_pos = 0, max_pos = 0;  // 记录最值位置
+        int64_t min_pos = 0, max_pos = 0;
         
         for (int64_t i = 0; i < lg_size; i++) {
             lg_mean += lg_data[i];
@@ -2607,8 +2660,6 @@ void model_forward(FengWuModel* model, const Tensor* input, Tensor* output) {
         }
         lg_std = sqrtf(lg_std / lg_size);
         
-        // 将一维索引转换为四元组 (b, h, w, c)
-        //int64_t B = lg_out->shape[0];
         int64_t H = lg_out->shape[1];
         int64_t W = lg_out->shape[2];
         int64_t C = lg_out->shape[3];
@@ -2630,6 +2681,7 @@ void model_forward(FengWuModel* model, const Tensor* input, Tensor* output) {
         fengwu_printf("Max position: (%ld, %ld, %ld, %ld), value: %.6f\n",
                max_b, max_h, max_w, max_c, lg_max);
     }
+#endif
     fflush(stdout);
     
     // 3. Decoder前向
@@ -2701,12 +2753,12 @@ void encoder_forward(const EncoderNet* encoder, const Tensor* input,
     
     // Split input按通道维度分割 - NCHW format
     TIMING_START("encoder_forward::input_split");
-    Tensor** input_splits = (Tensor**)fengwu_malloc(num_encoders * sizeof(Tensor*));
+    Tensor** input_splits = (Tensor**)fengwu_malloc_hbm(num_encoders * sizeof(Tensor*));
     int64_t channel_offset = 0;
     
     for (int i = 0; i < num_encoders; i++) {
         int64_t split_shape[] = {B, inchans_list[i], H, W};
-        input_splits[i] = tensor_create(split_shape, 4, DTYPE_FP32, ctx->numa_node);
+        input_splits[i] = tensor_create_hbm(split_shape, 4, DTYPE_FP32, ctx->numa_node);
         
         // 复制对应通道的数据
         const float* src = (const float*)input->data;
@@ -2734,7 +2786,7 @@ void encoder_forward(const EncoderNet* encoder, const Tensor* input,
     int32_t base_dim = encoder->embed_dim;              // 基础维度，通常是96
     
     // 每个encoder独立处理
-    Tensor** encoder_outputs = (Tensor**)fengwu_malloc(num_encoders * sizeof(Tensor*));
+    Tensor** encoder_outputs = (Tensor**)fengwu_malloc_hbm(num_encoders * sizeof(Tensor*));
     
     for (int i = 0; i < num_encoders; i++) {
         char _enc_timing_name[64];
@@ -2750,7 +2802,7 @@ void encoder_forward(const EncoderNet* encoder, const Tensor* input,
         int64_t L = H_patch * W_patch;
         
         int64_t patch_emb_shape[] = {B, L, base_dim};
-        Tensor* patch_emb_out = tensor_create(patch_emb_shape, 3, DTYPE_FP32, ctx->numa_node);
+        Tensor* patch_emb_out = tensor_create_hbm(patch_emb_shape, 3, DTYPE_FP32, ctx->numa_node);
         TIMING_START("encoder_forward::patch_embed_forward");
         patch_embed_forward(&encoder->layers[i].patch_embed, input_splits[i], patch_emb_out, ctx);
         TIMING_END("encoder_forward::patch_embed_forward");
@@ -2777,7 +2829,7 @@ void encoder_forward(const EncoderNet* encoder, const Tensor* input,
         // ========== 3. View: [B, L, C] -> [B, H, W, C] ==========
         TIMING_START("encoder_forward::view_reshape");
         int64_t patch_nhwc_shape[] = {B, H_patch, W_patch, base_dim};
-        Tensor* patch_out = tensor_create(patch_nhwc_shape, 4, DTYPE_FP32, ctx->numa_node);
+        Tensor* patch_out = tensor_create_hbm(patch_nhwc_shape, 4, DTYPE_FP32, ctx->numa_node);
         
         const float* emb_data = (const float*)patch_emb_out->data;
         float* nhwc_data = (float*)patch_out->data;
@@ -2810,7 +2862,7 @@ void encoder_forward(const EncoderNet* encoder, const Tensor* input,
                 int64_t curr_H = stage_out->shape[1];
                 int64_t curr_W = stage_out->shape[2];
                 int64_t merge_shape[] = {B, curr_H / 2, curr_W / 2, stage_dim};
-                Tensor* merged = tensor_create(merge_shape, 4, DTYPE_FP32, ctx->numa_node);
+                Tensor* merged = tensor_create_hbm(merge_shape, 4, DTYPE_FP32, ctx->numa_node);
                 
                 char _pm_name[64];
                 snprintf(_pm_name, sizeof(_pm_name), "encoder_forward::patch_merging_enc%d_stage%d", i, stage);
@@ -2827,8 +2879,8 @@ void encoder_forward(const EncoderNet* encoder, const Tensor* input,
             snprintf(_sb_name, sizeof(_sb_name), "encoder_forward::swin_blocks_enc%d_stage%d", i, stage);
             double _sb_t0 = timing_start(_sb_name);
             if (stage_depth > 0) {
-                Tensor* buf_a = tensor_create(stage_out->shape, stage_out->ndim, DTYPE_FP32, ctx->numa_node);
-                Tensor* buf_b = (stage_depth > 1) ? tensor_create(stage_out->shape, stage_out->ndim, DTYPE_FP32, ctx->numa_node) : NULL;
+                Tensor* buf_a = tensor_create_hbm(stage_out->shape, stage_out->ndim, DTYPE_FP32, ctx->numa_node);
+                Tensor* buf_b = (stage_depth > 1) ? tensor_create_hbm(stage_out->shape, stage_out->ndim, DTYPE_FP32, ctx->numa_node) : NULL;
                 
                 // block 0: stage_out -> buf_a
                 swin_block_forward(&encoder->layers[i].blocks[block_offset], stage_out, buf_a, ctx);
@@ -2862,15 +2914,20 @@ void encoder_forward(const EncoderNet* encoder, const Tensor* input,
             
             // 保存当前stage的输出作为skip connection
             TIMING_START("encoder_forward::skip_connection_save");
+#if defined(USE_FP16_GEMM)
+            //skip_pair[stage] = tensor_create_fp16_from_fp32(stage_out, stage_out->use_hbm);
+            skip_pair[stage] = tensor_create_fp16_from_fp32(stage_out, 0);
+#else
             skip_pair[stage] = tensor_create(stage_out->shape, stage_out->ndim, DTYPE_FP32, ctx->numa_node);
             memcpy(skip_pair[stage]->data, stage_out->data, stage_out->size * sizeof(float));
+#endif
             TIMING_END("encoder_forward::skip_connection_save");
             block_offset += stage_depth;
         }
         
         // ========== 5. Apply Final Norm Layer ==========
         TIMING_START("encoder_forward::final_norm");
-        Tensor* normed_out = tensor_create(stage_out->shape, stage_out->ndim, DTYPE_FP32, ctx->numa_node);
+        Tensor* normed_out = tensor_create_hbm(stage_out->shape, stage_out->ndim, DTYPE_FP32, ctx->numa_node);
         
         if (encoder->layers[i].norm_gamma && encoder->layers[i].norm_beta) {
 #ifdef ELO
@@ -2942,7 +2999,7 @@ void encoder_forward(const EncoderNet* encoder, const Tensor* input,
     int64_t H_out = encoder_outputs[0]->shape[1];
     int64_t W_out = encoder_outputs[0]->shape[2];
     int64_t concat_shape[] = {B, H_out, W_out, concat_C};
-    Tensor* concat_out = tensor_create(concat_shape, 4, DTYPE_FP32, ctx->numa_node);
+    Tensor* concat_out = tensor_create_hbm(concat_shape, 4, DTYPE_FP32, ctx->numa_node);
     float* concat_data = (float*)concat_out->data;
     
     int64_t HW = H_out * W_out;
@@ -3105,7 +3162,8 @@ void encoder_forward(const EncoderNet* encoder, const Tensor* input,
     tensor_destroy(concat_out);
     concat_out = NULL;
     
-    // Print encoder output stats to compare with Python
+#if FENGWU_VERBOSE
+    // Print encoder output stats to compare with Python（两遍遍历，仅调试时启用）
     TIMING_START("encoder_forward::output_stats");
     {
         const float* output_data = (const float*)output->data;
@@ -3137,7 +3195,6 @@ void encoder_forward(const EncoderNet* encoder, const Tensor* input,
         }
         enc_std = sqrtf(enc_std / output_size);
         
-        // 计算最小值和最大值的四元组位置 (b, h, w, c)
         int64_t min_b = min_idx / (out_H * out_W * out_C);
         int64_t min_h = (min_idx % (out_H * out_W * out_C)) / (out_W * out_C);
         int64_t min_w = (min_idx % (out_W * out_C)) / out_C;
@@ -3157,6 +3214,7 @@ void encoder_forward(const EncoderNet* encoder, const Tensor* input,
                max_b, max_h, max_w, max_c, enc_max);
     }
     TIMING_END("encoder_forward::output_stats");
+#endif
     
     // 清理资源
     TIMING_START("encoder_forward::cleanup");
@@ -3173,8 +3231,8 @@ void encoder_forward(const EncoderNet* encoder, const Tensor* input,
     TIMING_FUNC_END();
 }
 
-void lg_net_forward(const LGNet* net, const Tensor* input, Tensor* output, OpContext* ctx,
-                    Tensor* input_to_release) {
+Tensor* lg_net_forward(const LGNet* net, const Tensor* input, OpContext* ctx,
+                       Tensor* input_to_release) {
     TIMING_FUNC_START();
     // input: [B, H, W, C]
     
@@ -3182,6 +3240,7 @@ void lg_net_forward(const LGNet* net, const Tensor* input, Tensor* output, OpCon
     int64_t H = input->shape[1];
     int64_t W = input->shape[2];
     int64_t C = input->shape[3];
+    int64_t L = H * W;
     
     // 预分配双缓冲（在position encoding之前，这样可以复用buf_a存放pos_added结果）
     Tensor* buf_a = tensor_create(input->shape, input->ndim, DTYPE_FP32, ctx->numa_node);
@@ -3193,22 +3252,12 @@ void lg_net_forward(const LGNet* net, const Tensor* input, Tensor* output, OpCon
     const float* pos_embed = (const float*)net->pos_embed->data;
     float* pos_data = (float*)buf_a->data;
     
-    #pragma omp parallel for collapse(3) schedule(static) num_threads(ctx->num_threads)
-    for (int64_t b = 0; b < B; b++) {
-        for (int64_t h = 0; h < H; h++) {
-            for (int64_t w = 0; w < W; w++) {
-                int64_t l = h * W + w;
-                for (int64_t c = 0; c < C; c++) {
-                    int64_t in_idx = ((b * H + h) * W + w) * C + c;
-                    int64_t pos_idx = l * C + c;
-                    int64_t out_idx = ((b * H + h) * W + w) * C + c;
-                    
-                    double in_val = (double)in_data[in_idx];
-                    double pos_val = (double)pos_embed[pos_idx];
-                    pos_data[out_idx] = (float)(in_val + pos_val);
-                }
-            }
-        }
+    // float + float 无需 double 提升：输入输出均为 FP32，加法精度足够
+    // 使用 float 可充分利用 SVE 512-bit 向量宽度（16 float vs 8 double）
+    int64_t total = B * H * W * C;
+    #pragma omp parallel for schedule(static) num_threads(ctx->num_threads)
+    for (int64_t i = 0; i < total; i++) {
+        pos_data[i] = in_data[i] + pos_embed[i % (H * W * C)];
     }
     TIMING_END("lg_net_forward::position_encoding");
     
@@ -3245,14 +3294,11 @@ void lg_net_forward(const LGNet* net, const Tensor* input, Tensor* output, OpCon
         }
     }
     
-    // 3. 复制到输出
-    TIMING_START("lg_net_forward::output_copy");
-    memcpy(output->data, current->data, current->size * sizeof(float));
-    TIMING_END("lg_net_forward::output_copy");
-    
-    tensor_destroy(buf_a);
-    tensor_destroy(buf_b);
+    // 3. 返回当前缓冲区，销毁另一个
+    Tensor* other = (current == buf_a) ? buf_b : buf_a;
+    tensor_destroy(other);
     TIMING_FUNC_END();
+    return current;
 }
 
 void decoder_forward(const DecoderNet* decoder, const Tensor* input, 
@@ -3293,7 +3339,7 @@ void decoder_forward(const DecoderNet* decoder, const Tensor* input,
     // 1440x721: 1152 -> 2304 (6 * 384)
     int64_t proj_out_dim = decoder->proj_weight->shape[1];  // 从权重推导
     int64_t proj_shape[] = {B, H, W, proj_out_dim};
-    Tensor* proj_out = tensor_create(proj_shape, 4, DTYPE_FP32, ctx->numa_node);
+    Tensor* proj_out = tensor_create_hbm(proj_shape, 4, DTYPE_FP32, ctx->numa_node);
     if (!proj_out) {
         fengwu_eprintf( "ERROR: decoder_forward failed to allocate proj_out [%ld, %ld, %ld, %ld] (e.g. OOM for 1440x721)\n",
                 (long)B, (long)H, (long)W, (long)proj_out_dim);
@@ -3335,7 +3381,7 @@ void decoder_forward(const DecoderNet* decoder, const Tensor* input,
     // 128x256: 1152 / 6 = 192
     // 1440x721: 2304 / 6 = 384
     int64_t decoder_input_dim = proj_out_dim / 6;
-    Tensor** decoder_inputs = (Tensor**)fengwu_malloc(6 * sizeof(Tensor*));
+    Tensor** decoder_inputs = (Tensor**)fengwu_malloc_hbm(6 * sizeof(Tensor*));
     if (!decoder_inputs) {
         fengwu_eprintf( "ERROR: decoder_forward failed to allocate decoder_inputs array\n");
         tensor_destroy(proj_out);
@@ -3346,7 +3392,7 @@ void decoder_forward(const DecoderNet* decoder, const Tensor* input,
     TIMING_START("decoder_forward::split");
     for (int i = 0; i < 6; i++) {
         int64_t split_shape[] = {B, H, W, decoder_input_dim};
-        decoder_inputs[i] = tensor_create(split_shape, 4, DTYPE_FP32, ctx->numa_node);
+        decoder_inputs[i] = tensor_create_hbm(split_shape, 4, DTYPE_FP32, ctx->numa_node);
         if (!decoder_inputs[i]) {
             fengwu_eprintf( "ERROR: decoder_forward failed to allocate decoder_inputs[%d]\n", i);
             for (int j = 0; j < i; j++) tensor_destroy(decoder_inputs[j]);
@@ -3374,7 +3420,7 @@ void decoder_forward(const DecoderNet* decoder, const Tensor* input,
     proj_out = NULL;
     
     // 3. 每个decoder独立处理
-    Tensor** decoder_outputs = (Tensor**)fengwu_malloc(6 * sizeof(Tensor*));
+    Tensor** decoder_outputs = (Tensor**)fengwu_malloc_hbm(6 * sizeof(Tensor*));
     int32_t outchans_list[] = {8, 26, 26, 26, 26, 26};
     
     for (int i = 0; i < 6; i++) {
@@ -3417,7 +3463,7 @@ void decoder_forward(const DecoderNet* decoder, const Tensor* input,
         // 直接创建输出张量，跳过 concat 中间张量
         int64_t linear_out_dim_0 = decoder->layers[i].concat_linear_weight[0]->shape[1];
         int64_t reduced_shape_0[] = {B, H, W, linear_out_dim_0};
-        Tensor* reduced_0 = tensor_create(reduced_shape_0, 4, DTYPE_FP32, ctx->numa_node);
+        Tensor* reduced_0 = tensor_create_hbm(reduced_shape_0, 4, DTYPE_FP32, ctx->numa_node);
         
         if (!reduced_0) {
             fengwu_printf("ERROR: Failed to create reduced_0 for decoder %d\n", i);
@@ -3428,7 +3474,7 @@ void decoder_forward(const DecoderNet* decoder, const Tensor* input,
         // 优化：创建临时 concat 张量用于 matmul
         // 使用优化的 concat 方式：一次性复制
         int64_t concat_shape_0[] = {B, H, W, concat_in_dim_0};
-        Tensor* concat_0 = tensor_create(concat_shape_0, 4, DTYPE_FP32, ctx->numa_node);
+        Tensor* concat_0 = tensor_create_hbm(concat_shape_0, 4, DTYPE_FP32, ctx->numa_node);
         
         if (!concat_0) {
             fengwu_printf("ERROR: Failed to create concat_0 for decoder %d\n", i);
@@ -3440,7 +3486,14 @@ void decoder_forward(const DecoderNet* decoder, const Tensor* input,
         // 优化的 concat：使用向量化友好的循环
         float* concat_data_0 = (float*)concat_0->data;
         const float* dec_data = (const float*)decoder_inputs[i]->data;
+        
+#if defined(USE_FP16_GEMM)
+        // skip 以 FP16 存储，解压后使用
+        Tensor* skip_fp32_0 = tensor_expand_fp16_to_fp32(skip_connections[i][skip_idx_0], 0);
+        const float* skip_data_0 = skip_fp32_0 ? (const float*)skip_fp32_0->data : NULL;
+#else
         const float* skip_data_0 = (const float*)skip_connections[i][skip_idx_0]->data;
+#endif
         
         TIMING_START("decoder_forward::stage0_concat");
         #pragma omp parallel for num_threads(ctx->num_threads)
@@ -3454,6 +3507,10 @@ void decoder_forward(const DecoderNet* decoder, const Tensor* input,
                    skip_channels_0 * sizeof(float));
         }
         TIMING_END("decoder_forward::stage0_concat");
+        
+#if defined(USE_FP16_GEMM)
+        if (skip_fp32_0) { tensor_destroy(skip_fp32_0); skip_fp32_0 = NULL; }
+#endif
         
         // 提前释放 decoder_inputs[i] 和 skip_connections stage 0，concat 已完成
         tensor_destroy(decoder_inputs[i]);
@@ -3494,7 +3551,7 @@ void decoder_forward(const DecoderNet* decoder, const Tensor* input,
         
         // Transformer blocks (depth=2, dim=linear_out_dim_0)（双缓冲复用）
         {
-            Tensor* dec0_buf = tensor_create(reduced_0->shape, reduced_0->ndim, DTYPE_FP32, ctx->numa_node);
+            Tensor* dec0_buf = tensor_create_hbm(reduced_0->shape, reduced_0->ndim, DTYPE_FP32, ctx->numa_node);
             // block 0: reduced_0 -> dec0_buf
             TIMING_START("decoder_forward::swin_block_forward");
             swin_block_forward(&decoder->layers[i].blocks[0], reduced_0, dec0_buf, ctx);
@@ -3511,7 +3568,7 @@ void decoder_forward(const DecoderNet* decoder, const Tensor* input,
         // 1440x721: [B, H, W, 384] -> [B, 2*H, 2*W, 192]
         int64_t expand_out_dim_0 = linear_out_dim_0 / 2;
         int64_t expand_shape_0[] = {B, 2*H, 2*W, expand_out_dim_0};
-        Tensor* expanded_0 = tensor_create(expand_shape_0, 4, DTYPE_FP32, ctx->numa_node);
+        Tensor* expanded_0 = tensor_create_hbm(expand_shape_0, 4, DTYPE_FP32, ctx->numa_node);
         TIMING_START("decoder_forward::patch_expand_forward");
         patch_expand_forward(decoder->layers[i].upsample[0], reduced_0, expanded_0, ctx);
         TIMING_END("decoder_forward::patch_expand_forward");
@@ -3541,6 +3598,7 @@ void decoder_forward(const DecoderNet* decoder, const Tensor* input,
         // 若有权重，需与权重维度一致（避免越界）
         if (decoder->layers[i].concat_linear_weight[1] != NULL) {
             int64_t w_in = decoder->layers[i].concat_linear_weight[1]->shape[0];
+            int64_t w_out = decoder->layers[i].concat_linear_weight[1]->shape[1];
             if (w_in != concat_in_dim_1) {
                 fengwu_printf("WARNING: Decoder %d Stage 1 - weight input dim %ld != expected concat dim %ld, skipping stage 1\n",
                        i, w_in, concat_in_dim_1);
@@ -3552,7 +3610,7 @@ void decoder_forward(const DecoderNet* decoder, const Tensor* input,
         // [B, 2*H, 2*W, 96] + [B, 2*H, 2*W, skip_channels_1] -> [B, 2*H, 2*W, concat_in_dim_1]
         int64_t BL_expanded = B * (2*H) * (2*W);
         int64_t concat_shape_1[] = {B, 2*H, 2*W, concat_in_dim_1};
-        concat_1 = tensor_create(concat_shape_1, 4, DTYPE_FP32, ctx->numa_node);
+        concat_1 = tensor_create_hbm(concat_shape_1, 4, DTYPE_FP32, ctx->numa_node);
         
         if (!concat_1 || !concat_1->data) {
             fengwu_printf("ERROR: Failed to create concat_1 tensor!\n");
@@ -3563,7 +3621,13 @@ void decoder_forward(const DecoderNet* decoder, const Tensor* input,
         
         float* concat_data_1 = (float*)concat_1->data;
         const float* expanded_data = (const float*)expanded_0->data;
+        
+#if defined(USE_FP16_GEMM)
+        Tensor* skip_fp32_1 = tensor_expand_fp16_to_fp32(skip_connections[i][skip_idx_1], 0);
+        const float* skip_data_1 = skip_fp32_1 ? (const float*)skip_fp32_1->data : NULL;
+#else
         const float* skip_data_1 = (const float*)skip_connections[i][skip_idx_1]->data;
+#endif
         
         TIMING_START("decoder_forward::stage1_concat");
         #pragma omp parallel for schedule(static) num_threads(ctx->num_threads)
@@ -3572,6 +3636,10 @@ void decoder_forward(const DecoderNet* decoder, const Tensor* input,
             memcpy(&concat_data_1[l * concat_in_dim_1 + expand_out_dim_0], &skip_data_1[l * skip_channels_1], (size_t)skip_channels_1 * sizeof(float));
         }
         TIMING_END("decoder_forward::stage1_concat");
+        
+#if defined(USE_FP16_GEMM)
+        if (skip_fp32_1) { tensor_destroy(skip_fp32_1); skip_fp32_1 = NULL; }
+#endif
         
         // 提前释放 expanded_0 和 skip_connections stage 1，concat 已完成
         tensor_destroy(expanded_0);
@@ -3582,7 +3650,7 @@ void decoder_forward(const DecoderNet* decoder, const Tensor* input,
         // Linear: concat_in_dim_1 -> expand_out_dim_0 (concat_back_dim[1])
         int64_t linear_out_dim_1 = decoder->layers[i].concat_linear_weight[1]->shape[1];  // 从权重推导
         int64_t reduced_shape_1[] = {B, 2*H, 2*W, linear_out_dim_1};
-        reduced_1 = tensor_create(reduced_shape_1, 4, DTYPE_FP32, ctx->numa_node);
+        reduced_1 = tensor_create_hbm(reduced_shape_1, 4, DTYPE_FP32, ctx->numa_node);
         
         if (!reduced_1 || !reduced_1->data) {
             fengwu_printf("ERROR: Failed to create reduced_1 tensor!\n");
@@ -3616,9 +3684,7 @@ void decoder_forward(const DecoderNet* decoder, const Tensor* input,
                 #pragma omp parallel for num_threads(ctx->num_threads)
                 for (int64_t l = 0; l < BL_expanded; l++) {
                     for (int64_t c = 0; c < linear_out_dim_1; c++) {
-                        double val = (double)reduced_data[l * linear_out_dim_1 + c];
-                        val += (double)bias_data[c];
-                        reduced_data[l * linear_out_dim_1 + c] = (float)val;
+                        reduced_data[l * linear_out_dim_1 + c] += bias_data[c];
                     }
                 }
             }
@@ -3644,7 +3710,7 @@ void decoder_forward(const DecoderNet* decoder, const Tensor* input,
         
         // Transformer blocks (depth=2, dim=linear_out_dim_1)（双缓冲复用）
         {
-            Tensor* dec1_buf = tensor_create(reduced_1->shape, reduced_1->ndim, DTYPE_FP32, ctx->numa_node);
+            Tensor* dec1_buf = tensor_create_hbm(reduced_1->shape, reduced_1->ndim, DTYPE_FP32, ctx->numa_node);
             if (!dec1_buf || !dec1_buf->data) {
                 fengwu_printf("ERROR: Failed to create dec1_buf for stage 1 double buffer!\n");
                 fflush(stdout);
@@ -3670,7 +3736,7 @@ void decoder_forward(const DecoderNet* decoder, const Tensor* input,
             int64_t curr1_c = current_1->shape[3];
             int64_t expand_out_dim_1 = curr1_c / 2;
             int64_t expanded_shape_1[] = {B, curr1_h * 2, curr1_w * 2, expand_out_dim_1};
-            expanded_1 = tensor_create(expanded_shape_1, 4, DTYPE_FP32, ctx->numa_node);
+            expanded_1 = tensor_create_hbm(expanded_shape_1, 4, DTYPE_FP32, ctx->numa_node);
             
             if (!expanded_1 || !expanded_1->data) {
                 fengwu_printf("ERROR: Failed to create expanded_1 tensor for Stage 1 PatchExpand!\n");
@@ -3744,7 +3810,7 @@ void decoder_forward(const DecoderNet* decoder, const Tensor* input,
         // Concat
         int64_t BL_exp1 = B * exp1_h * exp1_w;
         int64_t concat_shape_2[] = {B, exp1_h, exp1_w, concat_in_dim_2};
-        concat_2 = tensor_create(concat_shape_2, 4, DTYPE_FP32, ctx->numa_node);
+        concat_2 = tensor_create_hbm(concat_shape_2, 4, DTYPE_FP32, ctx->numa_node);
         
         if (!concat_2 || !concat_2->data) {
             fengwu_printf("ERROR: Failed to create concat_2 tensor for stage 2!\n");
@@ -3755,7 +3821,13 @@ void decoder_forward(const DecoderNet* decoder, const Tensor* input,
         
         float* concat_data_2 = (float*)concat_2->data;
         const float* exp1_data = (const float*)expanded_1->data;
+        
+#if defined(USE_FP16_GEMM)
+        Tensor* skip_fp32_2 = tensor_expand_fp16_to_fp32(skip_connections[i][skip_idx_2], 0);
+        const float* skip_data_2 = skip_fp32_2 ? (const float*)skip_fp32_2->data : NULL;
+#else
         const float* skip_data_2 = (const float*)skip_connections[i][skip_idx_2]->data;
+#endif
         
         TIMING_START("decoder_forward::stage2_concat");
         #pragma omp parallel for schedule(static) num_threads(ctx->num_threads)
@@ -3764,6 +3836,10 @@ void decoder_forward(const DecoderNet* decoder, const Tensor* input,
             memcpy(&concat_data_2[l * concat_in_dim_2 + exp1_c], &skip_data_2[l * skip_channels_2], skip_channels_2 * sizeof(float));
         }
         TIMING_END("decoder_forward::stage2_concat");
+        
+#if defined(USE_FP16_GEMM)
+        if (skip_fp32_2) { tensor_destroy(skip_fp32_2); skip_fp32_2 = NULL; }
+#endif
         
         // 提前释放 expanded_1 和 skip_connections stage 2，concat 已完成
         tensor_destroy(expanded_1);
@@ -3783,7 +3859,7 @@ void decoder_forward(const DecoderNet* decoder, const Tensor* input,
         
         int64_t linear_out_dim_2 = decoder->layers[i].concat_linear_weight[2]->shape[1];
         int64_t reduced_shape_2[] = {B, exp1_h, exp1_w, linear_out_dim_2};
-        reduced_2 = tensor_create(reduced_shape_2, 4, DTYPE_FP32, ctx->numa_node);
+        reduced_2 = tensor_create_hbm(reduced_shape_2, 4, DTYPE_FP32, ctx->numa_node);
         
         if (!reduced_2 || !reduced_2->data) {
             fengwu_printf("ERROR: Failed to create reduced_2 tensor for stage 2!\n");
@@ -3818,16 +3894,14 @@ void decoder_forward(const DecoderNet* decoder, const Tensor* input,
             #pragma omp parallel for num_threads(ctx->num_threads)
             for (int64_t l = 0; l < BL_exp1; l++) {
                 for (int64_t c = 0; c < linear_out_dim_2; c++) {
-                    double val = (double)reduced_data[l * linear_out_dim_2 + c];
-                    val += (double)bias_data[c];
-                    reduced_data[l * linear_out_dim_2 + c] = (float)val;
+                    reduced_data[l * linear_out_dim_2 + c] += bias_data[c];
                 }
             }
         }
         
         // Transformer blocks (depth=2, dim=linear_out_dim_2)（双缓冲复用）
         {
-            Tensor* dec2_buf = tensor_create(reduced_2->shape, reduced_2->ndim, DTYPE_FP32, ctx->numa_node);
+            Tensor* dec2_buf = tensor_create_hbm(reduced_2->shape, reduced_2->ndim, DTYPE_FP32, ctx->numa_node);
             if (!dec2_buf || !dec2_buf->data) {
                 fengwu_printf("ERROR: Failed to create dec2_buf for stage 2 double buffer!\n");
                 fflush(stdout);
@@ -3856,7 +3930,7 @@ void decoder_forward(const DecoderNet* decoder, const Tensor* input,
         
         // 检查decoder是否有norm_up参数
         if (decoder->layers[i].norm_up_gamma && decoder->layers[i].norm_up_beta) {
-            Tensor* normed = tensor_create(current_2->shape, current_2->ndim, DTYPE_FP32, ctx->numa_node);
+            Tensor* normed = tensor_create_hbm(current_2->shape, current_2->ndim, DTYPE_FP32, ctx->numa_node);
             TIMING_START("decoder_forward::norm_up");
             op_layer_norm(current_2, decoder->layers[i].norm_up_gamma, decoder->layers[i].norm_up_beta, normed, 1e-6f, ctx);
             TIMING_END("decoder_forward::norm_up");
@@ -3891,7 +3965,7 @@ void decoder_forward(const DecoderNet* decoder, const Tensor* input,
         int64_t nchw_c = current_2->shape[3];
         {
             int64_t nchw_shape[] = {B, nchw_c, nchw_h, nchw_w};
-            nchw = tensor_create(nchw_shape, 4, DTYPE_FP32, ctx->numa_node);
+            nchw = tensor_create_hbm(nchw_shape, 4, DTYPE_FP32, ctx->numa_node);
         }
         
         const float* curr_data = (const float*)current_2->data;
@@ -3927,7 +4001,7 @@ void decoder_forward(const DecoderNet* decoder, const Tensor* input,
         int64_t out_w = (nchw_w - 1) * decoder_stride_w + decoder_kernel_w;
                 
         int64_t final_shape[] = {B, outchans_list[i], out_h, out_w};
-        decoder_outputs[i] = tensor_create(final_shape, 4, DTYPE_FP32, ctx->numa_node);
+        decoder_outputs[i] = tensor_create_hbm(final_shape, 4, DTYPE_FP32, ctx->numa_node);
         
         // 实现ConvTranspose2d
         if (decoder->final_proj_weights && decoder->final_proj_weights[i]) {
@@ -4304,10 +4378,12 @@ int model_load_normalization(FengWuModel* model, const char* mean_file, const ch
     fseek(mean_fp, 6 + 1 + 1 + (major == 1 ? 2 : 4) + header_len_mean, SEEK_SET);
     
     fseek(std_fp, 0, SEEK_END);
+    long std_file_size = ftell(std_fp);
     fseek(std_fp, 6 + 1 + 1 + (major == 1 ? 2 : 4) + header_len_std, SEEK_SET);
     
     // 计算数据部分的大小
     long mean_data_size = mean_file_size - (6 + 1 + 1 + (major == 1 ? 2 : 4) + header_len_mean);
+    long std_data_size = std_file_size - (6 + 1 + 1 + (major == 1 ? 2 : 4) + header_len_std);
     
     int spatial_size = model->img_size[0] * model->img_size[1];
     
@@ -4448,4 +4524,187 @@ int model_load_normalization(FengWuModel* model, const char* mean_file, const ch
     fengwu_printf("  Std range: [%.6f, %.6f]\n", model->std[0], model->std[model->in_channels-1]);
     
     return 0;
+}
+
+// ===================== FP16 混合精度权重转换 =====================
+
+// 转换单个 WindowAttnBlock 的权重为 FP16（使用 HBM 加速 sgemm/shgemm 访问）
+static void convert_block_weights_to_fp16(WindowAttnBlock* block) {
+    if (!block) return;
+    
+    // 转换 qkv_weight
+    if (block->qkv_weight && !block->qkv_weight_fp16) {
+        block->qkv_weight_fp16 = alloc_and_convert_fp32_to_fp16(
+            (const float*)block->qkv_weight->data,
+            block->qkv_weight->size, 0
+        );
+        // FP16 副本已建立，释放 FP32 原始版本节省内存
+        if (block->qkv_weight_fp16) {
+            tensor_destroy(block->qkv_weight);
+            block->qkv_weight = NULL;
+        }
+    }
+    
+    // 转换 proj_weight
+    if (block->proj_weight && !block->proj_weight_fp16) {
+        block->proj_weight_fp16 = alloc_and_convert_fp32_to_fp16(
+            (const float*)block->proj_weight->data,
+            block->proj_weight->size, 0
+        );
+        // FP16 副本已建立，释放 FP32 原始版本节省内存
+        if (block->proj_weight_fp16) {
+            tensor_destroy(block->proj_weight);
+            block->proj_weight = NULL;
+        }
+    }
+    
+    // 转换 MLP fc1_weight_T
+    MLP* mlp = &block->mlp;
+    if (mlp->fc1_weight_T && !mlp->fc1_weight_T_fp16) {
+        mlp->fc1_weight_T_fp16 = alloc_and_convert_fp32_to_fp16(
+            (const float*)mlp->fc1_weight_T->data,
+            mlp->fc1_weight_T->size, 0
+        );
+        if (mlp->fc1_weight_T_fp16) {
+            tensor_destroy(mlp->fc1_weight_T);
+            mlp->fc1_weight_T = NULL;
+            // fc1_weight 原始版本也可释放（预转置后不再需要）
+            if (mlp->fc1_weight) {
+                tensor_destroy(mlp->fc1_weight);
+                mlp->fc1_weight = NULL;
+            }
+        }
+    }
+    
+    // 转换 MLP fc2_weight_T
+    if (mlp->fc2_weight_T && !mlp->fc2_weight_T_fp16) {
+        mlp->fc2_weight_T_fp16 = alloc_and_convert_fp32_to_fp16(
+            (const float*)mlp->fc2_weight_T->data,
+            mlp->fc2_weight_T->size, 0
+        );
+        if (mlp->fc2_weight_T_fp16) {
+            tensor_destroy(mlp->fc2_weight_T);
+            mlp->fc2_weight_T = NULL;
+            // fc2_weight 原始版本也可释放
+            if (mlp->fc2_weight) {
+                tensor_destroy(mlp->fc2_weight);
+                mlp->fc2_weight = NULL;
+            }
+        }
+    }
+}
+
+// 释放单个 WindowAttnBlock 的 FP16 权重
+static void free_block_fp16_weights(WindowAttnBlock* block) {
+    if (!block) return;
+    
+    if (block->qkv_weight_fp16) {
+        free_fp16_buffer(block->qkv_weight_fp16);
+        block->qkv_weight_fp16 = NULL;
+    }
+    if (block->proj_weight_fp16) {
+        free_fp16_buffer(block->proj_weight_fp16);
+        block->proj_weight_fp16 = NULL;
+    }
+    // 释放 MLP FP16 权重
+    MLP* mlp = &block->mlp;
+    if (mlp->fc1_weight_T_fp16) {
+        free_fp16_buffer(mlp->fc1_weight_T_fp16);
+        mlp->fc1_weight_T_fp16 = NULL;
+    }
+    if (mlp->fc2_weight_T_fp16) {
+        free_fp16_buffer(mlp->fc2_weight_T_fp16);
+        mlp->fc2_weight_T_fp16 = NULL;
+    }
+}
+
+void model_convert_weights_to_fp16(FengWuModel* model) {
+    if (!model) return;
+    
+    fengwu_printf("Converting model weights to FP16 for mixed-precision computation...\n");
+    
+    size_t total_fp16_bytes = 0;
+    int total_weights = 0;
+    
+    // 1. 转换 Encoder 权重
+    for (int i = 0; i < model->encoder.num_layers; i++) {
+        TransformerEncoderLayer* layer = &model->encoder.layers[i];
+        for (int j = 0; j < layer->depth; j++) {
+            WindowAttnBlock* block = &layer->blocks[j];
+            // 统计在 convert 之前（convert 会 destroy FP32，置 NULL）
+            size_t qkv_sz = block->qkv_weight ? block->qkv_weight->size : 0;
+            size_t proj_sz = block->proj_weight ? block->proj_weight->size : 0;
+            size_t fc1_sz = block->mlp.fc1_weight_T ? block->mlp.fc1_weight_T->size : 0;
+            size_t fc2_sz = block->mlp.fc2_weight_T ? block->mlp.fc2_weight_T->size : 0;
+            convert_block_weights_to_fp16(block);
+            if (block->qkv_weight_fp16) { total_fp16_bytes += qkv_sz * 2; total_weights++; }
+            if (block->proj_weight_fp16) { total_fp16_bytes += proj_sz * 2; total_weights++; }
+            if (block->mlp.fc1_weight_T_fp16) { total_fp16_bytes += fc1_sz * 2; total_weights++; }
+            if (block->mlp.fc2_weight_T_fp16) { total_fp16_bytes += fc2_sz * 2; total_weights++; }
+        }
+    }
+    
+    // 2. 转换 LG Net 权重
+    for (int i = 0; i < model->lg_net.num_layers; i++) {
+        WindowAttnBlock* block = &model->lg_net.layers[i];
+        size_t qkv_sz = block->qkv_weight ? block->qkv_weight->size : 0;
+        size_t proj_sz = block->proj_weight ? block->proj_weight->size : 0;
+        size_t fc1_sz = block->mlp.fc1_weight_T ? block->mlp.fc1_weight_T->size : 0;
+        size_t fc2_sz = block->mlp.fc2_weight_T ? block->mlp.fc2_weight_T->size : 0;
+        convert_block_weights_to_fp16(block);
+        if (block->qkv_weight_fp16) { total_fp16_bytes += qkv_sz * 2; total_weights++; }
+        if (block->proj_weight_fp16) { total_fp16_bytes += proj_sz * 2; total_weights++; }
+        if (block->mlp.fc1_weight_T_fp16) { total_fp16_bytes += fc1_sz * 2; total_weights++; }
+        if (block->mlp.fc2_weight_T_fp16) { total_fp16_bytes += fc2_sz * 2; total_weights++; }
+    }
+    
+    // 3. 转换 Decoder 权重
+    // 注意：decoder 每层实际有 2 * num_enc_stages 个 blocks，而不是 layer->depth
+    int total_blocks_per_decoder = 2 * model->num_enc_stages;
+    for (int i = 0; i < model->decoder.num_layers; i++) {
+        TransformerDecoderLayer* layer = &model->decoder.layers[i];
+        for (int j = 0; j < total_blocks_per_decoder; j++) {
+            WindowAttnBlock* block = &layer->blocks[j];
+            size_t qkv_sz = block->qkv_weight ? block->qkv_weight->size : 0;
+            size_t proj_sz = block->proj_weight ? block->proj_weight->size : 0;
+            size_t fc1_sz = block->mlp.fc1_weight_T ? block->mlp.fc1_weight_T->size : 0;
+            size_t fc2_sz = block->mlp.fc2_weight_T ? block->mlp.fc2_weight_T->size : 0;
+            convert_block_weights_to_fp16(block);
+            if (block->qkv_weight_fp16) { total_fp16_bytes += qkv_sz * 2; total_weights++; }
+            if (block->proj_weight_fp16) { total_fp16_bytes += proj_sz * 2; total_weights++; }
+            if (block->mlp.fc1_weight_T_fp16) { total_fp16_bytes += fc1_sz * 2; total_weights++; }
+            if (block->mlp.fc2_weight_T_fp16) { total_fp16_bytes += fc2_sz * 2; total_weights++; }
+        }
+    }
+    
+    fengwu_printf("FP16 weight conversion complete:\n");
+    fengwu_printf("  Total weights converted: %d\n", total_weights);
+    fengwu_printf("  FP16 memory usage: %.2f MB\n", total_fp16_bytes / (1024.0 * 1024.0));
+}
+
+void model_free_fp16_weights(FengWuModel* model) {
+    if (!model) return;
+    
+    // 1. 释放 Encoder FP16 权重
+    for (int i = 0; i < model->encoder.num_layers; i++) {
+        TransformerEncoderLayer* layer = &model->encoder.layers[i];
+        for (int j = 0; j < layer->depth; j++) {
+            free_block_fp16_weights(&layer->blocks[j]);
+        }
+    }
+    
+    // 2. 释放 LG Net FP16 权重
+    for (int i = 0; i < model->lg_net.num_layers; i++) {
+        free_block_fp16_weights(&model->lg_net.layers[i]);
+    }
+    
+    // 3. 释放 Decoder FP16 权重
+    // 注意：decoder 每层实际有 2 * num_enc_stages 个 blocks，而不是 layer->depth
+    int total_blocks_per_decoder = 2 * model->num_enc_stages;
+    for (int i = 0; i < model->decoder.num_layers; i++) {
+        TransformerDecoderLayer* layer = &model->decoder.layers[i];
+        for (int j = 0; j < total_blocks_per_decoder; j++) {
+            free_block_fp16_weights(&layer->blocks[j]);
+        }
+    }
 }

@@ -15,17 +15,21 @@ export OMP_DISPLAY_AFFINITY=FALSE
 # export OMPI_MCA_rmaps_base_ppr=1                    # 每个 NUMA 节点一个进程
 # export OMPI_MCA_hwloc_base_binding_policy=numa      # 绑定到 NUMA 节点
 export OMPI_MCA_rmaps_base_display_map=0            # 打印绑定信息
+export OMP_WAIT_POLICY=active
 
-# KML BLAS 使用 HBM (需要设置大页)
-# 注意：设置为 1 会自动在作业开始时配置大页，结束时清理
-# 如果不需要 HBM 和大页，注释掉或设为 0
-export KML_BLAS_USE_HBM=0
-# --- Wrapper 开关：设为 1 启用 wrapper（大页 setup/teardown），设为 0 直接启动程序 ---
-export ENABLE_WRAPPER=0
+# --- KML BLAS HBM：由下方 wrapper 按 MPI rank 设置（rank < num_proc_da → LETKF=1；否则 AI=0）---
+#
+# --- Wrapper：始终使用。大页行为由 HBM_WRAPPER_MODE 决定 ---
+#   HBM_WRAPPER_MODE=0 — 运行前将大页清零（root_proxy 全 0），退出时不处理
+#   HBM_WRAPPER_MODE=1 — 运行前配置大页（hugepage.sh 2044），退出时关闭脚本
+export HBM_WRAPPER_MODE=1
 
 # --- NUMA 独立副本：1 时在 mpirun 前调用 numa_duplication.sh，并按 rank 选择 noshared_libraries/numa_*/dida.exe
 # numa_duplication.sh 依赖当前目录下存在 ./patchelf（与脚本内一致）
 export ENABLE_NUMA_DUPLICATION=1
+
+export FENGWU_HBM_SIZE_GB=1.5
+export FENGWU_MEM_SIZE_GB=6
 
 ulimit -s unlimited
 ulimit -c unlimited
@@ -134,26 +138,28 @@ COMMON_ARGS="--mca rmaps_rank_file_physical true \
     -x OMP_DYNAMIC \
     -x OMP_SCHEDULE \
     -x OMP_DISPLAY_AFFINITY \
-    -x KML_BLAS_USE_HBM \
+    -x OMP_WAIT_POLICY \
+    -x HBM_WRAPPER_MODE \
+    -x FENGWU_HBM_SIZE_GB \
+    -x FENGWU_MEM_SIZE_GB \
     -x BINDPROCNIC_NOSHOW=1"
 
-LETKF_MPI_RUN_ARGS=""
-AI_MPI_RUN_ARGS=""
-
-# --- 生成 wrapper 脚本：大页 setup/teardown + 执行实际程序 ---
+# --- 生成 wrapper：大页 + 按全局 rank 设置 KML_BLAS_USE_HBM，再 exec 实际程序 ---
+# rank 0 .. num_proc_da-1 为 LETKF（=1）；rank >= num_proc_da 为 AI（=0），与 rankfile 中 DA 段/AI 段顺序一致
 HUGEPAGE_PROXY="/home/share/zhouyongxiao/share/performance_tune"
 WRAPPER=${CCS_JOB_ID}-wrapper.sh
-if [[ "$ENABLE_WRAPPER" == "1" ]]; then
 cat > ${WRAPPER} << WRAPPER_EOF
 #!/bin/bash
 HPFLAG="/tmp/dida_hugepage_\$(hostname).ready"
-if [[ "\${KML_BLAS_USE_HBM:-0}" == "1" ]]; then
+MODE="\${HBM_WRAPPER_MODE:-1}"
+
+if [[ "\$MODE" == "1" ]]; then
     if [[ "\${OMPI_COMM_WORLD_RANK}" == "0" ]]; then
-        echo "=== KML_BLAS_USE_HBM=1: Setting hugepage on all nodes ==="
+        echo "=== HBM_WRAPPER_MODE=1: Setting hugepage on all nodes ==="
     fi
     if [[ "\${OMPI_COMM_WORLD_LOCAL_RANK}" == "0" ]]; then
         rm -f \${HPFLAG}
-        (cd ${HUGEPAGE_PROXY} && ./root_proxy hugepage.sh 0 0 0 0 0 2044 0 0 quiet)
+        (cd ${HUGEPAGE_PROXY} && ./root_proxy hugepage.sh 0 0 0 0 0 2044 0 0)
         touch \${HPFLAG}
     else
         while [[ ! -f \${HPFLAG} ]]; do sleep 0.1; done
@@ -161,10 +167,31 @@ if [[ "\${KML_BLAS_USE_HBM:-0}" == "1" ]]; then
     if [[ "\${OMPI_COMM_WORLD_RANK}" == "0" ]]; then
         echo "=== Setting hugepage Finished \$(date '+%Y-%m-%d %H:%M:%S.%N') ==="
     fi
+elif [[ "\$MODE" == "0" ]]; then
+    if [[ "\${OMPI_COMM_WORLD_RANK}" == "0" ]]; then
+        echo "=== HBM_WRAPPER_MODE=0: Clearing hugepage before run (no teardown on exit) ==="
+    fi
+    if [[ "\${OMPI_COMM_WORLD_LOCAL_RANK}" == "0" ]]; then
+        rm -f \${HPFLAG}
+        (cd ${HUGEPAGE_PROXY} && ./root_proxy hugepage.sh 0 0 0 0 0 0 0 0 quiet)
+        touch \${HPFLAG}
+    else
+        while [[ ! -f \${HPFLAG} ]]; do sleep 0.1; done
+    fi
+    if [[ "\${OMPI_COMM_WORLD_RANK}" == "0" ]]; then
+        echo "=== Hugepage clear finished \$(date '+%Y-%m-%d %H:%M:%S.%N') ==="
+    fi
+fi
+# 同一 EXE：按全局 rank 区分 LETKF / AI（最后一个 LETKF rank 为 num_proc_da-1）
+rank=\${OMPI_COMM_WORLD_RANK:-0}
+if [[ "\$rank" -ge ${num_proc_da} ]]; then
+    export KML_BLAS_USE_HBM=0
+else
+    export KML_BLAS_USE_HBM=1
 fi
 "\$@"
 EXIT_CODE=\$?
-if [[ "\${KML_BLAS_USE_HBM:-0}" == "1" ]]; then
+if [[ "\$MODE" == "1" ]]; then
     if [[ "\${OMPI_COMM_WORLD_RANK}" == "0" ]]; then
         echo "=== Closing hugepage on all nodes ==="
     fi
@@ -179,10 +206,7 @@ fi
 exit \$EXIT_CODE
 WRAPPER_EOF
 chmod +x ${WRAPPER}
-    WRAPPER_PREFIX="./${WRAPPER}"
-else
-    WRAPPER_PREFIX=""
-fi
+WRAPPER_PREFIX="./${WRAPPER}"
 
 # --- NUMA 副本 + 启动器：用 taskset(8)/proc 读本进程 CPU 亲和性，最小编号 /38 得 NUMA 目录（不读 rankfile）---
 DIDA_EXE="./dida.exe"
@@ -233,13 +257,14 @@ EOF
     echo "=== NUMA duplication end   $(date '+%Y-%m-%d %H:%M:%S.%N') ==="
 fi
 
-# --- 构造运行命令 ---
+# --- 构造运行命令（LETKF+AI 同一 dida.exe 时：总 rank = num_proc_da+num_proc_ai，wrapper 内按 rank 设 HBM）---
+NPROC_TOTAL=$((num_proc_da + num_proc_ai))
 if [[ "$ai_use_python" == "true" ]]; then
     CMD="mpirun --rankfile ${RFPATH} \
-        -n $num_proc_da $LETKF_MPI_RUN_ARGS $COMMON_ARGS ${WRAPPER_PREFIX} ${DIDA_EXE} ./namelists.input : \
-        -n $num_proc_ai $AI_MPI_RUN_ARGS $COMMON_ARGS ${WRAPPER_PREFIX} /home/share/zhouyongxiao/miniconda3/envs/torch2.9/bin/python ./$py_script \"$namelist_path\""
+        -n $num_proc_da $COMMON_ARGS ${WRAPPER_PREFIX} ${DIDA_EXE} ./namelists.input : \
+        -n $num_proc_ai $COMMON_ARGS ${WRAPPER_PREFIX} /home/share/zhouyongxiao/miniconda3/envs/torch2.9/bin/python ./$py_script \"$namelist_path\""
 else
-    CMD="mpirun --rankfile ${RFPATH} -n $num_proc $COMMON_ARGS ${WRAPPER_PREFIX} ${DIDA_EXE} ./namelists.input"
+    CMD="mpirun --rankfile ${RFPATH} -n ${NPROC_TOTAL} $COMMON_ARGS ${WRAPPER_PREFIX} ${DIDA_EXE} ./namelists.input"
 fi
 
 echo "=== Running Command ==="

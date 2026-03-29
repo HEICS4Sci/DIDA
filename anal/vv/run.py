@@ -165,8 +165,7 @@ def launch_verification(output_path, use_nc, namelist_path, platform, num_proces
                     os.environ["bin_to_nc_script"] = bin_to_nc_script
                     os.environ["bin_to_nc_num_proc"] = str(bin_to_nc_num_proc)
                     cmd_bin_to_nc = [
-                        # "dsub", "-q", "q_ky_debug",
-                        "dsub", "-q", "q_dida",
+                        "dsub", "-q", "q_ky_perf1",
                         "-nn", str(bin_to_nc_num_nodes), "--replica", str(bin_to_nc_num_nodes),
                         "-n", "dida_bin_to_nc", "-x", "job",
                         "-oo", os.path.join(pwdcase, "bin_to_nc_log.out"),
@@ -191,7 +190,7 @@ def launch_verification(output_path, use_nc, namelist_path, platform, num_proces
             os.environ["vv_output_path"] = output_path
             os.environ["vv_namelist_path"] = namelist_path
             cmd = [
-                "dsub", "-q", "q_ky_debug",
+                "dsub", "-q", "q_ky_perf1",
                 "-nn", str(num_nodes), "--replica", str(num_nodes),
                 "-n", "dida_vv", "-x", "job",
                 "-oo", os.path.join(output_path, "log.out"), "-eo", os.path.join(output_path, "log.err"),
@@ -253,7 +252,7 @@ if __name__ == "__main__":
     base_root = "/home/share/zhouyongxiao/weihao/DIDA26-output/test"
     base_root = "/home/share/zhouyongxiao/huanghaopeng/DIDA26-260325/test/"
     base_root = "/home/thdida_group/zhouyx/data/DIDA/test/"
-    base_root = "/home/share/zhouyongxiao/DIDA-zyx/test/"
+    base_root = "/home/share/zhouyongxiao/eapp_data/DIDA-zyx/test/"
     # cases = ["ht-3600.1", "ht-5280.1"]
     # cases = ["ht-3600.1"]
     # cases = ["ht-s256-192.1", "ht-s256-288.1", "ht-s256-480.1", "ht-s256-1392.1", "ht-s364-192", "ht-s364-480"]
@@ -261,7 +260,7 @@ if __name__ == "__main__":
     # cases = ["L1-25km-cfengwu-gt-x86", "L1-25km-python-mct-x86", "L1-25km-cfengwu-gtc-x86"]
     # cases = ["L1-25km-gtc"]
     cases = ["lw-5280.9"]
-    cases = ["strong-s264-3650-l10560"]
+    cases = ["validate-newfengwu"]
 
     # 检测平台
     platform = get_platform()

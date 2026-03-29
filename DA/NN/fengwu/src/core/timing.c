@@ -18,7 +18,8 @@ int g_timing_enabled = 1;
 void timing_init(void) {
     memset(g_timing_stats, 0, sizeof(g_timing_stats));
     g_timing_count = 0;
-    g_timing_enabled = 1;
+    const char* env = getenv("FENGWU_TIMING");
+    g_timing_enabled = (env && strcmp(env, "0") == 0) ? 0 : 1;
 }
 
 // 查找或创建统计条目

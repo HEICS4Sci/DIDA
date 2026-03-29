@@ -9,7 +9,6 @@
 
 #if defined(ARCH_920F)
 // ===================== ARM 920F：SVE 向量化实现 =====================
-#pragma message("[layernorm] backend: SVE vectorized")
 #include <arm_sve.h>
 #include <omp.h>
 
@@ -89,7 +88,6 @@ void op_layer_norm(const Tensor* input, const Tensor* gamma, const Tensor* beta,
 
 #elif defined(ARCH_X86)
 // ===================== x86：Intel oneDNN LayerNorm 实现 =====================
-#pragma message("[layernorm] backend: oneDNN (x86)")
 #include <dnnl.h>
 #include <omp.h>
 
@@ -270,7 +268,6 @@ cleanup_mem:
 
 #elif defined(USE_SWDNN)
 // ===================== SW平台：手动实现（swdnn没有LayerNorm API） =====================
-#pragma message("[layernorm] backend: scalar (SW)")
 #include <omp.h>
 
 // LayerNorm实现 (手动实现，swdnn没有LayerNorm API)

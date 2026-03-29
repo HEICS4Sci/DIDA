@@ -15,7 +15,6 @@ extern void sw_RowMajor_sgemm(
                 float* c, const int ldc);
 #if defined(USE_ONEDNN)
 // ===================== 920F平台：oneDNN实现 =====================
-#pragma message("[matmul] backend: oneDNN")
 #include <omp.h>
 #include <dnnl.h>
 
@@ -264,7 +263,6 @@ cleanup:
 
 #elif defined(USE_ATHREAD)
 // ===================== SW平台：Athread实现 =====================
-#pragma message("[matmul] backend: athread")
 #include "athread_utils.h"
 
 #ifdef __sw_64__
@@ -394,7 +392,6 @@ void cleanup_onednn() {
 
 #elif defined(USE_SWBLAS)
 // ===================== SW平台：swblas实现（当USE_ATHREAD未定义时使用） =====================
-#pragma message("[matmul] backend: swblas")
 #include <omp.h>
 
 // swblas SGEMM 函数声明
@@ -437,33 +434,8 @@ void cleanup_onednn() {
     // swblas 不需要清理
 }
 
-#elif defined(ARCH_920F) || defined(ARCH_X86)
-// ===================== 920F/X86平台：sgemm_ 实现（无 oneDNN） =====================
-#pragma message("[matmul] backend: sgemm (no oneDNN)")
-#include <omp.h>
-
-extern void sgemm_(const char* transa, const char* transb,
-                   const int* m, const int* n, const int* k,
-                   const float* alpha, const float* a, const int* lda,
-                   const float* b, const int* ldb,
-                   const float* beta, float* c, const int* ldc);
-
-void op_matmul_sme_kernel(const float* A, const float* B, float* C,
-                          int64_t M, int64_t N, int64_t K) {
-    char transa = 'N', transb = 'N';
-    int m = (int)N, n = (int)M, k = (int)K;
-    float alpha = 1.0f, beta_v = 0.0f;
-    int lda = (int)N, ldb = (int)K, ldc = (int)N;
-    sgemm_(&transa, &transb, &m, &n, &k,
-           &alpha, B, &lda, A, &ldb,
-           &beta_v, C, &ldc);
-}
-
-void cleanup_onednn(void) { (void)0; }
-void op_onednn_warmup_matmul(void) { (void)0; }
-
 #else
-#error "No matmul implementation selected. Please define USE_ONEDNN, USE_ATHREAD, USE_SWBLAS, ARCH_920F, or ARCH_X86"
+#error "No matmul implementation selected. Please define USE_ONEDNN, USE_ATHREAD, or USE_SWBLAS"
 #endif
 
 // ===================== 架构无关的实现 =====================
@@ -518,23 +490,55 @@ void op_matmul(const Tensor* a, const Tensor* b, Tensor* c, OpContext* ctx) {
         int max_th = omp_get_max_threads();
         if (max_th <= 0) max_th = 8;
         int num_par_threads = max_th;
-        #pragma omp parallel num_threads(num_par_threads)
-        {
-            int tid = omp_get_thread_num();
-            int nthreads = omp_get_num_threads();
-            int rows_per_thread = M_i / nthreads;
-            int remainder = M_i % nthreads;
-            int my_start = tid * rows_per_thread + (tid < remainder ? tid : remainder);
-            int my_rows = rows_per_thread + (tid < remainder ? 1 : 0);
 
-            if (my_rows > 0) {
-                const float* A_chunk = A + (int64_t)my_start * K_i;
-                float* C_chunk = C + (int64_t)my_start * N_i;
-                char transa = 'N', transb = 'N';
-                sgemm_(&transa, &transb, &N_i, &my_rows, &K_i,
-                       &alpha, B, &N_i,
-                       A_chunk, &K_i,
-                       &beta, C_chunk, &N_i);
+        // 高瘦矩阵检测：M 很小但 N 很大时，沿 M 分块会导致每个线程分到的行数太少
+        // 改为沿 N（列）维度分块，每个线程计算 C 的一段列
+        // 行主序 C[M,N] = A[M,K] * B[K,N]
+        // 列主序等价: sgemm_('N','N', N, M, K, alpha, B, N, A, K, beta, C, N)
+        // 沿 N 分块: 每个线程计算 C[:,col_start:col_start+my_cols]
+        //   = A[M,K] * B[K, col_start:col_start+my_cols]
+        // 列主序: sgemm_('N','N', my_cols, M, K, alpha, B+col_start, N, A, K, beta, C+col_start, N)
+        if (M_i < 1000 && N_i >= num_par_threads * 4) {
+            // 沿 N 维度分块
+            #pragma omp parallel num_threads(num_par_threads)
+            {
+                int tid = omp_get_thread_num();
+                int nthreads = omp_get_num_threads();
+                int cols_per_thread = N_i / nthreads;
+                int remainder = N_i % nthreads;
+                int my_start = tid * cols_per_thread + (tid < remainder ? tid : remainder);
+                int my_cols = cols_per_thread + (tid < remainder ? 1 : 0);
+
+                if (my_cols > 0) {
+                    const float* B_chunk = B + my_start;       // B 列偏移，stride 仍为 N_i
+                    float* C_chunk = C + my_start;             // C 列偏移，stride 仍为 N_i
+                    char transa = 'N', transb = 'N';
+                    sgemm_(&transa, &transb, &my_cols, &M_i, &K_i,
+                           &alpha, B_chunk, &N_i,
+                           A, &K_i,
+                           &beta, C_chunk, &N_i);
+                }
+            }
+        } else {
+            // 默认：沿 M（行）维度分块
+            #pragma omp parallel num_threads(num_par_threads)
+            {
+                int tid = omp_get_thread_num();
+                int nthreads = omp_get_num_threads();
+                int rows_per_thread = M_i / nthreads;
+                int remainder = M_i % nthreads;
+                int my_start = tid * rows_per_thread + (tid < remainder ? tid : remainder);
+                int my_rows = rows_per_thread + (tid < remainder ? 1 : 0);
+
+                if (my_rows > 0) {
+                    const float* A_chunk = A + (int64_t)my_start * K_i;
+                    float* C_chunk = C + (int64_t)my_start * N_i;
+                    char transa = 'N', transb = 'N';
+                    sgemm_(&transa, &transb, &N_i, &my_rows, &K_i,
+                           &alpha, B, &N_i,
+                           A_chunk, &K_i,
+                           &beta, C_chunk, &N_i);
+                }
             }
         }
     } else {

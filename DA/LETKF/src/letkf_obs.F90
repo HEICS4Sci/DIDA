@@ -414,6 +414,7 @@ subroutine comm_obs_data(ntimes)
          if (requests > 0) then
             call mpi_waitall(requests, request(1:requests), status(:, 1:requests), ierr)
          end if
+         call MPI_Barrier(comm_letkf, ierr)
       end do
    end if
 
@@ -657,15 +658,8 @@ subroutine comm_obs_data(ntimes)
       do ifield = 1, nfield
          do igroup = 0, da_obs_comm_ngroup - 1
             ! 每组在 comm_letkf 上的代表 rank：letkf_rk==igroup（与 mod(rk,N)==igroup 中最小 rank 一致）
-            if (letkf_rk == igroup) then
-               if (letkf_rk == 0) then
-                  call log_notice_root("[letkf_obs] staged obs_data: ifield="//to_str(ifield)//" igroup="//to_str(igroup)// &
-                     " (1=lat,2=lon,3=dis_yo,4=pro_yb,5=rinv,6=ph)")
-               else
-                  call log_notice("[letkf_obs] staged obs_data: ifield="//to_str(ifield)//" igroup="//to_str(igroup)// &
-                     " letkf_rk="//to_str(letkf_rk))
-               end if
-            end if
+            call log_notice_root("[letkf_obs] staged obs_data: ifield="//to_str(ifield)//" igroup="//to_str(igroup)// &
+               " (1=lat,2=lon,3=dis_yo,4=pro_yb,5=rinv,6=ph)")
             requests = 0
             do k = 1, obs_type_num
                do ns = 1, n_obs_comm_links
@@ -755,6 +749,7 @@ subroutine comm_obs_data(ntimes)
             if (requests > 0) then
                call mpi_waitall(requests, request(1:requests), status(:, 1:requests), ierr)
             end if
+            call MPI_Barrier(comm_letkf, ierr)
          end do
       end do
 

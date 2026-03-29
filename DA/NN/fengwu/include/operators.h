@@ -16,6 +16,7 @@ void op_onednn_warmup_layernorm(void);
 typedef struct {
     int32_t num_threads;     // 线程数
     int32_t numa_node;       // NUMA节点
+    int32_t use_hbm;         // 1=激活tensor从HBM池分配，0=DDR
     void* workspace;         // 工作空间
     size_t workspace_size;   // 工作空间大小
 } OpContext;
@@ -75,11 +76,17 @@ typedef struct {
     float* rope_cos2;        // [N, dim2_size]
     int32_t rope_dim1_size;  // head_dim / 4
     int32_t rope_dim2_size;  // head_dim / 4 (或 head_dim/2 - dim1_size)
+    
+    // FP16 权重指针（用于混合精度 shgemm）
+    // 在 model_convert_weights_to_fp16() 中填充
+    void* qkv_weight_fp16;   // qkv_weight 的 FP16 版本
+    void* proj_weight_fp16;  // proj_weight 的 FP16 版本
 } WindowAttnConfig;
 
 void op_window_attention(const Tensor* input, const Tensor* qkv_weight, const Tensor* qkv_bias,
                          const Tensor* proj_weight, const Tensor* proj_bias,
-                         Tensor* output, const WindowAttnConfig* config, OpContext* ctx);
+                         Tensor* output, const WindowAttnConfig* config, OpContext* ctx,
+                         Tensor** input_to_free);
 
 // RoPE 2D位置编码 (原始版本，已废弃)
 void op_rope_2d(Tensor* q, Tensor* k, int32_t dim, OpContext* ctx);

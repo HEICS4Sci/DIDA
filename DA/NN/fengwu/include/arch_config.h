@@ -30,9 +30,9 @@
 
 // 根据架构宏定义后端库宏
 #if defined(ARCH_920F) || defined(ARCH_X86)
-    // #ifndef USE_ONEDNN
-    // #define USE_ONEDNN
-    // #endif
+    #ifndef USE_ONEDNN
+    #define USE_ONEDNN
+    #endif
 #elif defined(ARCH_SW)
     #define USE_SWDNN
     #define USE_SWBLAS
@@ -46,6 +46,8 @@
     #define ARCH_NAME "920F"
 #elif defined(ARCH_X86)
     #define ARCH_NAME "x86"
+    // x86不使用最新优化
+    #define ARCH_USE_LATEST_OPTIMIZATIONS 0
 #elif defined(ARCH_SW)
     #define ARCH_NAME "SW"
 #endif

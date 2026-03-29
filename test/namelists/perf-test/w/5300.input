@@ -1,0 +1,184 @@
+&namelist_total
+    case_name = 'fengwu_test'
+    redis_address = '172.16.149.1:6401,172.16.149.1:6402'
+    atm_mpas_sceneid = 'e1801'
+    init_root_path = '/home/share/zhouyongxiao/weihao/data/qh0912/'
+    online_perlin_enabled = .true.
+    init_from_nn = .true.   ! 若为 .false.，则 LETKF 进程数须大于等于 NN 进程数
+    obs_root_path = '/home/share/zhouyongxiao/weihao/data/bin/'
+    forcing_path  = '/online1/thdida_group/share/fuxi_bell/test_data/forcing/d2m/'  ! Fuxi 需要海温强迫，不参与同化
+    checkpoint_path = '/online1/thdida_group/share/dida26_checkpoint'
+    checkpoint_enabled = .false.
+    checkpoint_freq = 2
+    double_checkpoint = 0
+    num_lon = 1440
+    num_lat = 721
+    num_lev = 13
+    atm_mpas2atm_time = '1 days'
+    atm_phase_diff = 1800
+    da_endnn_in_seconds = 30
+    da_start_time = 2024, 9, 12, 0, 0
+    end_time = 2024, 9, 14, 0, 0
+    da_in_seconds = 21600
+    atm_ensemble_total = 5300
+    atm_ensemble_group = 0
+    da_ensemble = 1
+    svr_ensemble = 5300
+    da_var_name = 'phi:q:u:v:pt'
+    dnn_var_name = '10u:10v:T2m:msl:phi:q:u:v:pt'
+    dnn_var_lev = 1, 1, 1, 1, 13, 13, 13, 13, 13
+    is_da_var = 0, 0, 0, 0, 1, 1, 1, 1, 1
+    lev_phs = 5000, 10000, 15000, 20000, 25000, 30000, 40000, 50000, 60000,
+              70000, 85000, 92500, 100000
+    da_asynchronous = 0
+    da_mode = 0
+    ai_use_python             = .false.
+    ai_share_process          = .false.
+    ai_model_name             = "Fengwu" ! 支持 "Fuxi" or "Fengwu"
+    ai_num_lev                = 69 ! Fuxi 70 ;  Fengwu 69
+    cfengwu_enabled            = .true.
+    fengwu_config_file       = "/home/share/zhouyongxiao/share/exptest/fengwu-lite/configs/model_1440x721.yaml"
+    fengwu_checkpoint_path   = "/home/share/zhouyongxiao/share/exptest/fengwu-lite/configs/weights_128x256_22.bin"
+    fengwu_mean_file         = "/home/share/zhouyongxiao/share/exptest/fengwu-lite/configs/fengwu_mean.npy"
+    fengwu_std_file          = "/home/share/zhouyongxiao/share/exptest/fengwu-lite/configs/fengwu_std.npy"
+    atm_group = 0
+    atm_group_num = 0
+    atm_stride = 54720
+    atm_root = 0
+    da_group = 54720
+    da_group_num = 1
+    da_stride = 54720
+    da_px = 360 ! 经度
+    da_py = 152 ! 纬度
+    da_proc_partition = 'lon_contiguous' ! lat_contiguous
+    da_root = 0
+    da_nc_enabled = .true.
+    da_nc_force_fp32 = .true.
+    da_output_enabled = .true.
+    da_run_enabled = .true.
+    init_enabled = .true.
+    GPTLpr_enabled = .true.
+    GPTLpr_summary_enabled = .true.
+    DIDA_verbose = .false.
+    DIDA_gbar_enabled = .true.
+    da_lbar_enabled = .true.
+    comm_middleware = 'gtc' ! gtc,gt,mct
+    vert_coord_template = 'wrf_l32'
+    vert_coord_scheme = 'hybrid'
+    decouple_enabled = .false.
+    da_skip_obs_num_comm = .false.
+    da_obs_comm_ngroup = 4
+    fengwu_duplication = 16
+/
+
+&namelist_atm
+    member_total = 5300
+    num_proc_total = 60
+    partition_type = 'irregular'
+    irr_part = 1
+    irr_num_lat = 180
+    irr_num_proc_lon = 1
+    irr_num_proc_lat = 60
+    test_case = 'gmcore_mpas_try'
+    start_time = 2019, 6, 6, 21, 0
+    end_time = 2019, 6, 7, 1, 0
+    print_interval = '1 hours'
+    history_interval = '1 hours'
+    output_h0 = .true.
+    output_h1 = .false.
+    topo_file = '/home/xuewei/share/geog/ETOPO1_Ice_g_gmt4.grd'
+    use_topo_smooth = .true.
+    topo_smooth_cycles = 3
+    bkg_type = 'mpas'
+    bkg_file = '/ddnstor/xuewei/share/inifile/mpas/360x180-newgrid/20190601/MPAS_360x180_2019-06-02_00.00.00.nc'
+    initial_file_type = 'time'
+    initial_interval = 480
+    time_scheme = 'wrfrk3'
+    dt_dyn = 240
+    use_div_damp = .true.
+    use_smag_damp = .true.
+/
+
+&namelist_da
+    da_loc_distance = 200.0
+    da_vert_distance = -1
+    da_inflation_factor = 0.9
+    da_polar_letkf_lat = 90.0
+    da_gc_enable = .true.
+    da_gc_enable_vertical = .true.
+    da_obs_order = .true.
+    da_block_interval = 1
+    da_vertical_interval = 1
+    da_block_overlap = 0
+    da_halo = 1
+    da_batch_num = 1
+    da_batch_large_matrix = .false.
+    da_collect_matrix = .true.
+    gamma1 = 0
+    gamma2 = 1
+    alpha = 0.9
+    computing_precision = 52
+/
+
+&namelist_obs
+    ps_pos = 0
+    if_regular = .true.
+    obs_hrz_interval_lon = 4
+    obs_hrz_interval_lat = 4
+    obs_pole_lon_num = 30
+    lat_a = 30.0
+    lat_b = 80.0
+    obs_vtc_interval = 1
+    obs_var_name = 'phi', 'q', 'u', 'v', 'pt'
+    obs_err = 0.15
+    mpas_num_lev_start = 1
+    mpas_num_lev = 13
+    onepoint_x = 720
+    onepoint_y = 360
+    onepoint_z = 13
+    obs_sceneid = 'e1801'
+    if_sparse = .false.
+    if_aircar = .true.
+    if_aircft = .true.
+    if_satwnd = .true.
+    if_adpupa = .true.
+    if_gpsro = .true.
+    if_sfcshp = .true.
+    if_adpsfc = .true.
+    polar_discard = .true.
+    gpsro_num_lev = 32
+    adpupa_num_lev = 32
+    obs_stat_interval_lon = 1
+    obs_stat_interval_lat = 1
+    obs_stat_interval_vertical = 1
+    randn_filepath = 'random'
+/
+
+&namelist_perlin
+    ! perlin参数
+    octaves = 3
+    persistence = 0.5
+    amplitude = 0.2
+    stretch = 1.0
+    ! 种子场(组长)是否需要扰动
+    perlin_seed_perturb = .false.
+    ! 待扰动的集合成员文件数(暂时只支持153)
+    num_members_files = 153
+    ! perlin扰动成员数量(长度等于num_members_files)
+    ! perlin_member_counts = 16, 152*0 ! 4, 12, 151*2 (318 member)   
+    perlin_member_counts = 50*106, 103*0
+    ! perlin参数
+    perlin_std_profile =
+        5.6104536, 4.7982206, 21.320108, 1336.2115, 3755.281, 4357.5884,              
+        5253.3013, 5540.730957, 5405.7305, 5020.1948, 4104.2334, 3299.703,            
+        2629.7202, 2060.9873, 1399.3411, 1187.542, 1098.9952, 1.15552844e-07,         
+        4.2315241e-07, 3.1627283e-06, 2.0937428e-05, 7.0296366e-05, 0.00016131853,    
+        0.00048331133, 0.0010230284, 0.0016946779, 0.0024928432, 0.004184742,         
+        0.0052013453, 0.0061181434, 11.557362, 11.8840885, 15.407017, 17.286774,     
+        17.7207, 17.078783, 14.509925, 12.215305, 10.503872, 9.286354,                
+        8.179197, 7.9326425, 6.126056, 8.417865, 8.178248, 9.998695,                 
+        11.896325, 13.360382, 13.474533, 11.446565, 9.321096, 7.8353963,              
+        6.858187, 6.1866183, 6.345356, 5.231756, 9.495653, 13.738672,                
+        9.090667, 5.933386, 7.3890047, 10.21231, 12.7731, 13.459313,             
+        13.85862, 15.02159, 16.002754, 16.885233, 18.592012
+/

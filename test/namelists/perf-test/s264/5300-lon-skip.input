@@ -63,11 +63,11 @@
     DIDA_gbar_enabled = .true.
     da_lbar_enabled = .true.
     comm_middleware = 'gtc' ! gtc,gt,mct
-    da_skip_obs_num_comm = .true.
+    da_skip_obs_num_comm = .false.
     vert_coord_template = 'wrf_l32'
     vert_coord_scheme = 'hybrid'
     decouple_enabled = .false.
-    da_obs_comm_ngroup = 1
+    da_obs_comm_ngroup = 4
     fengwu_duplication = 16
 /
 

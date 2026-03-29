@@ -9,7 +9,6 @@
 
 #if defined(USE_ONEDNN)
 // ===================== 920F平台：oneDNN实现 =====================
-#pragma message("[activation] GELU backend: oneDNN")
 #include <dnnl.h>
 #include <omp.h>
 
@@ -42,8 +41,13 @@ static int init_act_onednn() {
     return 0;
 }
 
-// 清理oneDNN资源
+// 清理oneDNN资源（forward declaration for cache cleanup）
+static void softmax_cache_cleanup(void);
+static void gelu_cache_cleanup(void);
+
 void cleanup_act_onednn() {
+    softmax_cache_cleanup();
+    gelu_cache_cleanup();
     if (g_act_stream != NULL) {
         dnnl_stream_destroy(g_act_stream);
         g_act_stream = NULL;
@@ -60,8 +64,109 @@ void op_onednn_warmup_activation(void) {
     (void)init_act_onednn();
 }
 
-// GELU激活函数实现 (使用oneDNN 3.4.0优化)
-// PyTorch默认使用erf公式: GELU(x) = 0.5 * x * (1 + erf(x / sqrt(2)))
+// ==================== GELU Primitive 缓存 ====================
+#define GELU_CACHE_SIZE 16
+
+typedef struct {
+    int valid;
+    int ndims;
+    int64_t dims[DNNL_MAX_NDIMS];
+    dnnl_primitive_t prim;
+    dnnl_primitive_desc_t pd;
+    dnnl_memory_desc_t src_md;
+    dnnl_memory_desc_t dst_md;
+    const_dnnl_memory_desc_t q_src_md;
+    const_dnnl_memory_desc_t q_dst_md;
+} GeluCacheEntry;
+
+static GeluCacheEntry g_gelu_cache[GELU_CACHE_SIZE];
+static int g_gelu_cache_initialized = 0;
+
+static void gelu_cache_init(void) {
+    if (g_gelu_cache_initialized) return;
+    memset(g_gelu_cache, 0, sizeof(g_gelu_cache));
+    g_gelu_cache_initialized = 1;
+}
+
+static void gelu_cache_cleanup(void) {
+    for (int i = 0; i < GELU_CACHE_SIZE; i++) {
+        GeluCacheEntry* e = &g_gelu_cache[i];
+        if (e->valid) {
+            if (e->prim) dnnl_primitive_destroy(e->prim);
+            if (e->pd)   dnnl_primitive_desc_destroy(e->pd);
+            if (e->dst_md) dnnl_memory_desc_destroy(e->dst_md);
+            if (e->src_md) dnnl_memory_desc_destroy(e->src_md);
+            e->valid = 0;
+        }
+    }
+    g_gelu_cache_initialized = 0;
+}
+
+static GeluCacheEntry* gelu_cache_get(int ndims, const dnnl_dims_t dims) {
+    gelu_cache_init();
+    for (int i = 0; i < GELU_CACHE_SIZE; i++) {
+        GeluCacheEntry* e = &g_gelu_cache[i];
+        if (!e->valid || e->ndims != ndims) continue;
+        int match = 1;
+        for (int d = 0; d < ndims; d++) {
+            if (e->dims[d] != dims[d]) { match = 0; break; }
+        }
+        if (match) return e;
+    }
+    /* 未命中，找空槽 */
+    int slot = -1;
+    for (int i = 0; i < GELU_CACHE_SIZE; i++) {
+        if (!g_gelu_cache[i].valid) { slot = i; break; }
+    }
+    if (slot < 0) {
+        GeluCacheEntry* e = &g_gelu_cache[0];
+        if (e->prim) dnnl_primitive_destroy(e->prim);
+        if (e->pd)   dnnl_primitive_desc_destroy(e->pd);
+        if (e->dst_md) dnnl_memory_desc_destroy(e->dst_md);
+        if (e->src_md) dnnl_memory_desc_destroy(e->src_md);
+        e->valid = 0;
+        slot = 0;
+    }
+    GeluCacheEntry* e = &g_gelu_cache[slot];
+    memset(e, 0, sizeof(*e));
+
+    dnnl_format_tag_t format_tag;
+    if      (ndims == 4) format_tag = dnnl_nchw;
+    else if (ndims == 3) format_tag = dnnl_abc;
+    else if (ndims == 2) format_tag = dnnl_ab;
+    else                 format_tag = dnnl_a;
+
+    dnnl_status_t status;
+    status = dnnl_memory_desc_create_with_tag(&e->src_md, ndims, dims, dnnl_f32, format_tag);
+    if (status != dnnl_success) return NULL;
+    status = dnnl_memory_desc_create_with_tag(&e->dst_md, ndims, dims, dnnl_f32, format_tag);
+    if (status != dnnl_success) { dnnl_memory_desc_destroy(e->src_md); e->src_md = NULL; return NULL; }
+
+    status = dnnl_eltwise_forward_primitive_desc_create(
+        &e->pd, g_act_engine, dnnl_forward_inference,
+        dnnl_eltwise_gelu_erf, e->src_md, e->dst_md, 0.0f, 0.0f, NULL);
+    if (status != dnnl_success) {
+        dnnl_memory_desc_destroy(e->dst_md); e->dst_md = NULL;
+        dnnl_memory_desc_destroy(e->src_md); e->src_md = NULL;
+        return NULL;
+    }
+    status = dnnl_primitive_create(&e->prim, e->pd);
+    if (status != dnnl_success) {
+        dnnl_primitive_desc_destroy(e->pd); e->pd = NULL;
+        dnnl_memory_desc_destroy(e->dst_md); e->dst_md = NULL;
+        dnnl_memory_desc_destroy(e->src_md); e->src_md = NULL;
+        return NULL;
+    }
+    dnnl_primitive_desc_query(e->pd, dnnl_query_src_md, 0, &e->q_src_md);
+    dnnl_primitive_desc_query(e->pd, dnnl_query_dst_md, 0, &e->q_dst_md);
+
+    e->ndims = ndims;
+    for (int d = 0; d < ndims; d++) e->dims[d] = dims[d];
+    e->valid = 1;
+    return e;
+}
+
+// GELU激活函数实现 (使用oneDNN 3.4.0优化，带 primitive 缓存)
 void op_gelu(const Tensor* input, Tensor* output, OpContext* ctx) {
     TIMING_FUNC_START();
     if (!input || !output || !input->data || !output->data) {
@@ -70,145 +175,43 @@ void op_gelu(const Tensor* input, Tensor* output, OpContext* ctx) {
         return;
     }
     
-    // 初始化全局engine和stream
     if (init_act_onednn() != 0) {
         fengwu_eprintf( "ERROR: Failed to initialize oneDNN for activation\n");
         goto fallback;
     }
     
-    dnnl_status_t status;
-    
-    // 创建内存描述符
-    dnnl_memory_desc_t src_md = NULL;
-    dnnl_memory_desc_t dst_md = NULL;
-    
-    // 构建维度数组
-    dnnl_dims_t dims;
-    int ndims = input->ndim;
-    for (int32_t i = 0; i < ndims; i++) {
-        dims[i] = input->shape[i];
-    }
-    
-    // 选择format tag
-    dnnl_format_tag_t format_tag;
-    if (ndims == 4) {
-        format_tag = dnnl_nchw;
-    } else if (ndims == 3) {
-        format_tag = dnnl_abc;
-    } else if (ndims == 2) {
-        format_tag = dnnl_ab;
-    } else {
-        format_tag = dnnl_a;
-    }
-    
-    status = dnnl_memory_desc_create_with_tag(&src_md, ndims, dims, dnnl_f32, format_tag);
-    if (status != dnnl_success) {
-        fengwu_eprintf( "ERROR: Failed to create src memory desc: %d\n", status);
-        goto fallback;
-    }
-    
-    status = dnnl_memory_desc_create_with_tag(&dst_md, ndims, dims, dnnl_f32, format_tag);
-    if (status != dnnl_success) {
-        fengwu_eprintf( "ERROR: Failed to create dst memory desc: %d\n", status);
-        dnnl_memory_desc_destroy(src_md);
-        goto fallback;
-    }
-    
-    // 创建eltwise primitive descriptor (GELU)
-    // 注意：oneDNN 3.x可能不支持GELU，如果失败回退到原始实现
-    dnnl_primitive_desc_t eltwise_pd;
-    status = dnnl_eltwise_forward_primitive_desc_create(
-        &eltwise_pd,
-        g_act_engine,
-        dnnl_forward_inference,
-        dnnl_eltwise_gelu_erf,  // GELU with erf formula (PyTorch default)
-        src_md,
-        dst_md,
-        0.0f,  // alpha
-        0.0f,  // beta
-        NULL   // attr
-    );
-    
-    // 如果GELU不支持（错误代码3 = dnnl_unimplemented），打印错误并回退到原始实现
-    if (status != dnnl_success) {
-        if (status == 3) {
-            fengwu_eprintf( "WARNING: GELU not supported (error code 3 = dnnl_unimplemented), falling back to manual implementation\n");
-        } else {
-            fengwu_eprintf( "WARNING: Failed to create GELU eltwise primitive desc: %d (falling back to manual implementation)\n", status);
+    {
+        int ndims = input->ndim;
+        dnnl_dims_t dims;
+        for (int32_t i = 0; i < ndims; i++) dims[i] = input->shape[i];
+
+        GeluCacheEntry* ce = gelu_cache_get(ndims, dims);
+        if (!ce) {
+            fengwu_eprintf( "WARNING: GELU cache miss & create failed, fallback\n");
+            goto fallback;
         }
-        fflush(stderr);
-        dnnl_memory_desc_destroy(dst_md);
-        dnnl_memory_desc_destroy(src_md);
-        goto fallback;
-    }
-    
-    // 创建primitive
-    dnnl_primitive_t eltwise;
-    status = dnnl_primitive_create(&eltwise, eltwise_pd);
-    if (status != dnnl_success) {
-        fengwu_eprintf( "ERROR: Failed to create eltwise primitive: %d\n", status);
-        dnnl_primitive_desc_destroy(eltwise_pd);
-        dnnl_memory_desc_destroy(dst_md);
-        dnnl_memory_desc_destroy(src_md);
-        goto fallback;
-    }
-    
-    // 查询实际使用的memory descriptors
-    const_dnnl_memory_desc_t eltwise_src_md = NULL;
-    const_dnnl_memory_desc_t eltwise_dst_md = NULL;
-    
-    status = dnnl_primitive_desc_query(eltwise_pd, dnnl_query_src_md, 0, &eltwise_src_md);
-    if (status != dnnl_success || !eltwise_src_md) {
-        fengwu_eprintf( "ERROR: Failed to query src memory desc: %d\n", status);
-        goto cleanup_onednn;
-    }
-    
-    status = dnnl_primitive_desc_query(eltwise_pd, dnnl_query_dst_md, 0, &eltwise_dst_md);
-    if (status != dnnl_success || !eltwise_dst_md) {
-        fengwu_eprintf( "ERROR: Failed to query dst memory desc: %d\n", status);
-        goto cleanup_onednn;
-    }
-    
-    // 创建内存对象
-    dnnl_memory_t src_mem, dst_mem;
-    
-    status = dnnl_memory_create(&src_mem, eltwise_src_md, g_act_engine, (void*)input->data);
-    if (status != dnnl_success) {
-        fengwu_eprintf( "ERROR: Failed to create src memory: %d\n", status);
-        goto cleanup_onednn;
-    }
-    
-    status = dnnl_memory_create(&dst_mem, eltwise_dst_md, g_act_engine, (void*)output->data);
-    if (status != dnnl_success) {
-        fengwu_eprintf( "ERROR: Failed to create dst memory: %d\n", status);
+
+        dnnl_memory_t src_mem = NULL, dst_mem = NULL;
+        dnnl_memory_create(&src_mem, ce->q_src_md, g_act_engine, (void*)input->data);
+        dnnl_memory_create(&dst_mem, ce->q_dst_md, g_act_engine, (void*)output->data);
+
+        dnnl_exec_arg_t args[] = {
+            {DNNL_ARG_SRC, src_mem},
+            {DNNL_ARG_DST, dst_mem},
+        };
+        dnnl_status_t status = dnnl_primitive_execute(ce->prim, g_act_stream, 2, args);
+        dnnl_stream_wait(g_act_stream);
+
+        dnnl_memory_destroy(dst_mem);
         dnnl_memory_destroy(src_mem);
-        goto cleanup_onednn;
+
+        if (status != dnnl_success) {
+            fengwu_eprintf( "ERROR: GELU execute failed: %d\n", status);
+            goto fallback;
+        }
+        TIMING_FUNC_END();
+        return;
     }
-    
-    // 执行GELU
-    dnnl_exec_arg_t args[] = {
-        {DNNL_ARG_SRC, src_mem},
-        {DNNL_ARG_DST, dst_mem},
-    };
-    
-    status = dnnl_primitive_execute(eltwise, g_act_stream, 2, args);
-    if (status != dnnl_success) {
-        fengwu_eprintf( "ERROR: Failed to execute eltwise primitive: %d\n", status);
-    }
-    
-    // 等待执行完成
-    dnnl_stream_wait(g_act_stream);
-    
-    // 清理oneDNN资源
-    dnnl_memory_destroy(dst_mem);
-    dnnl_memory_destroy(src_mem);
-    
-cleanup_onednn:
-    dnnl_primitive_destroy(eltwise);
-    dnnl_primitive_desc_destroy(eltwise_pd);
-    dnnl_memory_desc_destroy(dst_md);
-    dnnl_memory_desc_destroy(src_md);
-    return;
     
 fallback: {
     // 回退到原始实现
@@ -216,7 +219,7 @@ fallback: {
     float* out_data = (float*)output->data;
     int64_t size = input->size;
     
-    const float sqrt_2 = 1.4142135623730951f;  // sqrt(2)
+    const float sqrt_2 = 1.4142135623730951f;
     
     #pragma omp parallel for num_threads(ctx->num_threads)
     for (int64_t i = 0; i < size; i++) {
@@ -231,7 +234,6 @@ fallback: {
 
 #elif defined(USE_SWDNN)
 // ===================== SW平台：swdnn实现 =====================
-#pragma message("[activation] GELU backend: swdnn")
 #include <omp.h>
 #include "../../c_model/include/swdnn.h"
 
@@ -412,42 +414,125 @@ fallback: {
 }
 }
 
-#elif defined(ARCH_920F) || defined(ARCH_X86)
-// ===================== 920F/X86平台：纯标量/OpenMP 实现（无 oneDNN） =====================
-#pragma message("[activation] GELU backend: scalar/OpenMP (no oneDNN)")
-#include <omp.h>
-
-void cleanup_act_onednn(void) { (void)0; }
-void op_onednn_warmup_activation(void) { (void)0; }
-
-void op_gelu(const Tensor* input, Tensor* output, OpContext* ctx) {
-    TIMING_FUNC_START();
-    if (!input || !output || !input->data || !output->data) {
-        fengwu_eprintf("ERROR: NULL pointer in op_gelu!\n");
-        TIMING_FUNC_END();
-        return;
-    }
-    const float* in_data = (const float*)input->data;
-    float* out_data = (float*)output->data;
-    int64_t size = input->size;
-    const float sqrt_2 = 1.4142135623730951f;
-
-    #pragma omp parallel for num_threads(ctx->num_threads)
-    for (int64_t i = 0; i < size; i++) {
-        float x = in_data[i];
-        float erf_val = erff(x / sqrt_2);
-        out_data[i] = 0.5f * x * (1.0f + erf_val);
-    }
-    TIMING_FUNC_END();
-}
-
 #else
-#error "No activation implementation selected. Please define USE_ONEDNN, USE_SWDNN, ARCH_920F, or ARCH_X86"
+#error "No activation implementation selected. Please define USE_ONEDNN or USE_SWDNN"
 #endif
 
 // ===================== Softmax实现 =====================
 #if defined(USE_ONEDNN)
-#pragma message("[activation] Softmax backend: oneDNN")
+
+// ==================== Softmax Primitive 缓存 ====================
+// 缓存 oneDNN softmax primitive，避免每次调用都重新创建（432次/推理）
+// 按 (ndims, dims[], axis) 做 key 匹配
+#define SOFTMAX_CACHE_SIZE 16
+
+typedef struct {
+    int valid;
+    int ndims;
+    int64_t dims[DNNL_MAX_NDIMS];
+    int axis;
+    dnnl_primitive_t prim;
+    dnnl_primitive_desc_t pd;
+    dnnl_memory_desc_t src_md;
+    dnnl_memory_desc_t dst_md;
+    const_dnnl_memory_desc_t q_src_md;  /* 从 pd 查询，生命周期跟随 pd */
+    const_dnnl_memory_desc_t q_dst_md;
+} SoftmaxCacheEntry;
+
+static SoftmaxCacheEntry g_softmax_cache[SOFTMAX_CACHE_SIZE];
+static int g_softmax_cache_initialized = 0;
+
+static void softmax_cache_init(void) {
+    if (g_softmax_cache_initialized) return;
+    memset(g_softmax_cache, 0, sizeof(g_softmax_cache));
+    g_softmax_cache_initialized = 1;
+}
+
+/* 清理所有缓存条目（在 cleanup_act_onednn 中调用） */
+static void softmax_cache_cleanup(void) {
+    for (int i = 0; i < SOFTMAX_CACHE_SIZE; i++) {
+        SoftmaxCacheEntry* e = &g_softmax_cache[i];
+        if (e->valid) {
+            if (e->prim) dnnl_primitive_destroy(e->prim);
+            if (e->pd)   dnnl_primitive_desc_destroy(e->pd);
+            if (e->dst_md) dnnl_memory_desc_destroy(e->dst_md);
+            if (e->src_md) dnnl_memory_desc_destroy(e->src_md);
+            e->valid = 0;
+        }
+    }
+    g_softmax_cache_initialized = 0;
+}
+
+/* 查找或创建缓存条目，返回 NULL 表示失败 */
+static SoftmaxCacheEntry* softmax_cache_get(int ndims, const dnnl_dims_t dims, int axis) {
+    softmax_cache_init();
+    /* 查找已有条目 */
+    for (int i = 0; i < SOFTMAX_CACHE_SIZE; i++) {
+        SoftmaxCacheEntry* e = &g_softmax_cache[i];
+        if (!e->valid) continue;
+        if (e->ndims != ndims || e->axis != axis) continue;
+        int match = 1;
+        for (int d = 0; d < ndims; d++) {
+            if (e->dims[d] != dims[d]) { match = 0; break; }
+        }
+        if (match) return e;
+    }
+    /* 未命中，找空槽（简单 FIFO：覆盖第一个空槽或最旧的） */
+    int slot = -1;
+    for (int i = 0; i < SOFTMAX_CACHE_SIZE; i++) {
+        if (!g_softmax_cache[i].valid) { slot = i; break; }
+    }
+    if (slot < 0) {
+        /* 缓存满，淘汰 slot 0（简单策略） */
+        SoftmaxCacheEntry* e = &g_softmax_cache[0];
+        if (e->prim) dnnl_primitive_destroy(e->prim);
+        if (e->pd)   dnnl_primitive_desc_destroy(e->pd);
+        if (e->dst_md) dnnl_memory_desc_destroy(e->dst_md);
+        if (e->src_md) dnnl_memory_desc_destroy(e->src_md);
+        e->valid = 0;
+        slot = 0;
+    }
+    SoftmaxCacheEntry* e = &g_softmax_cache[slot];
+    memset(e, 0, sizeof(*e));
+
+    dnnl_format_tag_t format_tag;
+    if      (ndims == 4) format_tag = dnnl_nchw;
+    else if (ndims == 3) format_tag = dnnl_abc;
+    else if (ndims == 2) format_tag = dnnl_ab;
+    else                 format_tag = dnnl_a;
+
+    dnnl_status_t status;
+    status = dnnl_memory_desc_create_with_tag(&e->src_md, ndims, dims, dnnl_f32, format_tag);
+    if (status != dnnl_success) return NULL;
+    status = dnnl_memory_desc_create_with_tag(&e->dst_md, ndims, dims, dnnl_f32, format_tag);
+    if (status != dnnl_success) { dnnl_memory_desc_destroy(e->src_md); e->src_md = NULL; return NULL; }
+
+    status = dnnl_softmax_forward_primitive_desc_create(
+        &e->pd, g_act_engine, dnnl_forward_inference,
+        dnnl_softmax_accurate, e->src_md, e->dst_md, axis, NULL);
+    if (status != dnnl_success) {
+        dnnl_memory_desc_destroy(e->dst_md); e->dst_md = NULL;
+        dnnl_memory_desc_destroy(e->src_md); e->src_md = NULL;
+        return NULL;
+    }
+    status = dnnl_primitive_create(&e->prim, e->pd);
+    if (status != dnnl_success) {
+        dnnl_primitive_desc_destroy(e->pd); e->pd = NULL;
+        dnnl_memory_desc_destroy(e->dst_md); e->dst_md = NULL;
+        dnnl_memory_desc_destroy(e->src_md); e->src_md = NULL;
+        return NULL;
+    }
+    dnnl_primitive_desc_query(e->pd, dnnl_query_src_md, 0, &e->q_src_md);
+    dnnl_primitive_desc_query(e->pd, dnnl_query_dst_md, 0, &e->q_dst_md);
+
+    e->ndims = ndims;
+    e->axis = axis;
+    for (int d = 0; d < ndims; d++) e->dims[d] = dims[d];
+    e->valid = 1;
+    return e;
+}
+
+// 920F/X86平台：使用oneDNN优化（带 primitive 缓存）
 void op_softmax(const Tensor* input, Tensor* output, int32_t dim, OpContext* ctx) {
     TIMING_FUNC_START();
     if (!input || !output || !input->data || !output->data) {
@@ -462,78 +547,30 @@ void op_softmax(const Tensor* input, Tensor* output, int32_t dim, OpContext* ctx
     }
 
     {
-        dnnl_status_t status;
         int ndims = input->ndim;
         dnnl_dims_t dims;
         for (int32_t i = 0; i < ndims; i++) dims[i] = input->shape[i];
 
-        // 选择format tag
-        dnnl_format_tag_t format_tag;
-        if      (ndims == 4) format_tag = dnnl_nchw;
-        else if (ndims == 3) format_tag = dnnl_abc;
-        else if (ndims == 2) format_tag = dnnl_ab;
-        else                 format_tag = dnnl_a;
-
-        dnnl_memory_desc_t src_md = NULL, dst_md = NULL;
-        status = dnnl_memory_desc_create_with_tag(&src_md, ndims, dims, dnnl_f32, format_tag);
-        if (status != dnnl_success) { fengwu_eprintf( "ERROR: softmax src_md: %d\n", status); goto softmax_fallback; }
-
-        status = dnnl_memory_desc_create_with_tag(&dst_md, ndims, dims, dnnl_f32, format_tag);
-        if (status != dnnl_success) {
-            fengwu_eprintf( "ERROR: softmax dst_md: %d\n", status);
-            dnnl_memory_desc_destroy(src_md);
+        SoftmaxCacheEntry* ce = softmax_cache_get(ndims, dims, (int)dim);
+        if (!ce) {
+            fengwu_eprintf( "WARNING: softmax cache miss & create failed, fallback\n");
             goto softmax_fallback;
         }
 
-        // 创建softmax primitive descriptor，axis=dim
-        dnnl_primitive_desc_t softmax_pd = NULL;
-        status = dnnl_softmax_forward_primitive_desc_create(
-            &softmax_pd, g_act_engine,
-            dnnl_forward_inference,
-            dnnl_softmax_accurate,  // 标准softmax（非log-softmax）
-            src_md, dst_md,
-            (int)dim,               // softmax axis
-            NULL                    // attr
-        );
-        if (status != dnnl_success) {
-            fengwu_eprintf( "WARNING: softmax primitive_desc failed: %d, fallback\n", status);
-            dnnl_memory_desc_destroy(dst_md);
-            dnnl_memory_desc_destroy(src_md);
-            goto softmax_fallback;
-        }
-
-        dnnl_primitive_t softmax_prim = NULL;
-        status = dnnl_primitive_create(&softmax_prim, softmax_pd);
-        if (status != dnnl_success) {
-            fengwu_eprintf( "ERROR: softmax primitive_create: %d\n", status);
-            dnnl_primitive_desc_destroy(softmax_pd);
-            dnnl_memory_desc_destroy(dst_md);
-            dnnl_memory_desc_destroy(src_md);
-            goto softmax_fallback;
-        }
-
-        // 查询实际使用的memory descriptors
-        const_dnnl_memory_desc_t q_src_md = NULL, q_dst_md = NULL;
-        dnnl_primitive_desc_query(softmax_pd, dnnl_query_src_md, 0, &q_src_md);
-        dnnl_primitive_desc_query(softmax_pd, dnnl_query_dst_md, 0, &q_dst_md);
-
+        /* 只需创建轻量的 memory 对象（wrap 用户指针）并执行 */
         dnnl_memory_t src_mem = NULL, dst_mem = NULL;
-        dnnl_memory_create(&src_mem, q_src_md, g_act_engine, (void*)input->data);
-        dnnl_memory_create(&dst_mem, q_dst_md, g_act_engine, (void*)output->data);
+        dnnl_memory_create(&src_mem, ce->q_src_md, g_act_engine, (void*)input->data);
+        dnnl_memory_create(&dst_mem, ce->q_dst_md, g_act_engine, (void*)output->data);
 
         dnnl_exec_arg_t args[] = {
             {DNNL_ARG_SRC, src_mem},
             {DNNL_ARG_DST, dst_mem},
         };
-        status = dnnl_primitive_execute(softmax_prim, g_act_stream, 2, args);
+        dnnl_status_t status = dnnl_primitive_execute(ce->prim, g_act_stream, 2, args);
         dnnl_stream_wait(g_act_stream);
 
         dnnl_memory_destroy(dst_mem);
         dnnl_memory_destroy(src_mem);
-        dnnl_primitive_destroy(softmax_prim);
-        dnnl_primitive_desc_destroy(softmax_pd);
-        dnnl_memory_desc_destroy(dst_md);
-        dnnl_memory_desc_destroy(src_md);
 
         if (status != dnnl_success) {
             fengwu_eprintf( "ERROR: softmax execute failed: %d\n", status);
@@ -577,15 +614,9 @@ softmax_fallback: {
 }
 }
 
-#elif defined(USE_SWDNN) || defined(ARCH_920F) || defined(ARCH_X86)
-#pragma message("[activation] Softmax backend: scalar expf (no oneDNN)")
-// SW/920F/X86平台：单精度 expf 实现
-// 注意：不使用 glibc exp(double)，因为其查找表在某些 NUMA 节点上
-// 会与数据数组产生 L1 cache set 冲突，导致 5-24x 性能劣化。
-// expf(float) 使用不同的实现路径，不受此问题影响。
-// 精度差异 < 2.4e-7，对推理完全可接受。
+#elif defined(USE_SWDNN)
+// SW平台：保留原始实现（double精度 + Kahan求和）
 void op_softmax(const Tensor* input, Tensor* output, int32_t dim, OpContext* ctx) {
-    TIMING_FUNC_START();
     const float* in_data = (const float*)input->data;
     float* out_data = (float*)output->data;
     int64_t outer_size = 1;
@@ -596,21 +627,24 @@ void op_softmax(const Tensor* input, Tensor* output, int32_t dim, OpContext* ctx
     for (int64_t i = 0; i < outer_size; i++) {
         const float* in_ptr = in_data + i * inner_size;
         float* out_ptr = out_data + i * inner_size;
-        float max_val = in_ptr[0];
+        double max_val = (double)in_ptr[0];
         for (int64_t j = 1; j < inner_size; j++) {
-            if (in_ptr[j] > max_val) max_val = in_ptr[j];
+            double val = (double)in_ptr[j];
+            if (val > max_val) max_val = val;
         }
-        float sum = 0.0f;
+        double sum = 0.0, c_sum = 0.0;
         for (int64_t j = 0; j < inner_size; j++) {
-            float exp_val = expf(in_ptr[j] - max_val);
-            out_ptr[j] = exp_val;
-            sum += exp_val;
+            double exp_val = exp((double)in_ptr[j] - max_val);
+            out_ptr[j] = (float)exp_val;
+            double y = exp_val - c_sum;
+            double t = sum + y;
+            c_sum = (t - sum) - y;
+            sum = t;
         }
-        float inv_sum = 1.0f / sum;
+        double inv_sum = 1.0 / sum;
         for (int64_t j = 0; j < inner_size; j++)
-            out_ptr[j] *= inv_sum;
+            out_ptr[j] = (float)((double)out_ptr[j] * inv_sum);
     }
-    TIMING_FUNC_END();
 }
 #endif
 

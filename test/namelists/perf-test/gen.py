@@ -7,6 +7,8 @@ Usage:
     python gen.py --outdir s312            # generate default set into s312/
     python gen.py --config s312            # use named config set
     python gen.py --config s312 200 300    # only specific ensemble counts
+    python gen.py --config w --outdir w    # weak scaling w (500~10250)
+    python gen.py --config strong-s312-5300  # strong: ens=5300, LETKF from s312 200~5300
 """
 import os
 import sys
@@ -39,6 +41,17 @@ CONFIG_SETS = {
         (5300, 132480, 720, 184),
         (7700, 192240, 720, 267),
         (10250, 255600, 720, 355),
+    ],
+    # w-*：弱扩展（集合/LETKF/px/py 与资源表一致）
+    "w": [
+        (500,    4992,   96,  52),
+        (850,    7440,  120,  62),
+        (1400,  12480,  160,  78),
+        (2200,  21120,  240,  88),
+        (3650,  34848,  288, 121),
+        (5300,  54720,  360, 152),
+        (7700,  91200,  480, 190),
+        (10250, 132480, 720, 184),
     ],
     "s264": [
         (200,   4224,   96,  44),
@@ -81,6 +94,17 @@ CONFIG_SETS = {
         (5300, 46368,  288, 161),
         (5300, 77040,  720, 107),
         (5300, 111840, 480, 233),
+    ],
+    "strong-s312-5300": [
+        # Strong scaling: fixed ensemble=5300, LETKF/px/py = s312 weak rows (200~5300)
+        (5300,   4992,   96,  52),
+        (5300,   7440,  120,  62),
+        (5300,  12480,  160,  78),
+        (5300,  21120,  240,  88),
+        (5300,  34848,  288, 121),
+        (5300,  54720,  360, 152),
+        (5300,  91200,  480, 190),
+        (5300, 132480,  720, 184),
     ],
 }
 
@@ -165,6 +189,8 @@ def main():
         template_path = os.path.join(script_dir, "s264", "3650.input")
     elif args.config == "strong-s264-5300":
         template_path = os.path.join(script_dir, "s264", "5300.input")
+    elif args.config == "strong-s312-5300":
+        template_path = os.path.join(script_dir, "s312", "5300.input")
     else:
         template_path = TEMPLATE
     with open(template_path, "r") as f:

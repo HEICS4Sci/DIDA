@@ -67,7 +67,7 @@
     da_px = 0
     da_py = 0
     da_proc_partition = 'lon_contiguous'
-    da_obs_comm_ngroup = 1
+    da_obs_comm_ngroup = 4
     fengwu_duplication = 16
 /
 
