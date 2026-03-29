@@ -31,6 +31,11 @@ export ENABLE_NUMA_DUPLICATION=1
 export FENGWU_HBM_SIZE_GB=1.5
 export FENGWU_MEM_SIZE_GB=6
 
+# --- DIDA LETKF HBM 大页池（letkf_init 中 mmap，与 Fengwu 的 FENGWU_* 独立；当前业务未使用池中空间）---
+# 未设置或非法则跳过申请；需要时可在作业里 export DIDA_HBM_SIZE_GB=1.0（单位 GiB）
+# export DIDA_HBM_SIZE_GB="${DIDA_HBM_SIZE_GB:-}"
+export DIDA_HBM_SIZE_GB=0.5
+
 ulimit -s unlimited
 ulimit -c unlimited
 
@@ -142,6 +147,7 @@ COMMON_ARGS="--mca rmaps_rank_file_physical true \
     -x HBM_WRAPPER_MODE \
     -x FENGWU_HBM_SIZE_GB \
     -x FENGWU_MEM_SIZE_GB \
+    -x DIDA_HBM_SIZE_GB \
     -x BINDPROCNIC_NOSHOW=1"
 
 # --- 生成 wrapper：大页 + 按全局 rank 设置 KML_BLAS_USE_HBM，再 exec 实际程序 ---

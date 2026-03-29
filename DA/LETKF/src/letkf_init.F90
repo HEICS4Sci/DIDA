@@ -9,6 +9,7 @@ subroutine letkf_init(nlat_in, nlon_in, n_in, pid_in, &
    use var_info_mod
    use splitchar
    ! use mpal
+   use letkf_workspace_mod, only: letkf_core_workspace_init
 
    integer, intent(in) :: nlat_in, nlon_in, n_in, pid_in
    integer, intent(in) :: global_bx_in, global_by_in
@@ -125,6 +126,8 @@ subroutine letkf_init(nlat_in, nlon_in, n_in, pid_in, &
 !    !    print*, "LETKF id", pid, "lc_num", i, "west", obs_lc(i)%west_n, "east", obs_lc(i)%east_n
 !    ! end do
 ! #endif
+
+   call letkf_core_workspace_init(ens)
 
 end subroutine
 

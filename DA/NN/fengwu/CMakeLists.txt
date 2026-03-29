@@ -56,7 +56,7 @@ option(USE_FP16_GEMM "FP16 mixed-precision GEMM via cblas_shgemm (920F/X86)" ${_
 message(STATUS "FengWu: USE_FP16_GEMM default=${_OPT_DEFAULT} (920F/X86=ON, SW=OFF); USE_FP16_GEMM=${USE_FP16_GEMM}")
 # 日志：FENGWU_VERBOSE 或 VERBOSE（与 CMakeLists-new 兼容）任一为 ON 即开启
 option(FENGWU_VERBOSE "fengwu_printf/fengwu_eprintf output" OFF)
-option(VERBOSE "Alias of FENGWU_VERBOSE (same as CMakeLists-new)" ON)
+option(VERBOSE "Alias of FENGWU_VERBOSE (same as CMakeLists-new)" OFF)
 
 if(FENGWU_VERBOSE OR VERBOSE)
   add_compile_definitions(FENGWU_VERBOSE=1)

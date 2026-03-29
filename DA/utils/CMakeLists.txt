@@ -47,9 +47,45 @@ set(utils_files
   randn_mod.F90
   da_output.F90
 )
+# KP：大页 HBM 内存池（DIDA_HBM_SIZE_GB / libnuma）；x86、sw 不编译
+if(DIDA_PLATFORM STREQUAL "kp")
+  list(APPEND utils_files dida_hbm_pool.c dida_hbm_pool_mod.F90)
+  message(STATUS "DA/utils: KP — dida_hbm_pool + libnuma enabled")
+endif()
+
+# KP：NUMA 头文件与库（与 DA/NN/fengwu/CMakeLists.txt 一致：-DNUMA_ROOT / ENV{NUMA_ROOT} + find_path/find_library）
+if(DIDA_PLATFORM STREQUAL "kp")
+  if(DEFINED ENV{NUMA_ROOT} AND NOT NUMA_ROOT)
+    set(NUMA_ROOT "$ENV{NUMA_ROOT}" CACHE PATH "NUMA install prefix (from env)")
+  endif()
+  set(_DA_NUMA_INC_HINTS ${NUMA_ROOT}/include /usr/include)
+  if(DEFINED ENV{CPATH})
+    string(REPLACE ":" ";" _da_numa_cpath "$ENV{CPATH}")
+    list(APPEND _DA_NUMA_INC_HINTS ${_da_numa_cpath})
+  endif()
+  if(DEFINED ENV{C_INCLUDE_PATH})
+    string(REPLACE ":" ";" _da_numa_cincl "$ENV{C_INCLUDE_PATH}")
+    list(APPEND _DA_NUMA_INC_HINTS ${_da_numa_cincl})
+  endif()
+  find_path(NUMA_INCLUDE_DIR NAMES numa.h HINTS ${_DA_NUMA_INC_HINTS})
+  set(_DA_NUMA_LIB_HINTS ${NUMA_ROOT}/lib ${NUMA_ROOT}/lib64 ${NUMA_ROOT})
+  if(DEFINED ENV{LIBRARY_PATH})
+    string(REPLACE ":" ";" _da_numa_lp "$ENV{LIBRARY_PATH}")
+    list(APPEND _DA_NUMA_LIB_HINTS ${_da_numa_lp})
+  endif()
+  find_library(NUMA_LIBRARY NAMES numa
+    HINTS ${_DA_NUMA_LIB_HINTS}
+    PATHS /usr/lib /usr/lib64 /usr/lib/x86_64-linux-gnu /usr/lib/aarch64-linux-gnu)
+  if(NUMA_INCLUDE_DIR AND NUMA_LIBRARY)
+    message(STATUS "DA/utils: NUMA ${NUMA_LIBRARY} (include ${NUMA_INCLUDE_DIR})")
+  else()
+    message(FATAL_ERROR "DA/utils KP: numa.h / libnuma not found. Set -DNUMA_ROOT=<prefix> or export NUMA_ROOT (e.g. HPCKit sysroot with include/numa.h and lib/libnuma.so).")
+  endif()
+endif()
 
 if(DIDA_PLATFORM STREQUAL "sw")
   set(letkf_core_file
+    ../LETKF/src/letkf_workspace.F90
     ../LETKF/src/letkf_core.F90
     ../LETKF/src/letkf_core_batch.F90
     ../LETKF/src/letkf_core_mpal.F90
@@ -61,6 +97,7 @@ if(DIDA_PLATFORM STREQUAL "sw")
 else()
   set(letkf_core_file
     ../LETKF/src/check_nan_mod.F90
+    ../LETKF/src/letkf_workspace.F90
     ../LETKF/src/letkf_core.F90
     #../LETKF/src/letkf_core_batch.F90
     #../LETKF/src/letkf_core_mpal.F90
@@ -97,6 +134,9 @@ endif()
 add_library(utils ${utils_files})
 if(_is_sw_platform)
   target_link_libraries(utils atm coupler fiona flogger fortran_string netcdff netcdf hdf5_hl hdf5 z ${MPI_Fortran_LIBRARIES})
+elseif(DIDA_PLATFORM STREQUAL "kp")
+  target_include_directories(utils PRIVATE ${NUMA_INCLUDE_DIR})
+  target_link_libraries(utils atm coupler fiona flogger fortran_string ${NUMA_LIBRARY} ${MPI_Fortran_LIBRARIES})
 else()
   target_link_libraries(utils atm coupler fiona flogger fortran_string ${MPI_Fortran_LIBRARIES})
 endif()
@@ -110,6 +150,10 @@ if(_is_sw_platform)
   endif()
 else()
   target_link_libraries(letkf_core flogger)
+endif()
+# KP：letkf_workspace 使用 dida_hbm_pool_mod（由 utils 编译），须先构建 utils
+if(DIDA_PLATFORM STREQUAL "kp")
+  add_dependencies(letkf_core utils)
 endif()
 
 add_library(letkf ${letkf_files})
