@@ -344,7 +344,7 @@ subroutine comm_obs_data(ntimes)
    if (if_regular .and. da_skip_obs_num_comm) then
       call log_notice_root("SKIP obs_num_comm")
       requests = 0
-      if (.not. regular_neighbor_obs_num_filled) then
+      if (.not. neighbor_info_recorded) then
          do i = -north_n, south_n
             do j = -obs_lc(i)%west_n, obs_lc(i)%east_n
                if (i == 0 .and. j == 0) cycle
@@ -355,7 +355,7 @@ subroutine comm_obs_data(ntimes)
                end do
             end do
          end do
-         regular_neighbor_obs_num_filled = .true.
+         neighbor_info_recorded = .true.
       end if
    else
       call log_notice_root("PERFORM obs_num_comm")

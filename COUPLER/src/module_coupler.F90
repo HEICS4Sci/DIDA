@@ -41,6 +41,10 @@ contains
       call log_warning_root("da_obs_comm_ngroup must be >= 1; invalid value ignored, using 1")
       da_obs_comm_ngroup = 1
     end if
+    if (da_write_obs_duplication < 1) then
+      call log_warning_root("da_write_obs_duplication must be >= 1; using 1")
+      da_write_obs_duplication = 1
+    end if
 
     call log_print_namelist()
   end subroutine

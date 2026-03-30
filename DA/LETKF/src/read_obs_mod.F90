@@ -588,6 +588,20 @@ contains
 #endif
   end subroutine regular_obs_num_for_bounds
 
+  ! 全球模式网格下标 id（与 obs_hrz_interval、ORIGINAL/VARIABLE 无关）：1..num_lat × 1..num_lon。
+  ! site_id = i_lat + i_lon * num_lat（纬向快变、经向步长 num_lat）；例 721×1440：i_lat=39, i_lon=4 → 39+4*721。
+  ! 分块目录锚点取西南角 (lats,lons)；merge 仅引用 late/lone 避免未使用 dummy 告警。
+  subroutine regular_obs_dump_site_id(lats, late, lons, lone, site_id)
+    integer, intent(in) :: lats, late, lons, lone
+    integer, intent(out) :: site_id
+
+#if (SINGLE_POINT == 1)
+    site_id = 0
+#else
+    site_id = lats + lons * num_lat + merge(0, 0, late >= lats .and. lone >= lons)
+#endif
+  end subroutine regular_obs_dump_site_id
+
   subroutine allocate_obslist_by_num(obstypename, obs_num_in, obsinfo)
 
     integer, intent(in) :: obs_num_in

@@ -11,7 +11,7 @@ module letkf_mod
 
   use read_obs_mod
   use pro_info
-  use coupler_config, only: da_skip_obs_num_comm, da_obs_comm_ngroup
+  use coupler_config, only: da_skip_obs_num_comm, da_obs_comm_ngroup, da_write_obs, da_write_obs_duplication, obs_root_path
   use da_namelist_mod, only: if_regular
   use flogger
   use check_nan_mod
@@ -166,7 +166,10 @@ module letkf_mod
 ! comm_letkf : communication group
   integer :: comm_letkf
 
-  logical, save :: regular_neighbor_obs_num_filled = .false.
+  logical, save :: neighbor_info_recorded = .false.
+
+  ! da_write_obs：仅首次确保 letkf_obs_dump 根目录存在（无 nt_* 子层，各周期共用同一路径树）
+  logical, save :: letkf_obs_dump_root_ready = .false.
 
   ! 非 skip 路径：comm_obs_data 一次枚举邻居 (i,j)（除 0,0），与 mpi 双层循环顺序一致
   integer, dimension(:), allocatable, save :: obs_comm_li

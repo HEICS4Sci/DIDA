@@ -139,9 +139,13 @@ module coupler_config
   ! DA<->NN 通信中间件: 'mct' 或 'gt'，默认 mct
   character(16) :: comm_middleware = 'gtc'
   ! if_regular 且为 .true. 时，跳过 LETKF 内 obs_num 的 MPI 交换，改用与 read_obs 一致的本地计数（见 read_obs_mod::regular_obs_num_for_bounds）
-  logical :: da_skip_obs_num_comm = .false.
+  logical :: da_skip_obs_num_comm = .true.
   ! LETKF 观测 MPI：边 (本 rank, 邻居) 分组键 mod(letkf_rk+neighbour_id, da_obs_comm_ngroup)；1 表示不分组
   integer :: da_obs_comm_ngroup = 1
+  ! .true.：跳过 obs_num/obs_data 的 MPI 交换，改为磁盘树状 dump+读回（需 if_regular 时跳过 obs_num MPI；见 letkf_obs）
+  logical :: da_write_obs = .true.
+  ! da_write_obs 时每个 rank 目录下重复子目录个数；读取用 mod(letkf_rk, da_write_obs_duplication) 选副本
+  integer :: da_write_obs_duplication = 4
 
   !statements that specify the namelists
   namelist /namelist_total/ &
@@ -216,7 +220,9 @@ module coupler_config
     decouple_enabled, &
     comm_middleware, &
     da_skip_obs_num_comm, &
-    da_obs_comm_ngroup
+    da_obs_comm_ngroup, &
+    da_write_obs, &
+    da_write_obs_duplication
 
 contains
 
