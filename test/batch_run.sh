@@ -1,4 +1,7 @@
 #!/bin/bash
+# 在 test/ 下执行；需已 export DIDA_PLATFORM（如 source 仓库 sourceme）。
+# 用法: cd test && ./batch_run.sh
+# 或单例: cd test && export DIDA_PLATFORM=kp && ./run.sh [-f] [--mode stage] <work_dir> <namelist>
 
 # --- s210 ---
 sh run.sh s210-200 namelists/perf-test/s210/200.input
@@ -40,6 +43,16 @@ sh run.sh s312-3650 namelists/perf-test/s312/3650.input
 sh run.sh s312-5300 namelists/perf-test/s312/5300.input
 sh run.sh s312-7700 namelists/perf-test/s312/7700.input
 sh run.sh s312-10250 namelists/perf-test/s312/10250.input
+
+# --- w ---
+sh run.sh w-500 namelists/perf-test/w/500.input
+sh run.sh w-850 namelists/perf-test/w/850.input
+sh run.sh w-1400 namelists/perf-test/w/1400.input
+sh run.sh w-2200 namelists/perf-test/w/2200.input
+sh run.sh w-3650 namelists/perf-test/w/3650.input
+sh run.sh w-5300 namelists/perf-test/w/5300.input
+sh run.sh w-7700 namelists/perf-test/w/7700.input
+sh run.sh w-10250 namelists/perf-test/w/10250.input
 
 # --- strong-s264-2200 (strong scaling: fixed ens=2200, varying LETKF procs) ---
 sh run.sh strong-s264-2200-l4224 namelists/perf-test/strong-s264-2200/l4224.input

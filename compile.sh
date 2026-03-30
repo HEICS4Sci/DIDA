@@ -113,8 +113,8 @@ if [ -e dida.exe ]; then
   # KP：可选在 build 目录内生成 NUMA 独立副本（noshared_libraries/numa_*）
   if [[ "$DIDA_PLATFORM" == "kp" && "$ENABLE_NUMA_DUPLICATION" == "1" ]]; then
     if [[ -x "./dida.exe" ]]; then
-      NUMA_DUP_SH="${DIDAROOT}/test/submit/numa_duplication.sh"
-      PATCH_ELF_SRC="${DIDAROOT}/test/submit/patchelf"
+      NUMA_DUP_SH="${DIDAROOT}/test/scripts/numa_duplication.sh"
+      PATCH_ELF_SRC="${DIDAROOT}/test/scripts/patchelf"
       if [[ ! -f "${NUMA_DUP_SH}" ]]; then
         echo "[WARN] ENABLE_NUMA_DUPLICATION=1 但未找到 ${NUMA_DUP_SH}，跳过。"
       elif [[ ! -x "./patchelf" ]]; then

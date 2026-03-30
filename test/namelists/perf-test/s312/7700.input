@@ -68,6 +68,8 @@
     decouple_enabled = .false.
     da_skip_obs_num_comm = .false.
     da_obs_comm_ngroup = 4
+    da_write_obs = .true.
+    da_write_obs_duplication = 4
     fengwu_duplication = 16
 /
 

@@ -10,6 +10,7 @@ anal/vv/log.out
 anal/vv/*rankfile
 test/*
 !test/namelists
+!test/scripts
 !test/submit
 !test/*.py
 !test/*.input

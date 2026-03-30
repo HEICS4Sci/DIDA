@@ -68,6 +68,8 @@
     da_py = 0
     da_proc_partition = 'lon_contiguous'
     da_obs_comm_ngroup = 4
+    da_write_obs = .true.
+    da_write_obs_duplication = 4
     fengwu_duplication = 16
 /
 

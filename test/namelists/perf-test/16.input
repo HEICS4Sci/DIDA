@@ -18,7 +18,7 @@
     atm_phase_diff = 1800
     da_endnn_in_seconds = 30
     da_start_time = 2024, 9, 12, 0, 0
-    end_time = 2024, 9, 16, 0, 0
+    end_time = 2024, 9, 14, 0, 0
     da_in_seconds = 21600
     atm_ensemble_total = 16
     atm_ensemble_group = 0
@@ -68,6 +68,8 @@
     decouple_enabled = .false.
     da_skip_obs_num_comm = .false.
     da_obs_comm_ngroup = 4
+    da_write_obs = .true.
+    da_write_obs_duplication = 4
     fengwu_duplication = 16
 /
 

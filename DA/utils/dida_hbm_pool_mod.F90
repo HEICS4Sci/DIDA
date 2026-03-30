@@ -12,6 +12,9 @@ module dida_hbm_pool_mod
   public :: dida_hbm_pool_get_stats
   public :: dida_hbm_pool_alloc_real64_1d
   public :: dida_hbm_pool_alloc_real32_1d
+  public :: dida_hbm_pool_alloc_real64_2d
+  public :: dida_hbm_pool_alloc_real32_2d
+  public :: dida_hbm_pool_alloc_int32_1d
 
   integer(c_int), parameter, public :: DIDA_HBM_INIT_OK = 0
   integer(c_int), parameter, public :: DIDA_HBM_INIT_SKIP = 1
@@ -106,5 +109,94 @@ contains
     call c_f_pointer(raw, ptr, shape=[sh])
     ierr = 0
   end subroutine dida_hbm_pool_alloc_real32_1d
+
+  !> 分配 n1*n2 个 real(8) 二维数组，align 默认 64；失败时 ptr 不关联且 ierr/=0
+  subroutine dida_hbm_pool_alloc_real64_2d(n1, n2, ptr, ierr, align)
+    integer, intent(in) :: n1, n2
+    real(8), pointer, intent(out) :: ptr(:, :)
+    integer, intent(out) :: ierr
+    integer(c_size_t), intent(in), optional :: align
+    integer(c_size_t) :: nb, al, nelems
+    integer(8) :: sh(2)
+    type(c_ptr) :: raw
+
+    nullify (ptr)
+    ierr = 1
+    if (n1 <= 0 .or. n2 <= 0) return
+
+    nelems = int(n1, c_size_t) * int(n2, c_size_t)
+    nb = nelems * int(8, c_size_t)
+    if (present(align)) then
+      al = align
+    else
+      al = 64_c_size_t
+    end if
+
+    raw = dida_hbm_pool_alloc(nb, al)
+    if (.not. c_associated(raw)) return
+
+    sh = [int(n1, kind=8), int(n2, kind=8)]
+    call c_f_pointer(raw, ptr, shape=sh)
+    ierr = 0
+  end subroutine dida_hbm_pool_alloc_real64_2d
+
+  !> 分配 n1*n2 个 real(4) 二维数组，align 默认 64；失败时 ptr 不关联且 ierr/=0
+  subroutine dida_hbm_pool_alloc_real32_2d(n1, n2, ptr, ierr, align)
+    integer, intent(in) :: n1, n2
+    real(4), pointer, intent(out) :: ptr(:, :)
+    integer, intent(out) :: ierr
+    integer(c_size_t), intent(in), optional :: align
+    integer(c_size_t) :: nb, al, nelems
+    integer(8) :: sh(2)
+    type(c_ptr) :: raw
+
+    nullify (ptr)
+    ierr = 1
+    if (n1 <= 0 .or. n2 <= 0) return
+
+    nelems = int(n1, c_size_t) * int(n2, c_size_t)
+    nb = nelems * int(4, c_size_t)
+    if (present(align)) then
+      al = align
+    else
+      al = 64_c_size_t
+    end if
+
+    raw = dida_hbm_pool_alloc(nb, al)
+    if (.not. c_associated(raw)) return
+
+    sh = [int(n1, kind=8), int(n2, kind=8)]
+    call c_f_pointer(raw, ptr, shape=sh)
+    ierr = 0
+  end subroutine dida_hbm_pool_alloc_real32_2d
+
+  !> 分配 n 个 integer(4)，align 默认 64；失败时 ptr 不关联且 ierr/=0
+  subroutine dida_hbm_pool_alloc_int32_1d(n, ptr, ierr, align)
+    integer, intent(in) :: n
+    integer(4), pointer, intent(out) :: ptr(:)
+    integer, intent(out) :: ierr
+    integer(c_size_t), intent(in), optional :: align
+    integer(c_size_t) :: nb, al
+    integer(8) :: sh
+    type(c_ptr) :: raw
+
+    nullify (ptr)
+    ierr = 1
+    if (n <= 0) return
+
+    nb = int(n, c_size_t) * int(4, c_size_t)
+    if (present(align)) then
+      al = align
+    else
+      al = 64_c_size_t
+    end if
+
+    raw = dida_hbm_pool_alloc(nb, al)
+    if (.not. c_associated(raw)) return
+
+    sh = int(n, kind=8)
+    call c_f_pointer(raw, ptr, shape=[sh])
+    ierr = 0
+  end subroutine dida_hbm_pool_alloc_int32_1d
 
 end module dida_hbm_pool_mod

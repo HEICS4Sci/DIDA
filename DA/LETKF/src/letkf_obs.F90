@@ -314,12 +314,10 @@ subroutine comm_obs_data(ntimes)
    logical :: skip_obs_num_run
    integer :: dup_sel, idup, uio
    integer :: ios
-   character(len=1024) :: obs_dump_base, fbin, dump_root, obs_dir
+   character(len=1024) :: obs_dump_base, fbin, dump_root, obs_dir, obs_hier_dir
    character(len=16384) :: mkdup_cmd
    integer :: id_mk
-   integer :: site_id_w, site_id_ne
-   integer :: lats_w, late_w, lons_w, lone_w
-   logical :: dir_made
+   integer :: site_id_w, site_id_ne, letkf_np
    integer :: kchk, nchk, nzchk, nvchk
    integer :: magic_r, k_read, vert_i4, ens_r, ntyp_r
    logical :: has_local_obs, has_need
@@ -561,15 +559,15 @@ subroutine comm_obs_data(ntimes)
 
    ! observation data comm
    if (if_regular .and. da_write_obs) then
-      call log_notice_root("[letkf_obs] da_write_obs: obs_bundle.bin under obs_root_path/letkf_obs_dump/obs_<site_id>/dup_*; dup="// &
+      call log_notice_root("[letkf_obs] da_write_obs: obs_bundle.bin under ./letkf_obs_dump/<hier_path>/dup_*; dup="// &
          to_str(da_write_obs_duplication))
       dup_sel = mod(letkf_rk, da_write_obs_duplication)
       call log_notice("[letkf_obs] da_write_obs dup_group: rank="//to_str(letkf_rk)//" replica="//to_str(dup_sel)// &
          " of "//to_str(da_write_obs_duplication)//" (mod letkf_rk, dup)")
-      obs_dump_base = trim(adjustl(obs_root_path))//'/letkf_obs_dump/'
-      dump_root = trim(adjustl(obs_root_path))//'/letkf_obs_dump'
+      obs_dump_base = './letkf_obs_dump/'
+      dump_root = './letkf_obs_dump'
       if (.not. letkf_obs_dump_root_ready) then
-         call letkf_obs_dump_ensure_dir(dump_root, dir_made)
+         call letkf_obs_dump_ensure_dir(dump_root)
          letkf_obs_dump_root_ready = .true.
       end if
 
@@ -578,25 +576,21 @@ subroutine comm_obs_data(ntimes)
          if (obs_lc(0)%obs_data(k, 0)%obs_num > 0) has_local_obs = .true.
       end do
 
+      call MPI_Comm_size(comm_letkf, letkf_np, ierr)
       if (has_local_obs) then
-         call pro_info_get_indx(global_bx, global_by, lats_w, late_w, lons_w, lone_w)
-         if (if_regular) then
-            call regular_obs_dump_site_id(lats_w, late_w, lons_w, lone_w, site_id_w)
-         else
-            site_id_w = letkf_rk
-         end if
-         call log_notice("[letkf_obs] da_write_obs writer site_id="//to_str(site_id_w)//" (lats,late,lons,lone)=("// &
-            to_str(lats_w)//","//to_str(late_w)//","//to_str(lons_w)//","//to_str(lone_w)//") letkf_rk="//to_str(letkf_rk))
+         site_id_w = letkf_rk
+         call log_notice("[letkf_obs] da_write_obs writer site_id(rank)="//to_str(site_id_w))
+         call letkf_obs_dump_get_hier_path(obs_hier_dir, site_id_w, letkf_np)
 
          mkdup_cmd = 'mkdir -p'
          do id_mk = 0, da_write_obs_duplication - 1
-            obs_dir = trim(obs_dump_base)//'obs_'//trim(to_str(site_id_w))//'/dup_'//trim(to_str(id_mk))
+            obs_dir = trim(obs_dump_base)//trim(obs_hier_dir)//'/dup_'//trim(to_str(id_mk))
             mkdup_cmd = trim(mkdup_cmd)//' '//trim(obs_dir)
          end do
          call execute_command_line(trim(mkdup_cmd), wait=.true.)
 
          do idup = 0, da_write_obs_duplication - 1
-            obs_dir = trim(obs_dump_base)//'obs_'//trim(to_str(site_id_w))//'/dup_'//trim(to_str(idup))
+            obs_dir = trim(obs_dump_base)//trim(obs_hier_dir)//'/dup_'//trim(to_str(idup))
             fbin = trim(obs_dir)//'/obs_bundle.bin'
             open (newunit=uio, file=trim(fbin), form='unformatted', access='stream', status='replace', iostat=ios)
             if (ios /= 0) call log_error_root("da_write_obs: cannot open "//trim(fbin))
@@ -642,15 +636,9 @@ subroutine comm_obs_data(ntimes)
             end do
             if (.not. has_need) cycle
 
-            call pro_info_get_indx(global_bx + i, mod(global_by + j - 1 + global_ny, global_ny) + 1, &
-               lats_n, late_n, lons_n, lone_n)
-            if (if_regular) then
-               call regular_obs_dump_site_id(lats_n, late_n, lons_n, lone_n, site_id_ne)
-            else
-               site_id_ne = obs_lc(i)%nid(j)
-            end if
-
-            obs_dir = trim(obs_dump_base)//'obs_'//trim(to_str(site_id_ne))//'/dup_'//trim(to_str(dup_sel))
+            site_id_ne = obs_lc(i)%nid(j)
+            call letkf_obs_dump_get_hier_path(obs_dir, site_id_ne, letkf_np)
+            obs_dir = trim(obs_dump_base)//trim(obs_dir)//'/dup_'//trim(to_str(dup_sel))
             fbin = trim(obs_dir)//'/obs_bundle.bin'
             open (newunit=uio, file=trim(fbin), form='unformatted', access='stream', status='old', action='read', iostat=ios)
             if (ios /= 0) call log_error_root("da_write_obs: cannot read "//trim(fbin))
@@ -986,20 +974,45 @@ subroutine comm_obs_data(ntimes)
 
 end subroutine
 
+! 按 rank 生成树状目录路径（参考 da_output_mod:da_bin_get_hier_path）
+subroutine letkf_obs_dump_get_hier_path(fpath, rank, np)
+   character(len=*), intent(out) :: fpath
+   integer, intent(in) :: rank, np
+   integer, parameter :: max_children = 300
+   integer :: depth, level, idx, d
+   integer(kind=8) :: cap
+   character(len=16) :: idx_str
+
+   depth = 1
+   cap = int(max_children, kind=8)
+   do while (cap < int(np, kind=8))
+      depth = depth + 1
+      cap = cap * int(max_children, kind=8)
+   end do
+
+   fpath = ''
+   d = 1
+   do level = 1, depth - 1
+      d = d * max_children
+   end do
+
+   do level = 1, depth
+      idx = mod(rank/d, max_children)
+      write (idx_str, '(i3.3)') idx
+      if (len_trim(fpath) > 0) then
+         fpath = trim(fpath)//'/d_'//trim(idx_str)
+      else
+         fpath = 'd_'//trim(idx_str)
+      end if
+      if (d > 1) d = d/max_children
+   end do
+end subroutine letkf_obs_dump_get_hier_path
+
 ! 仅当目录尚不存在时 mkdir -p；每次均 log_notice_root 标明 CREATED 或 EXISTS(skip)
-subroutine letkf_obs_dump_ensure_dir(dpath, did_create)
+subroutine letkf_obs_dump_ensure_dir(dpath)
    character(len=*), intent(in) :: dpath
-   logical, intent(out) :: did_create
 
-   logical :: ex
+   call execute_command_line('mkdir -p '//trim(dpath), wait=.true.)
+   call log_notice_root("[letkf_obs] da_write_obs: directory CREATED (mkdir -p): "//trim(dpath))
 
-   inquire(directory=trim(dpath), exist=ex)
-   if (.not. ex) then
-      call execute_command_line('mkdir -p '//trim(dpath), wait=.true.)
-      did_create = .true.
-      call log_notice_root("[letkf_obs] da_write_obs: directory CREATED (mkdir -p): "//trim(dpath))
-   else
-      did_create = .false.
-      call log_notice_root("[letkf_obs] da_write_obs: directory EXISTS (skip mkdir): "//trim(dpath))
-   end if
 end subroutine letkf_obs_dump_ensure_dir
