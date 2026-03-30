@@ -123,7 +123,8 @@ if [[ "$DIDA_PLATFORM" == "x86" ]]; then
   num_nodes=`expr $num_proc / $ntasks_per_node + $mo_num`
   echo "[INFO] $OMP_NUM_THREADS/proc, $ntasks_per_node procs/node, $num_nodes nodes"
 
-  sbatch --exclusive -J "$work_dir" -N $num_nodes -n $num_proc  -p intel --ntasks-per-node=$ntasks_per_node -o log.out -e log.err x86.sh
+  JOB_NAME="${work_dir##*/}"
+  sbatch --exclusive -J $JOB_NAME -N $num_nodes -n $num_proc  -p intel --ntasks-per-node=$ntasks_per_node -o log.out -e log.err x86.sh
   # sbatch --exclusive -J "$work_dir" -N $num_nodes -n $num_proc  -p intel_expr --ntasks-per-node=$ntasks_per_node -o log.out -e log.err x86.sh
   watch -n 1 'squeue; tail -n 10 log.out'
 elif [[ "$DIDA_PLATFORM" == "kp" ]]; then

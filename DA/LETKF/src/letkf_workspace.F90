@@ -65,7 +65,7 @@ contains
     real(4), allocatable :: dume_q(:)
     real(4) :: qwk(1)
 #endif
-    integer :: iwkopt(1)
+    integer(4) :: iwkopt(1)
     integer(c_int) :: ihbm_dida
     integer(c_size_t) :: hbm_used, hbm_cap, hbm_peak, hbm_nall
     integer(c_size_t) :: pool_n, pool_lw
@@ -84,7 +84,7 @@ contains
     real(4), allocatable :: dume_q(:)
     real(4) :: qwk(1)
 #endif
-    integer :: iwkopt(1)
+    integer(4) :: iwkopt(1)
 #endif
 
     if (nanals <= 0) then
@@ -110,14 +110,15 @@ contains
     allocate(tmpA_q(nanals, nanals), dume_q(nanals))
     tmpA_q = 0.d0
     lwork = -1; liwork = -1
-    call dsyevd('V', 'L', nanals, tmpA_q, nanals, dume_q, qwk, lwork, iwkopt, liwork, ierrq)
+    ! LWORK=-1 查询：第 7、9 参传 WORK(1)、IWORK(1)，避免与 MKL 对 dummy 整段数组的解释不一致
+    call dsyevd('V', 'L', nanals, tmpA_q, nanals, dume_q, qwk(1), lwork, iwkopt(1), liwork, ierrq)
     lwork = int(qwk(1)); liwork = iwkopt(1)
     deallocate(tmpA_q, dume_q)
 #else
     allocate(tmpA_q(nanals, nanals), dume_q(nanals))
     tmpA_q = 0.e0
     lwork = -1; liwork = -1
-    call ssyevd('V', 'L', nanals, tmpA_q, nanals, dume_q, qwk, lwork, iwkopt, liwork, ierrq)
+    call ssyevd('V', 'L', nanals, tmpA_q, nanals, dume_q, qwk(1), lwork, iwkopt(1), liwork, ierrq)
     lwork = int(qwk(1)); liwork = iwkopt(1)
     deallocate(tmpA_q, dume_q)
 #endif
@@ -195,12 +196,13 @@ contains
     allocate(letkf_ws_iwork(liwork))
 #endif
 
-    call letkf_workspace_syevd_bench_tmp()
+    ! call letkf_workspace_syevd_bench_tmp()
   end subroutine letkf_core_workspace_init
 
   ! 临时基准：与 DA/LETKF/src/evd.c 对齐 — rs_matrix 一次生成、lacpy 恢复 A、warmup、MPI_Barrier、MPI_Wtime 计时
   subroutine letkf_workspace_syevd_bench_tmp()
-    integer, parameter :: n_bench = 10250
+    ! integer, parameter :: n_bench = 10250
+    integer, parameter :: n_bench = 1024
     integer, parameter :: n_warmup = 3
     integer, parameter :: n_round = 3
     integer :: lwork, liwork, ierr, ierrq, ir, ierr_mpi, nproc
@@ -215,47 +217,41 @@ contains
 #if (yb_size == 8)
     external :: dsyevd, dlacpy
     real(8), pointer :: a(:, :), a_copy(:, :), w(:), work(:)
-    real(8), allocatable :: qwk(:)
+    real(8), allocatable :: tmpA_q(:, :), dume_q(:)
+    real(8) :: qwk(1)
 #else
     external :: ssyevd, slacpy
     real(4), pointer :: a(:, :), a_copy(:, :), w(:), work(:)
-    real(4), allocatable :: qwk(:)
+    real(4), allocatable :: tmpA_q(:, :), dume_q(:)
+    real(4) :: qwk(1)
 #endif
     integer(4), pointer :: iwork(:)
-    integer, allocatable :: iwkopt(:)
+    integer(4) :: iwkopt(1)
 
-    print *, '[letkf_workspace][tmp] syevd bench start (evd.c-aligned): n=10250'
-
+    nullify(a, a_copy, w, work)
+    nullify(iwork)
 #if (yb_size == 8)
-    nullify(a, a_copy, w, work)
-    nullify(iwork)
-    allocate(a(n_bench, n_bench), w(n_bench), qwk(1), iwkopt(1))
+    allocate(tmpA_q(n_bench, n_bench), dume_q(n_bench))
+    tmpA_q = 0.d0
     lwork = -1
     liwork = -1
-    call dsyevd('V', 'L', n_bench, a, n_bench, w, qwk, lwork, iwkopt, liwork, ierrq)
-    lwork = int(qwk(1))
-    liwork = iwkopt(1)
+    call dsyevd('V', 'L', n_bench, tmpA_q, n_bench, dume_q, qwk(1), lwork, iwkopt(1), liwork, ierrq)
 #else
-    nullify(a, a_copy, w, work)
-    nullify(iwork)
-    allocate(a(n_bench, n_bench), w(n_bench), qwk(1), iwkopt(1))
+    allocate(tmpA_q(n_bench, n_bench), dume_q(n_bench))
+    tmpA_q = 0.e0
     lwork = -1
     liwork = -1
-    call ssyevd('V', 'L', n_bench, a, n_bench, w, qwk, lwork, iwkopt, liwork, ierrq)
-    lwork = int(qwk(1))
-    liwork = iwkopt(1)
+    call ssyevd('V', 'L', n_bench, tmpA_q, n_bench, dume_q, qwk(1), lwork, iwkopt(1), liwork, ierrq)
 #endif
     if (ierrq /= 0) then
       write (msg, '(A,I0)') '[letkf_workspace][tmp] syevd bench workspace query failed, ierr=', ierrq
-      print *, trim(msg)
-      if (associated(a)) deallocate(a)
-      if (associated(w)) deallocate(w)
-      if (allocated(qwk)) deallocate(qwk)
-      if (allocated(iwkopt)) deallocate(iwkopt)
+      call log_notice_root(trim(msg))
+      deallocate(tmpA_q, dume_q)
       return
     end if
-    if (associated(a)) deallocate(a)
-    if (associated(w)) deallocate(w)
+    lwork = int(qwk(1)) + 1024000
+    liwork = iwkopt(1)
+    deallocate(tmpA_q, dume_q)
 
 #ifdef DIDA_KP
     bench_from_pool = .false.
@@ -276,9 +272,9 @@ contains
       if (ier_alloc == 0) call dida_hbm_pool_alloc_int32_1d(liwork, iwork, ier_alloc)
       if (ier_alloc == 0) then
         bench_from_pool = .true.
-        print *, '[letkf_workspace][tmp] syevd bench buffers from HBM pool (incl. a_copy, evd.c-style)'
+        call log_notice_root('[letkf_workspace][tmp] syevd bench buffers from HBM pool (incl. a_copy, evd.c-style)')
       else
-        print *, '[letkf_workspace][tmp] HBM alloc failed for bench, fallback to DDR'
+        call log_notice_root('[letkf_workspace][tmp] HBM alloc failed for bench, fallback to DDR')
       end if
     end if
     if (.not. bench_from_pool) then
@@ -292,12 +288,10 @@ contains
     allocate(a(n_bench, n_bench), w(n_bench), work(lwork), iwork(liwork))
     allocate(a_copy(n_bench, n_bench))
 #endif
-    write (msg, '(A,I0,A,I0,A,I0,A,I0)') &
+    write (msg, '(A,I0,A,I0,A,I0,A,I0,A,I0)') &
       '[letkf_workspace][tmp] syevd bench config: n=', n_bench, ' warmup=', n_warmup, ' rounds=', n_round, &
-      ' lwork=', lwork
-    print *, trim(msg)
-    write (msg, '(A,I0)') '[letkf_workspace][tmp] syevd bench config: liwork=', liwork
-    print *, trim(msg)
+      ' lwork=', lwork, ' liwork=', liwork
+    call log_notice_root(trim(msg))
 
     ! 与 evd.c：rs_matrix 一次 + lacpy(A<-a_copy) 每轮（不再每轮重填矩阵）
 #if (yb_size == 8)
@@ -316,9 +310,11 @@ contains
       call slacpy('A', n_bench, n_bench, a_copy, n_bench, a, n_bench)
       call ssyevd('V', 'L', n_bench, a, n_bench, w, work, lwork, iwork, liwork, ierr)
 #endif
-      write (msg, '(A,I0,A,I0)') '[letkf_workspace][tmp] warmup round=', ir, ' ierr=', ierr
-      print *, trim(msg)
-      if (ierr /= 0) goto 999
+      if (ierr /= 0) then
+        write (msg, '(A,I0,A,I0)') '[letkf_workspace][tmp] warmup round=', ir, ' ierr=', ierr
+        call log_notice_root(trim(msg))
+        goto 999
+      end if
     end do
 
     call MPI_Barrier(MPI_COMM_WORLD, ierr_mpi)
@@ -339,9 +335,11 @@ contains
       t1 = MPI_Wtime()
       tsec = t1 - t0
       tsum = tsum + tsec
-      write (msg, '(A,I0,A,F0.6,A,I0)') '[letkf_workspace][tmp] timed round=', ir, ' evd_sec=', tsec, ' ierr=', ierr
-      print *, trim(msg)
-      if (ierr /= 0) goto 999
+      if (ierr /= 0) then
+        write (msg, '(A,I0,A,F0.6,A,I0)') '[letkf_workspace][tmp] timed round=', ir, ' evd_sec=', tsec, ' ierr=', ierr
+        call log_notice_root(trim(msg))
+        goto 999
+      end if
     end do
 
     tavg = tsum/real(n_round, kind=8)
@@ -380,8 +378,6 @@ contains
     if (associated(work)) deallocate(work)
     if (associated(iwork)) deallocate(iwork)
 #endif
-    if (allocated(qwk)) deallocate(qwk)
-    if (allocated(iwkopt)) deallocate(iwkopt)
   end subroutine letkf_workspace_syevd_bench_tmp
 
 #if (yb_size == 8)
