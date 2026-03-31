@@ -47,10 +47,14 @@ set(utils_files
   randn_mod.F90
   da_output.F90
 )
-# KP：大页 HBM 内存池（DIDA_HBM_SIZE_GB / libnuma）；x86、sw 不编译
+# KP：内存池（my_mempool + Fortran binding）；x86、sw 不编译
 if(DIDA_PLATFORM STREQUAL "kp")
-  list(APPEND utils_files dida_hbm_pool.c dida_hbm_pool_mod.F90)
-  message(STATUS "DA/utils: KP — dida_hbm_pool + libnuma enabled")
+  list(APPEND utils_files
+    my_mempool.c
+    my_mempool_mod.F90
+    ../LETKF/src/letkf_evd_bench.c
+  )
+  message(STATUS "DA/utils: KP — my_mempool + evd bench C API + libnuma enabled")
 endif()
 
 # KP：NUMA 头文件与库（与 DA/NN/fengwu/CMakeLists.txt 一致：-DNUMA_ROOT / ENV{NUMA_ROOT} + find_path/find_library）
@@ -151,7 +155,7 @@ if(_is_sw_platform)
 else()
   target_link_libraries(letkf_core flogger)
 endif()
-# KP：letkf_workspace 使用 dida_hbm_pool_mod（由 utils 编译），须先构建 utils
+# KP：letkf_workspace 使用 my_mempool_mod（由 utils 编译），须先构建 utils
 if(DIDA_PLATFORM STREQUAL "kp")
   add_dependencies(letkf_core utils)
 endif()

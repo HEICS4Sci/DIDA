@@ -28,9 +28,15 @@ export OMPI_MCA_rmaps_base_display_map=0
 export FENGWU_HBM_SIZE_GB=1.5
 export FENGWU_MEM_SIZE_GB=6
 export FENGWU_HBM_PAGE_SIZE=2m
-# export DIDA_HBM_SIZE_GB=2.0
-export DIDA_HBM_SIZE_GB=2.0
-export DIDA_HBM_PAGE_SIZE=4k
+# my_mempool 容量（单位 GiB；设为 0 表示禁用该池）
+export DIDA_HBMPOOL_4K=2.2
+export DIDA_HBMPOOL_2M=0.0
+export DIDA_DDRPOOL_4K=1.0
+export DIDA_DDRPOOL_2M=0.0
+# 可选：4k | 2m（决定 EVD 优先使用哪个 HBM 池）
+export DIDA_EVD_USE_HBM=4k
+# 可选：error(0) | info(1) | debug(2)
+export MY_MEMPOOL_LOG_LEVEL=error
 
 ulimit -s unlimited
 ulimit -c unlimited
@@ -79,7 +85,8 @@ COMMON_ARGS="--mca rmaps_rank_file_physical true \
     -x OMP_MAX_ACTIVE_LEVELS -x OMP_DYNAMIC -x OMP_SCHEDULE \
     -x OMP_DISPLAY_AFFINITY -x OMP_WAIT_POLICY \
     -x FENGWU_HBM_SIZE_GB -x FENGWU_MEM_SIZE_GB -x FENGWU_HBM_PAGE_SIZE \
-    -x DIDA_HBM_SIZE_GB -x DIDA_HBM_PAGE_SIZE \
+    -x DIDA_HBMPOOL_4K -x DIDA_HBMPOOL_2M -x DIDA_DDRPOOL_4K -x DIDA_DDRPOOL_2M -x DIDA_EVD_USE_HBM \
+    -x MY_MEMPOOL_LOG_LEVEL \
     -x DIDA_ROOT -x NUMA_PER_NODE -x ENABLE_NUMA_DUPLICATION \
     -x ntasks_per_node_da -x ntasks_per_node_ai -x num_proc_da -x num_proc_ai \
     -x BINDPROCNIC_NOSHOW=1"

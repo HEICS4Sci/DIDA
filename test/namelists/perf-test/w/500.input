@@ -66,7 +66,7 @@
     vert_coord_template = 'wrf_l32'
     vert_coord_scheme = 'hybrid'
     decouple_enabled = .false.
-    da_skip_obs_num_comm = .false.
+    da_skip_obs_num_comm = .true.
     da_obs_comm_ngroup = 4
     da_write_obs = .true.
     da_write_obs_duplication = 4

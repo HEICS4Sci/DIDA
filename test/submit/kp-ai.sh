@@ -36,9 +36,9 @@ cd "$JOB_RUNDIR" || { echo "[kp-ai] cd failed" >&2; exit 1; }
 if [[ "$RANK_NUMA" == "0" ]]; then
   rm -f "$STEP1_MARKER"
   cd /work_ssd/software/performance_tune
-  run_timed_step "AI set_cpu_frequency" ./root_proxy set_cpu_frequency.sh 0-607 1.55GHz quite
-  run_timed_step "AI drop_cache" ./root_proxy drop_cache.sh
-  run_timed_step "AI refresh_mem_used" ./root_proxy refresh_mem_used.sh
+  # run_timed_step "AI set_cpu_frequency" ./root_proxy set_cpu_frequency.sh 0-607 1.55GHz quite
+  # run_timed_step "AI drop_cache" ./root_proxy drop_cache.sh
+  # run_timed_step "AI refresh_mem_used" ./root_proxy refresh_mem_used.sh
   run_timed_step "AI hugepage set" ./root_proxy hugepage.sh 0 0 0 0 0 2048 0 0 quiet
   : > "$STEP1_MARKER"
 else

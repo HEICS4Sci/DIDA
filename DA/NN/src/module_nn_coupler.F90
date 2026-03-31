@@ -445,6 +445,7 @@ contains
       call GPTLstart("nn_predict")
       call begin_log_and_timing(TID_NN_PREDICT, to_str(ts))
       call nn_predict()
+      call MPI_Barrier(MPI_NN_GROUP, ierr)
       call end_log_and_timing(TID_NN_PREDICT, to_str(ts))
       call GPTLstop("nn_predict")
 

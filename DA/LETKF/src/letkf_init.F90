@@ -128,7 +128,7 @@ subroutine letkf_init(nlat_in, nlon_in, n_in, pid_in, &
 !    ! end do
 ! #endif
 
-   call letkf_core_workspace_init(ens)
+   call letkf_core_workspace_init(ens, comm_letkf)
 
 end subroutine
 
