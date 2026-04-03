@@ -5,12 +5,13 @@ module letkf_workspace_mod
 #include "letkf_max_obs.inc"
   use mpi
   use flogger, only: log_notice_root
+  use iso_c_binding, only: c_int
 #ifdef DIDA_KP
   use my_mempool_mod, only: my_mempool_info_c_t, my_mempool_create_from_env, my_mempool_query_c, &
     my_mempool_destroy_c, my_mempool_is_active, my_mempool_alloc_real64_1d, my_mempool_alloc_real32_1d, &
     my_mempool_alloc_real64_2d, my_mempool_alloc_real32_2d, my_mempool_alloc_int32_1d, &
     MY_MEMPOOL_DDR, MY_MEMPOOL_HBM, MY_MEMPOOL_PAGE_4K, MY_MEMPOOL_PAGE_2M
-  use iso_c_binding, only: c_int, c_int64_t, c_size_t, c_double, c_float, c_ptr, c_loc, c_null_ptr, c_associated
+  use iso_c_binding, only: c_int64_t, c_size_t, c_double, c_float, c_ptr, c_loc, c_null_ptr, c_associated
 #endif
   implicit none
   private
