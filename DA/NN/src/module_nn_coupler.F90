@@ -438,6 +438,7 @@ contains
         call GPTLstart("nn_recv_from_letkf")
         call begin_log_and_timing(TID_NN_RECV_FROM_LETKF, to_str(ts))
         call nn_recv_from_letkf(6001 + ts, MPI_NN_GROUP)
+        call MPI_Barrier(MPI_NN_GROUP, ierr)
         call end_log_and_timing(TID_NN_RECV_FROM_LETKF, to_str(ts))
         call GPTLstop("nn_recv_from_letkf")
       end if

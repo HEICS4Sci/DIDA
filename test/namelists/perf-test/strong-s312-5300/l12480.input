@@ -66,9 +66,9 @@
     vert_coord_scheme = 'hybrid'
     da_proc_partition = 'lon_contiguous'
     decouple_enabled = .false.
-    da_skip_obs_num_comm = .true.
-    da_obs_comm_ngroup = 4
-    da_write_obs = .true.
+    da_skip_obs_num_comm = .false.
+    da_obs_comm_ngroup = 1
+    da_write_obs = .false.
     da_write_obs_duplication = 4
     fengwu_duplication = 16
 /
@@ -115,7 +115,7 @@
     da_halo = 1
     da_batch_num = 1
     da_batch_large_matrix = .false.
-    da_collect_matrix = .true.
+    da_collect_matrix = .false.
     gamma1 = 0
     gamma2 = 1
     alpha = 0.9

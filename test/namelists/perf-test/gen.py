@@ -118,6 +118,28 @@ CONFIG_SETS = {
         (5300,  91200,  480, 190),
         (5300, 132480,  720, 184),
     ],
+    "strong-s312-2200": [
+        # Strong scaling: fixed ensemble=2200, LETKF/px/py = s312 weak rows (200~5300)
+        (2200,   4992,   96,  52),
+        (2200,   7440,  120,  62),
+        (2200,  12480,  160,  78),
+        (2200,  21120,  240,  88),
+        (2200,  34848,  288, 121),
+        (2200,  54720,  360, 152),
+        (2200,  91200,  480, 190),
+        (2200, 132480,  720, 184),
+    ],
+    "strong-s312-2200-io-obs": [
+        # Strong scaling io-obs: fixed ensemble=2200, LETKF/px/py = s312 weak rows (200~5300)
+        (2200,   4992,   96,  52),
+        (2200,   7440,  120,  62),
+        (2200,  12480,  160,  78),
+        (2200,  21120,  240,  88),
+        (2200,  34848,  288, 121),
+        (2200,  54720,  360, 152),
+        (2200,  91200,  480, 190),
+        (2200, 132480,  720, 184),
+    ],
 }
 
 DEFAULT_CONFIG = "s210"
@@ -203,6 +225,10 @@ def main():
         template_path = os.path.join(script_dir, "s264", "5300.input")
     elif args.config == "strong-s312-5300":
         template_path = os.path.join(script_dir, "s312", "5300.input")
+    elif args.config == "strong-s312-2200":
+        template_path = os.path.join(script_dir, "strong-s312-5300", "l132480.input")
+    elif args.config == "strong-s312-2200-io-obs":
+        template_path = os.path.join(script_dir, "strong-s312-5300-io-obs", "l132480.input")
     else:
         template_path = TEMPLATE
     with open(template_path, "r") as f:

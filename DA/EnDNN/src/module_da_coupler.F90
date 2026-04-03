@@ -644,6 +644,7 @@ contains
             call GPTLstart("letkf_send_to_nn")
             call begin_log_and_timing(TID_LETKF_SEND_TO_NN, to_str(ts))
             call letkf_send_to_nn(6001 + ts)
+            call MPI_Barrier(MPI_DA_GROUP, ierr)
             call end_log_and_timing(TID_LETKF_SEND_TO_NN, to_str(ts))
             call GPTLstop("letkf_send_to_nn")
          end if
@@ -677,6 +678,7 @@ contains
             call GPTLstart("letkf_recv_from_nn")
             call begin_log_and_timing(TID_LETKF_RECV_FROM_NN, to_str(ts))
             call letkf_recv_from_nn(8001 + ts)
+            call MPI_Barrier(MPI_DA_GROUP, ierr)
             call end_log_and_timing(TID_LETKF_RECV_FROM_NN, to_str(ts))
             call GPTLstop("letkf_recv_from_nn")
          end if
