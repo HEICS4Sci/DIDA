@@ -20,6 +20,7 @@ module da_parallel
   use coupler_config, ens => atm_ensemble_total
   use da_namelist_mod
   use flogger
+  use check_nan_mod
   ! use coupler_config, only:vert_coord_scheme, vert_coord_template
   ! use da_namelist_mod, only:obs_hrz_interval_lon, &
   ! obs_hrz_interval_lat, obs_vtc_interval, &
@@ -114,9 +115,7 @@ contains
     integer, intent(in)  :: rk
     integer, intent(in)  :: px, py
     integer, intent(out) :: mycoords(2)
-    ! y is fastest varying
-    mycoords(2) = mod(rk, py)   ! y
-    mycoords(1) = rk/py       ! x
+    call da_rank_to_coords(rk, px, py, mycoords(1), mycoords(2))
   end subroutine rank_to_coords
 
   ! get kernel & stride number, calculate layers
@@ -125,7 +124,7 @@ contains
     character(*), intent(in) :: namelist_path
     integer, intent(in) :: MPI_DA_GROUP
     integer :: ierrs
-    integer :: nx, ny
+    integer :: nlat, nlon
     integer :: i
     integer :: n
     integer :: n_var
@@ -145,19 +144,15 @@ contains
     call MPI_Comm_rank(MPI_DA_GROUP, rank, ierrs)
     call MPI_Comm_size(MPI_DA_GROUP, lsize, ierrs)
 
-    ! TODO:
-    ! call log_print_master("!!! Manual cart create split_2to1_grid!!!")
-    ! call split_grid_by_ratio(lsize, 2, px, py)   ! 例如 2:1
-    ! call rank_to_coords(rank, px, py, coords)
-    ! write (msg, '(A,I0,A,I0,A,I0,A,I0)') &
-    !     'rank=', rank, ' x=', coords(1), ' y=', coords(2), &
-    !     ' (px,py)=(', px, ',', py, ')'
-    ! call log_notice(trim(msg))
-
-    call MPI_Dims_create(lsize, 2, dims, ierrs)
+    if (da_px > 0 .and. da_py > 0) then
+       dims(1) = da_px
+       dims(2) = da_py
+    else
+       call MPI_Dims_create(lsize, 2, dims, ierrs)
+    end if
     call MPI_Cart_create(MPI_DA_GROUP, 2, dims, periods, .false., comm_cart, ierrs)
     call MPI_Comm_rank(comm_cart, lrank, ierrs)
-    call MPI_Cart_coords(comm_cart, lrank, 2, coords, ierrs)
+    call da_rank_to_coords(lrank, dims(1), dims(2), coords(1), coords(2))
 
     !da_rc=RedisConnect(trim(redis_address))
 
@@ -186,16 +181,24 @@ contains
     end if
 
     !print *, "da:", lrank, xst, xed, yst, yed
-    nx = xed - xst + 1
-    ny = yed - yst + 1
+    nlon = xed - xst + 1
+    nlat = yed - yst + 1
 
-    ! coords(1) lon, nx
-    ! coords(2) lat, ny
-    call log_notice( &
-      "proc_coords=("//trim(to_str(coords(1)))//","//trim(to_str(coords(2)))//"), "// &
-      "proc_dims=("//trim(to_str(dims(1)))//","//trim(to_str(dims(2)))//"), "// &
-      "lon_range=["//trim(to_str(xst))//","//trim(to_str(xed))//"], "// &
-      "lat_range=["//trim(to_str(yst))//","//trim(to_str(yed))//"]")
+    ! coords(1) lon, nlon
+    ! coords(2) lat, nlat
+    if (rank == 0) then
+      call log_notice_root( &
+        "proc_coords=("//trim(to_str(coords(1)))//","//trim(to_str(coords(2)))//"), "// &
+        "proc_dims=("//trim(to_str(dims(1)))//","//trim(to_str(dims(2)))//"), "// &
+        "lon_range=["//trim(to_str(xst))//","//trim(to_str(xed))//"], "// &
+        "lat_range=["//trim(to_str(yst))//","//trim(to_str(yed))//"]")
+    else
+      call log_notice( &
+        "proc_coords=("//trim(to_str(coords(1)))//","//trim(to_str(coords(2)))//"), "// &
+        "proc_dims=("//trim(to_str(dims(1)))//","//trim(to_str(dims(2)))//"), "// &
+        "lon_range=["//trim(to_str(xst))//","//trim(to_str(xed))//"], "// &
+        "lat_range=["//trim(to_str(yst))//","//trim(to_str(yed))//"]")
+    end if
     !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
     ! !!!!!!
     ! vars parsing
@@ -212,7 +215,7 @@ contains
     ! print *, "da_parallel_nmax", n_max
 
     ! call obs_init(ens)
-    call pro_info_init(ny, nx, coords(2) + 1, coords(1) + 1, y_sec, y_res, x_sec, x_res)
+    call pro_info_init(nlat, nlon, coords(2) + 1, coords(1) + 1, y_sec, y_res, x_sec, x_res)
     ! call pro_info_show()
 
     ! TODO:
@@ -224,7 +227,7 @@ contains
     ! rank, coords(2)+1, coords(1)+1, dims(2), dims(1), &
     ! da_block_interval, da_block_overlap, da_gc_enable, .true., &
     ! da_loc_distance, da_obs_dense, pos2id, MPI_DA_GROUP, da_rc)
-    call letkf_init(ny, nx, n_max, rank, coords(2) + 1, coords(1) + 1, dims(2), dims(1), xst, yst, &
+    call letkf_init(nlat, nlon, n_max, rank, coords(2) + 1, coords(1) + 1, dims(2), dims(1), xst, yst, &
                     MPI_DA_GROUP, pos2id)
 
     !print *,'lekf init sucess'
@@ -244,15 +247,15 @@ contains
 
   end subroutine init_da_parallel
 
-  subroutine run_da_parallel(n_max, nx, ny, num_times, xb_in, xa_out, spread_b, spread_a)
+  subroutine run_da_parallel(n_max, nlat, nlon, num_times, xb_in, xa_out, spread_b, spread_a)
 
     integer, intent(in) :: n_max
-    integer, intent(in) :: nx, ny
+    integer, intent(in) :: nlat, nlon
     integer, intent(in) :: num_times
-    axb_type, intent(in) :: xb_in(ens, n_max, 1 - da_halo:nx + da_halo, 1 - da_halo:ny + da_halo)
-    axb_type, intent(out) :: xa_out(ens, n_max, 1 - da_halo:nx + da_halo, 1 - da_halo:ny + da_halo)
-    axb_type, intent(out) :: spread_b(n_max, 1:nx, 1:ny)
-    axb_type, intent(out) :: spread_a(n_max, 1:nx, 1:ny)
+    axb_type, intent(in) :: xb_in(ens, n_max, 1 - da_halo:nlat + da_halo, 1 - da_halo:nlon + da_halo)
+    axb_type, intent(out) :: xa_out(ens, n_max, 1 - da_halo:nlat + da_halo, 1 - da_halo:nlon + da_halo)
+    axb_type, intent(out) :: spread_b(n_max, 1:nlat, 1:nlon)
+    axb_type, intent(out) :: spread_a(n_max, 1:nlat, 1:nlon)
 
 #if (HALF_PRECISION == 1)
     type(rpe_var) :: tmp
@@ -261,22 +264,18 @@ contains
     axb_type:: axa_update
 
     if (num_times == 0) then
-      allocate (xb(ens, n_max, 1 - da_halo:nx + da_halo, 1 - da_halo:ny + da_halo))
-      allocate (axb(n_max, 1 - da_halo:nx + da_halo, 1 - da_halo:ny + da_halo))
-      allocate (xa(ens, n_max, 1 - da_halo:nx + da_halo, 1 - da_halo:ny + da_halo))
-      allocate (axa(n_max, 1 - da_halo:nx + da_halo, 1 - da_halo:ny + da_halo))
+      allocate (xb(ens, n_max, 1 - da_halo:nlat + da_halo, 1 - da_halo:nlon + da_halo))
+      allocate (axb(n_max, 1 - da_halo:nlat + da_halo, 1 - da_halo:nlon + da_halo))
+      allocate (xa(ens, n_max, 1 - da_halo:nlat + da_halo, 1 - da_halo:nlon + da_halo))
+      allocate (axa(n_max, 1 - da_halo:nlat + da_halo, 1 - da_halo:nlon + da_halo))
     end if
 
     ! dnn2letkf
-    do i = 1 - da_halo, ny + da_halo
-      do j = 1 - da_halo, nx + da_halo
+    ! call check_nan(xb_in, ens, n_max, nlat + 2*da_halo, nlon + 2*da_halo, "xb_in (bg)")
+
+    do i = 1 - da_halo, nlon + da_halo
+      do j = 1 - da_halo, nlat + da_halo
         do k = 1, n_max
-          do ens_num = 1, ens
-            if (isnan(xb_in(ens_num, k, j, i))) then
-              print *, rank, "bg nan!!!", k, j, i
-              stop
-            end if
-          end do
           axb(k, j, i) = sum(xb_in(1:ens, k, j, i))/real(ens)
           xb(1:ens, k, j, i) = xb_in(1:ens, k, j, i) - axb(k, j, i)
 #if (HALF_PRECISION == 1)
@@ -298,10 +297,10 @@ contains
     call letkf_run(num_times, xb, axb, xa, axa)
 
     ! letkf2dnn
-    do i = 1 - da_halo, ny + da_halo
-      do j = 1 - da_halo, nx + da_halo
+    do i = 1 - da_halo, nlon + da_halo
+      do j = 1 - da_halo, nlat + da_halo
         do k = 1, n_max
-          if (i < 1 .or. i > ny .or. j < 1 .or. j > nx) then
+          if (i < 1 .or. i > nlon .or. j < 1 .or. j > nlat) then
             xa_out(1:ens, k, j, i) = 0
           else if (abs(grid_lat(j)) <= da_polar_letkf_lat) then
 !            xa_out(1:ens, k, j, i) = xa(1:ens, k, j, i) + axa(k, j, i)

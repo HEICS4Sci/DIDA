@@ -11,7 +11,11 @@ module letkf_mod
 
   use read_obs_mod
   use pro_info
+  use coupler_config, only: da_skip_obs_num_comm, da_obs_comm_ngroup, da_write_obs, da_write_obs_duplication, obs_root_path
+  use da_namelist_mod, only: if_regular
   use flogger
+  use check_nan_mod
+  use dida_timing_mod
   ! use mpal
   use string
 
@@ -21,12 +25,12 @@ module letkf_mod
   private
 
 ! ens        : ensemble number
-! nx, ny     : block size in a process, nx(lat), ny(lon) horizonal
+! nlat, nlon : block size in a process, nlat(lat), nlon(lon) horizontal
 ! halo       : size of halo region
 ! n          : number of prognostic variables with level
   integer :: letkf_rk
   integer :: ens
-  integer :: nx, ny, nz, halo
+  integer :: nlat, nlon, nz, halo
   integer :: n
 
 ! inflation_factor : inflation coefficient in computation
@@ -162,6 +166,16 @@ module letkf_mod
 ! comm_letkf : communication group
   integer :: comm_letkf
 
+  logical, save :: neighbor_info_recorded = .false.
+
+  ! da_write_obs：仅首次确保 letkf_obs_dump 根目录存在（无 nt_* 子层，各周期共用同一路径树）
+  logical, save :: letkf_obs_dump_root_ready = .false.
+
+  ! 非 skip 路径：comm_obs_data 一次枚举邻居 (i,j)（除 0,0），与 mpi 双层循环顺序一致
+  integer, dimension(:), allocatable, save :: obs_comm_li
+  integer, dimension(:), allocatable, save :: obs_comm_lj
+  integer, save :: n_obs_comm_links = 0
+
 ! redis rc
   ! type(c_ptr) :: letkf_rc
 
@@ -169,8 +183,7 @@ module letkf_mod
 
 contains
 
-! #define MAX_OBS 81920
-#define MAX_OBS 102400
+#include "letkf_max_obs.inc"
 
   subroutine letkf_run(ntimes, xb, axb, xa, axa)
     ! ntimes : number of da time
@@ -179,18 +192,31 @@ contains
     ! xb  : background variation
     ! axb : average background
 
-    xb_type, intent(in) :: xb(ens, n, 1 - halo:nx + halo, 1 - halo:ny + halo)
-    axb_type, intent(in) :: axb(n, 1 - halo:nx + halo, 1 - halo:ny + halo)
+    xb_type, intent(in) :: xb(ens, n, 1 - halo:nlat + halo, 1 - halo:nlon + halo)
+    axb_type, intent(in) :: axb(n, 1 - halo:nlat + halo, 1 - halo:nlon + halo)
 
     ! xb  : analyses variation
     ! axb : average analyses
 
-    xb_type, intent(out) :: xa(ens, n, 1 - halo:nx + halo, 1 - halo:ny + halo)
-    axb_type, intent(out) :: axa(n, 1 - halo:nx + halo, 1 - halo:ny + halo)
+    xb_type, intent(out) :: xa(ens, n, 1 - halo:nlat + halo, 1 - halo:nlon + halo)
+    axb_type, intent(out) :: axa(n, 1 - halo:nlat + halo, 1 - halo:nlon + halo)
 
     integer :: i, j, k, indx
 
     integer :: ierr
+
+    ! 栈上声明yb相关数组，在compute函数间复用
+    yb_type  :: yb(ens, MAX_OBS)
+    ayb_type :: dis(MAX_OBS)
+    yb_type  :: rdiaginv(MAX_OBS)
+    yb_type  :: rloc(MAX_OBS)
+    yb_type  :: rloc_no_vertical(MAX_OBS)
+    ayb_type :: obs_lnp(MAX_OBS)
+    
+    ! Phase 1 临时数组：用于get_obs_in_local的OpenMP并行计算，按 obs_num 按需分配
+    real(8), allocatable :: tmp_gc(:)
+    integer, allocatable :: tmp_flag(:)
+    integer :: n_obs
 
     call log_notice("BEGIN: letkf_run")
     call GPTLstart("letkf_run")
@@ -200,22 +226,35 @@ contains
     call gen_obs_struct(ntimes, xb, axb)
     call GPTLstop("gen_obs_struct")
 
+    call GPTLstart("barrier_before_comm_obs_data")
+    call MPI_Barrier(comm_letkf, ierr)
+    call GPTLstop("barrier_before_comm_obs_data")
+
     call GPTLstart("comm_obs_data")
     call comm_obs_data(ntimes)
     call GPTLstop("comm_obs_data")
     call log_notice("END: gen_obs_struct+comm_obs_data")
 
+    ! 按 current%obs_num 分配 tmp_gc/tmp_flag，仅在容量不足时重新分配
+    n_obs = obs_ordered%obs_num
+    if (.not. allocated(tmp_gc) .or. size(tmp_gc) < n_obs) then
+       if (allocated(tmp_gc)) deallocate(tmp_gc, tmp_flag)
+       allocate(tmp_gc(n_obs), tmp_flag(n_obs))
+    end if
+
     if (overlap == 0) then
       if (vert_dist <= 0d0) then
         call log_notice("BEGIN: letkf_compute_nooverlap")
         call GPTLstart("letkf_compute_nooverlap")
-        call letkf_compute_nooverlap(xb, axb, xa, axa, ntimes)
+        call letkf_compute_nooverlap(xb, axb, xa, axa, ntimes, &
+          yb, dis, rdiaginv, rloc, tmp_gc, tmp_flag)
         call log_notice("END: letkf_compute_nooverlap")
         call GPTLstop("letkf_compute_nooverlap")
       else
         call log_notice("BEGIN: letkf_compute_nooverlap_vertical")
         call GPTLstart("letkf_compute_nooverlap_vertical")
-        call letkf_compute_nooverlap_vertical(xb, axb, xa, axa, ntimes)
+        call letkf_compute_nooverlap_vertical(xb, axb, xa, axa, ntimes, &
+          yb, dis, rdiaginv, rloc, rloc_no_vertical, obs_lnp, tmp_gc, tmp_flag)
         call log_notice("END: letkf_compute_nooverlap_vertical")
         call GPTLstop("letkf_compute_nooverlap_vertical")
       end if

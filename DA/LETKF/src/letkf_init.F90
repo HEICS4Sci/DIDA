@@ -1,5 +1,5 @@
 ! letkf initialization
-subroutine letkf_init(nx_in, ny_in, n_in, pid_in, &
+subroutine letkf_init(nlat_in, nlon_in, n_in, pid_in, &
    global_bx_in, global_by_in, global_nx_in, global_ny_in, global_xst_in, global_yst_in, &
    comm_letkf_in, pos2id)
 
@@ -9,8 +9,9 @@ subroutine letkf_init(nx_in, ny_in, n_in, pid_in, &
    use var_info_mod
    use splitchar
    ! use mpal
+   use letkf_workspace_mod, only: letkf_core_workspace_init
 
-   integer, intent(in) :: nx_in, ny_in, n_in, pid_in
+   integer, intent(in) :: nlat_in, nlon_in, n_in, pid_in
    integer, intent(in) :: global_bx_in, global_by_in
    integer, intent(in) :: global_nx_in, global_ny_in
    integer, intent(in) :: global_xst_in, global_yst_in
@@ -27,8 +28,8 @@ subroutine letkf_init(nx_in, ny_in, n_in, pid_in, &
    integer :: cnt
 
    ens = svr_ensemble
-   nx = nx_in
-   ny = ny_in
+   nlat = nlat_in
+   nlon = nlon_in
    nz = num_lev
    halo = da_halo
    n = n_in
@@ -110,16 +111,24 @@ subroutine letkf_init(nx_in, ny_in, n_in, pid_in, &
 
    call comm_info_init(pos2id)
 
+   if (allocated(obs_comm_li)) deallocate (obs_comm_li)
+   if (allocated(obs_comm_lj)) deallocate (obs_comm_lj)
+   n_obs_comm_links = 0
+   neighbor_info_recorded = .false.
+   letkf_obs_dump_root_ready = .false.
+
    ! call mpal_init(precision)
 
-#if (DEBUG_PRINT == 1)
-   ! print *, "LETKF id", pid, "global_bx", global_bx, "global_by", global_by
-   ! print *, "LETKF id", pid, "global_nx", global_nx, "global_ny", global_ny
-   ! print *, "LETKF id", pid, "north_n", north_n, "south_n", south_n
-   ! do i = -north_n, south_n
-   !    print*, "LETKF id", pid, "lc_num", i, "west", obs_lc(i)%west_n, "east", obs_lc(i)%east_n
-   ! end do
-#endif
+! #if (DEBUG_PRINT == 1)
+!    ! print *, "LETKF id", pid, "global_bx", global_bx, "global_by", global_by
+!    ! print *, "LETKF id", pid, "global_nx", global_nx, "global_ny", global_ny
+!    ! print *, "LETKF id", pid, "north_n", north_n, "south_n", south_n
+!    ! do i = -north_n, south_n
+!    !    print*, "LETKF id", pid, "lc_num", i, "west", obs_lc(i)%west_n, "east", obs_lc(i)%east_n
+!    ! end do
+! #endif
+
+   call letkf_core_workspace_init(ens, comm_letkf)
 
 end subroutine
 

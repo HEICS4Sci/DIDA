@@ -7,9 +7,10 @@ module da_output_mod
   !use redis_mod
   use flogger
   use string
-#ifdef DIDA_X86
   use mpi
+#if (defined(DIDA_X86) || defined(DIDA_USE_PNETCDF)) && !defined(DIDA_KP)
   use pnetcdf
+#elif defined(DIDA_KP) && defined(DIDA_USE_PNETCDF)
 #else
   use fiona
 #endif
@@ -29,8 +30,45 @@ contains
     end select
   end function
 
-#ifdef DIDA_X86
-#warning "using pnetcdf on x86"
+#if defined(DIDA_KP) && defined(DIDA_USE_PNETCDF)
+  ! 参考 ckpt.f90：按 rank 生成树状目录路径，避免单目录文件过多
+  subroutine da_bin_get_hier_path(fpath, rank, np)
+    character(len=*), intent(out) :: fpath
+    integer, intent(in) :: rank, np
+
+    integer, parameter :: MAX_CHILDREN = 300
+    integer :: depth, level, idx, d
+    integer(kind=8) :: cap
+    character(len=16) :: idx_str
+
+    depth = 1
+    cap = int(MAX_CHILDREN, kind=8)
+    do while (cap < int(np, kind=8))
+      depth = depth + 1
+      cap = cap * int(MAX_CHILDREN, kind=8)
+    end do
+
+    fpath = ''
+    d = 1
+    do level = 1, depth - 1
+      d = d * MAX_CHILDREN
+    end do
+
+    do level = 1, depth
+      idx = mod(rank/d, MAX_CHILDREN)
+      write (idx_str, '(i3.3)') idx
+      if (len_trim(fpath) > 0) then
+        fpath = trim(fpath)//'/d_'//trim(idx_str)
+      else
+        fpath = 'd_'//trim(idx_str)
+      end if
+      if (d > 1) d = d/MAX_CHILDREN
+    end do
+  end subroutine da_bin_get_hier_path
+#endif
+
+#if (defined(DIDA_X86) || defined(DIDA_USE_PNETCDF)) && !defined(DIDA_KP)
+#warning "using pnetcdf"
   subroutine da_output_nc(pid, MPI_DA_GROUP, latids, latide, lonids, lonide, &
                           da_2d_num, da_3d_num, da_var_name_list, date_char, axb, axa, spread_b, spread_a)
     integer, intent(in) :: pid
@@ -131,12 +169,9 @@ contains
                    trim(adjustl(num_lon_str))//"x"//trim(adjustl(num_lat_str))// &
                    "_"//trim(adjustl(date_char))//".nc"
 
-    call log_print_root("da_2d_num: "//to_str(da_2d_num))
-    call log_print_root("da_3d_num: "//to_str(da_3d_num))
-    call log_print_root("date_char: "//date_char)
-    call log_print_root("lonstep: "//to_str(lonstep))
-    call log_print_root("latstep: "//to_str(latstep))
-    call log_print_root("ztep: "//to_str(zstep))
+    call log_print_root("da_output pnetcdf: da_2d_num="//to_str(da_2d_num)//", da_3d_num="//to_str(da_3d_num)// &
+      ", date_char="//trim(date_char)//", lonstep="//to_str(lonstep)//", latstep="//to_str(latstep)// &
+      ", zstep="//to_str(zstep)//", output_num_lev="//to_str(num_lev_out))
 
     ! pnetcdf prepare
     cmode = IOR(NF90_CLOBBER, NF90_64BIT_OFFSET)
@@ -215,7 +250,6 @@ contains
     call GPTLstop("da_output_nc_prepare")
 
     call GPTLstart("da_output_nc_2d")
-    call log_print_root("output_num_lev:"//to_str(num_lev_out))
     ! output lev
     ! k = 1
     ! do i = mpas_num_lev_start, mpas_num_lev, zstep
@@ -365,8 +399,205 @@ contains
     end if
 
   end subroutine da_output_nc
+#elif defined(DIDA_KP) && defined(DIDA_USE_PNETCDF)
+#warning "DIDA_KP should use pnetcdf(but use N-N_write_bin)"
+  subroutine da_output_nc(pid, MPI_DA_GROUP, latids, latide, lonids, lonide, &
+                          da_2d_num, da_3d_num, da_var_name_list, date_char, axb, axa, spread_b, spread_a)
+    integer, intent(in) :: pid
+    integer, intent(in) :: MPI_DA_GROUP
+    integer, intent(in) :: latids, latide, lonids, lonide
+    integer, intent(in) :: da_2d_num, da_3d_num
+    character(len=20), dimension(da_2d_num + da_3d_num), intent(in) :: da_var_name_list
+    character(12), intent(in) :: date_char
+    axb_type, intent(in) :: axb(da_2d_num + da_3d_num*num_lev, latide - latids + 1, lonide - lonids + 1)
+    axb_type, intent(in) :: axa(da_2d_num + da_3d_num*num_lev, latide - latids + 1, lonide - lonids + 1)
+    axb_type, intent(in) :: spread_b(da_2d_num + da_3d_num*num_lev, latide - latids + 1, lonide - lonids + 1)
+    axb_type, intent(in) :: spread_a(da_2d_num + da_3d_num*num_lev, latide - latids + 1, lonide - lonids + 1)
+
+    integer :: i, ii, jj, k, kk
+    integer :: num_lon_out, num_lat_out, num_lev_out
+    integer :: lonids_out, lonide_out, latids_out, latide_out
+    integer :: nx_loc, ny_loc
+    integer :: fu_amb, fu_axb
+    integer :: nproc, ierr
+    character(512) :: fname_amb, fname_axb
+    character(5) :: num_lon_str, num_lat_str
+    character(8) :: pid_str
+    character(256) :: base_dir, prefix_amb, prefix_axb, hier_path
+    real(4), allocatable, dimension(:, :, :) :: tmp_3d_fp32
+    real(4), allocatable, dimension(:, :) :: tmp_2d_fp32
+    logical, save :: dirs_created = .false.
+
+    call GPTLstart("da_output_nc_prepare")
+
+    call mpi_comm_size(MPI_DA_GROUP, nproc, ierr)
+
+    lonids_out = int(ceiling((float(lonids) - 1.0)/float(lonstep))) + 1
+    if (lonide == num_lon .and. (mod((float(num_lon) - 1.0), float(lonstep)) .ne. 0)) then
+      lonide_out = int(floor((float(lonide) - 1.0)/float(lonstep))) + 2
+    else
+      lonide_out = int(floor((float(lonide) - 1.0)/float(lonstep))) + 1
+    end if
+
+    latids_out = int(ceiling((float(latids) - 1.0)/float(latstep))) + 1
+    if (latide == num_lat .and. (mod((float(num_lat) - 1.0), float(latstep)) .ne. 0)) then
+      latide_out = int(floor((float(latide) - 1.0)/float(latstep))) + 2
+    else
+      latide_out = int(floor((float(latide) - 1.0)/float(latstep))) + 1
+    end if
+
+    if (mod(float(num_lon) - 1.0, float(lonstep)) == 0) then
+      num_lon_out = floor((float(num_lon) - 1.0)/float(lonstep)) + 1
+    else
+      num_lon_out = floor((float(num_lon) - 1.0)/float(lonstep)) + 2
+    end if
+
+    if (mod(float(num_lat) - 1.0, float(latstep)) == 0) then
+      num_lat_out = floor((float(num_lat) - 1.0)/float(latstep)) + 1
+    else
+      num_lat_out = floor((float(num_lat) - 1.0)/float(latstep)) + 2
+    end if
+
+    num_lev_out = (mpas_num_lev - mpas_num_lev_start)/zstep + 1
+    nx_loc = lonide_out - lonids_out + 1
+    ny_loc = latide_out - latids_out + 1
+
+    allocate (tmp_2d_fp32(nx_loc, ny_loc))
+    allocate (tmp_3d_fp32(nx_loc, ny_loc, num_lev_out))
+
+    write (num_lon_str, "(i5)") num_lon
+    write (num_lat_str, "(i5)") num_lat
+    write (pid_str, '(i8.8)') pid
+
+    base_dir = 'letkf_output_nc_to_bin'
+    prefix_amb = 'ambfield_'//trim(adjustl(case_name))//'_'// &
+                 trim(adjustl(atm_mpas_sceneid))//'_'// &
+                 trim(adjustl(num_lon_str))//'x'//trim(adjustl(num_lat_str))
+    prefix_axb = 'axbfield_'//trim(adjustl(case_name))//'_'// &
+                 trim(adjustl(atm_mpas_sceneid))//'_'// &
+                 trim(adjustl(num_lon_str))//'x'//trim(adjustl(num_lat_str))
+
+    call da_bin_get_hier_path(hier_path, pid, nproc)
+
+    fname_amb = trim(base_dir)//'/'//trim(prefix_amb)//'/'//trim(hier_path)// &
+                '/rank_'//trim(pid_str)//'_'//trim(adjustl(date_char))//'.bin'
+    fname_axb = trim(base_dir)//'/'//trim(prefix_axb)//'/'//trim(hier_path)// &
+                '/rank_'//trim(pid_str)//'_'//trim(adjustl(date_char))//'.bin'
+
+    if (.not. dirs_created) then
+      call execute_command_line('mkdir -p '//trim(base_dir)//'/'//trim(prefix_amb)//'/'//trim(hier_path), wait=.true.)
+      call execute_command_line('mkdir -p '//trim(base_dir)//'/'//trim(prefix_axb)//'/'//trim(hier_path), wait=.true.)
+      dirs_created = .true.
+    end if
+
+    call log_print_root("da_output bin: da_2d_num="//to_str(da_2d_num)//", da_3d_num="//to_str(da_3d_num)// &
+      ", date_char="//trim(date_char)//", lonstep="//to_str(lonstep)//", latstep="//to_str(latstep)// &
+      ", zstep="//to_str(zstep)//", output_num_lev="//to_str(num_lev_out))
+
+    open (newunit=fu_amb, file=trim(fname_amb), access='stream', form='unformatted', status='replace')
+    open (newunit=fu_axb, file=trim(fname_axb), access='stream', form='unformatted', status='replace')
+
+    write (fu_amb) int(num_lon_out, 4), int(num_lat_out, 4), int(num_lev_out, 4), &
+                   int(da_2d_num, 4), int(da_3d_num, 4)
+    write (fu_amb) da_var_name_list
+    write (fu_amb) int(lonids_out, 4), int(lonide_out, 4), int(latids_out, 4), int(latide_out, 4)
+
+    write (fu_axb) int(num_lon_out, 4), int(num_lat_out, 4), int(num_lev_out, 4), &
+                   int(da_2d_num, 4), int(da_3d_num, 4)
+    write (fu_axb) da_var_name_list
+    write (fu_axb) int(lonids_out, 4), int(lonide_out, 4), int(latids_out, 4), int(latide_out, 4)
+
+    call GPTLstop("da_output_nc_prepare")
+
+    call GPTLstart("da_output_nc_2d")
+    do i = 1, da_2d_num
+      do ii = 1, nx_loc
+        do jj = 1, ny_loc
+          tmp_2d_fp32(ii, jj) = real(axa(i, jj, ii) - axb(i, jj, ii), kind=4)
+        end do
+      end do
+      write (fu_amb) tmp_2d_fp32
+
+      do ii = 1, nx_loc
+        do jj = 1, ny_loc
+          tmp_2d_fp32(ii, jj) = real(axb(i, jj, ii), kind=4)
+        end do
+      end do
+      write (fu_axb) tmp_2d_fp32
+
+      do ii = 1, nx_loc
+        do jj = 1, ny_loc
+          tmp_2d_fp32(ii, jj) = real(spread_b(i, jj, ii), kind=4)
+        end do
+      end do
+      write (fu_axb) tmp_2d_fp32
+
+      do ii = 1, nx_loc
+        do jj = 1, ny_loc
+          tmp_2d_fp32(ii, jj) = real(spread_a(i, jj, ii), kind=4)
+        end do
+      end do
+      write (fu_axb) tmp_2d_fp32
+    end do
+    call GPTLstop("da_output_nc_2d")
+
+    call GPTLstart("da_output_nc_3d")
+    do i = 1, da_3d_num
+      do ii = 1, nx_loc
+        do jj = 1, ny_loc
+          k = 1
+          do kk = mpas_num_lev_start, mpas_num_lev, zstep
+            tmp_3d_fp32(ii, jj, k) = real(axa(da_2d_num + (i - 1)*mpas_num_lev + kk, jj, ii) &
+                                        - axb(da_2d_num + (i - 1)*mpas_num_lev + kk, jj, ii), kind=4)
+            k = k + 1
+          end do
+        end do
+      end do
+      write (fu_amb) tmp_3d_fp32
+
+      do ii = 1, nx_loc
+        do jj = 1, ny_loc
+          k = 1
+          do kk = mpas_num_lev_start, mpas_num_lev, zstep
+            tmp_3d_fp32(ii, jj, k) = real(axb(da_2d_num + (i - 1)*mpas_num_lev + kk, jj, ii), kind=4)
+            k = k + 1
+          end do
+        end do
+      end do
+      write (fu_axb) tmp_3d_fp32
+
+      do ii = 1, nx_loc
+        do jj = 1, ny_loc
+          k = 1
+          do kk = mpas_num_lev_start, mpas_num_lev, zstep
+            tmp_3d_fp32(ii, jj, k) = real(spread_b(da_2d_num + (i - 1)*mpas_num_lev + kk, jj, ii), kind=4)
+            k = k + 1
+          end do
+        end do
+      end do
+      write (fu_axb) tmp_3d_fp32
+
+      do ii = 1, nx_loc
+        do jj = 1, ny_loc
+          k = 1
+          do kk = mpas_num_lev_start, mpas_num_lev, zstep
+            tmp_3d_fp32(ii, jj, k) = real(spread_a(da_2d_num + (i - 1)*mpas_num_lev + kk, jj, ii), kind=4)
+            k = k + 1
+          end do
+        end do
+      end do
+      write (fu_axb) tmp_3d_fp32
+    end do
+    call GPTLstop("da_output_nc_3d")
+
+    close (fu_amb)
+    close (fu_axb)
+    deallocate (tmp_2d_fp32)
+    deallocate (tmp_3d_fp32)
+
+  end subroutine da_output_nc
 #else
-#warning "using fiona on other platforms"
+#warning "using fiona (no pnetcdf)"
   subroutine da_output_nc(pid, MPI_DA_GROUP, latids, latide, lonids, lonide, &
                           da_2d_num, da_3d_num, da_var_name_list, date_char, axb, axa, spread_b, spread_a)
     ! type(c_ptr), intent(in) :: rc !redis connect
@@ -463,16 +694,13 @@ contains
                    trim(adjustl(num_lon_str))//"x"//trim(adjustl(num_lat_str))// &
                    "_"//trim(adjustl(date_char))//".nc"
 
-    call log_print_root("da_2d_num: "//to_str(da_2d_num))
-    call log_print_root("da_3d_num: "//to_str(da_3d_num))
-    call log_print_root("date_char: "//date_char)
-    call log_print_root("lonstep: "//to_str(lonstep))
-    call log_print_root("latstep: "//to_str(latstep))
-    call log_print_root("ztep: "//to_str(zstep))
+    call log_print_root("da_output fiona: da_2d_num="//to_str(da_2d_num)//", da_3d_num="//to_str(da_3d_num)// &
+      ", date_char="//trim(date_char)//", lonstep="//to_str(lonstep)//", latstep="//to_str(latstep)// &
+      ", zstep="//to_str(zstep)//", output_num_lev="//to_str(num_lev_out))
 
     ! invoke before in dafatm_coupling
     ! call fiona_init()
-    call fiona_create_dataset(fid0, file_path=trim(adjustl(hash_key_amb), mpi_comm=MPI_DA_GROUP)
+    call fiona_create_dataset(fid0, file_path=trim(adjustl(hash_key_amb)), mpi_comm=MPI_DA_GROUP)
     call fiona_add_att(fid0, 'num_lon', num_lon)
     call fiona_add_att(fid0, 'num_lat', num_lat)
     call fiona_add_att(fid0, 'num_lev', num_lev)
@@ -484,7 +712,7 @@ contains
     call fiona_add_dim(fid0, 'lat', size=num_lat_out, add_var=.true., decomp=.true.)
     call fiona_add_dim(fid0, 'lev', size=num_lev_out, add_var=.true., decomp=.false.)
 
-    call fiona_create_dataset(fid1, file_path=trim(adjustl(hash_key_axb), mpi_comm=MPI_DA_GROUP)
+    call fiona_create_dataset(fid1, file_path=trim(adjustl(hash_key_axb)), mpi_comm=MPI_DA_GROUP)
     call fiona_add_att(fid1, 'num_lon', num_lon)
     call fiona_add_att(fid1, 'num_lat', num_lat)
     call fiona_add_att(fid1, 'num_lev', num_lev)
@@ -563,7 +791,6 @@ contains
 
     call GPTLstart("da_output_nc_2d")
 
-    call log_print_root("output_num_lev:"//to_str(num_lev_out))
     call fiona_output(fid0, 'lev', levdeg(1:num_lev_out))
     call fiona_output(fid1, 'lev', levdeg(1:num_lev_out))
 
@@ -709,6 +936,150 @@ contains
 
   end subroutine da_output_nc
 #endif
+
+  ! 使用 MPI_Gatherv：各 rank 打包本地块，gather 到 rank0 后写 bin。temp_data 由调用方传入，未分配时在 rank0 分配，不在此处 deallocate。
+  subroutine da_output_bin(MPI_DA_GROUP, myrank, lsize_da, xst, xed, yst, yed, &
+                           local_nlat, local_nlon, num_lon, num_lat, dnn_max, da_nmax, &
+                           num_grids, curr_time_str, da_data_mean, result_data_mean, temp_data)
+    integer, intent(in) :: MPI_DA_GROUP, myrank, lsize_da
+    integer, intent(in) :: xst, xed, yst, yed, local_nlat, local_nlon, num_lon, num_lat
+    integer, intent(in) :: dnn_max, da_nmax, num_grids
+    character(len=*), intent(in) :: curr_time_str
+    axb_type, intent(in) :: da_data_mean(da_nmax, 1:local_nlat, 1:local_nlon)
+    axb_type, intent(in) :: result_data_mean(da_nmax, 1:local_nlat, 1:local_nlon)
+    real(4), allocatable, intent(inout), dimension(:, :, :) :: temp_data
+
+    integer :: ierr, r, jj, ii, kk, debug_int
+    integer(4) :: xst_r, xed_r, yst_r, yed_r, lnlat_r, lnlon_r, off
+    integer(4) :: sendcount
+#if yb_size == 4
+    integer, parameter :: BIN_MPI_REAL = MPI_REAL
+#else
+    integer, parameter :: BIN_MPI_REAL = MPI_DOUBLE_PRECISION
+#endif
+    integer(4) :: send_bounds(4)
+    integer :: da_size
+    character(200) :: bin_path
+
+    axb_type, allocatable, dimension(:) :: bin_data, bin_gather_buf
+    integer(4), allocatable :: bin_recvcounts(:), bin_displs(:), bin_all_bounds(:)
+
+    allocate (bin_data(1:dnn_max*local_nlat*local_nlon))
+    allocate (bin_recvcounts(lsize_da), bin_displs(lsize_da), bin_all_bounds(4*lsize_da))
+    if (myrank == 0) then
+      allocate (bin_gather_buf(1:num_grids))
+      if (.not. allocated(temp_data)) allocate (temp_data(num_lon, num_lat, dnn_max))
+    else
+      allocate (bin_gather_buf(1))
+    end if
+
+    ! setup_bin_gather_bounds
+    send_bounds(1) = xst
+    send_bounds(2) = xed
+    send_bounds(3) = yst
+    send_bounds(4) = yed
+    call MPI_Gather(send_bounds, 4, MPI_INTEGER, bin_all_bounds, 4, MPI_INTEGER, 0, MPI_DA_GROUP, ierr)
+    if (myrank == 0) then
+      do r = 0, lsize_da - 1
+        xst_r = bin_all_bounds(4*r + 1)
+        xed_r = bin_all_bounds(4*r + 2)
+        yst_r = bin_all_bounds(4*r + 3)
+        yed_r = bin_all_bounds(4*r + 4)
+        lnlat_r = yed_r - yst_r + 1
+        lnlon_r = xed_r - xst_r + 1
+        bin_recvcounts(r + 1) = lnlat_r*lnlon_r*dnn_max
+        if (r == 0) then
+          bin_displs(r + 1) = 0
+        else
+          bin_displs(r + 1) = bin_displs(r) + bin_recvcounts(r)
+        end if
+      end do
+    end if
+    call MPI_Bcast(bin_recvcounts, lsize_da, MPI_INTEGER, 0, MPI_DA_GROUP, ierr)
+    call MPI_Bcast(bin_displs, lsize_da, MPI_INTEGER, 0, MPI_DA_GROUP, ierr)
+
+    ! write_bin_gather for axb
+    debug_int = 0
+    do jj = 1, local_nlat
+      do ii = 1, local_nlon
+        do kk = 1, dnn_max
+          debug_int = debug_int + 1
+          if (kk > (dnn_max - da_nmax)) then
+            bin_data(debug_int) = da_data_mean(kk - (dnn_max - da_nmax), jj, ii)
+          else
+            bin_data(debug_int) = 0.0
+          end if
+        end do
+      end do
+    end do
+    sendcount = dnn_max*local_nlat*local_nlon
+    call MPI_Gatherv(bin_data, sendcount, BIN_MPI_REAL, &
+                     bin_gather_buf, bin_recvcounts, bin_displs, BIN_MPI_REAL, 0, MPI_DA_GROUP, ierr)
+    if (myrank == 0) then
+      do r = 0, lsize_da - 1
+        xst_r = bin_all_bounds(4*r + 1)
+        xed_r = bin_all_bounds(4*r + 2)
+        yst_r = bin_all_bounds(4*r + 3)
+        yed_r = bin_all_bounds(4*r + 4)
+        lnlat_r = yed_r - yst_r + 1
+        lnlon_r = xed_r - xst_r + 1
+        off = bin_displs(r + 1)
+        do jj = 1, lnlat_r
+          do ii = 1, lnlon_r
+            do kk = 1, dnn_max
+              temp_data(xst_r + ii - 1, yst_r + jj - 1, kk) = bin_gather_buf(off + (jj - 1)*lnlon_r*dnn_max + (ii - 1)*dnn_max + kk)
+            end do
+          end do
+        end do
+      end do
+      bin_path = trim("axb")//"_"//curr_time_str//".bin"
+      da_size = 4*num_grids
+      open (10, file=bin_path, access='direct', form='unformatted', status='replace', recl=da_size)
+      write (10, rec=1) temp_data
+      close (10)
+    end if
+
+    ! write_bin_gather for axa
+    debug_int = 0
+    do jj = 1, local_nlat
+      do ii = 1, local_nlon
+        do kk = 1, dnn_max
+          debug_int = debug_int + 1
+          if (kk > (dnn_max - da_nmax)) then
+            bin_data(debug_int) = result_data_mean(kk - (dnn_max - da_nmax), jj, ii)
+          else
+            bin_data(debug_int) = 0.0
+          end if
+        end do
+      end do
+    end do
+    call MPI_Gatherv(bin_data, sendcount, BIN_MPI_REAL, &
+                     bin_gather_buf, bin_recvcounts, bin_displs, BIN_MPI_REAL, 0, MPI_DA_GROUP, ierr)
+    if (myrank == 0) then
+      do r = 0, lsize_da - 1
+        xst_r = bin_all_bounds(4*r + 1)
+        xed_r = bin_all_bounds(4*r + 2)
+        yst_r = bin_all_bounds(4*r + 3)
+        yed_r = bin_all_bounds(4*r + 4)
+        lnlat_r = yed_r - yst_r + 1
+        lnlon_r = xed_r - xst_r + 1
+        off = bin_displs(r + 1)
+        do jj = 1, lnlat_r
+          do ii = 1, lnlon_r
+            do kk = 1, dnn_max
+              temp_data(xst_r + ii - 1, yst_r + jj - 1, kk) = bin_gather_buf(off + (jj - 1)*lnlon_r*dnn_max + (ii - 1)*dnn_max + kk)
+            end do
+          end do
+        end do
+      end do
+      bin_path = trim("axa")//"_"//curr_time_str//".bin"
+      open (10, file=bin_path, access='direct', form='unformatted', status='replace', recl=da_size)
+      write (10, rec=1) temp_data
+      close (10)
+    end if
+
+    deallocate (bin_data, bin_recvcounts, bin_displs, bin_all_bounds, bin_gather_buf)
+  end subroutine da_output_bin
 
 !     subroutine da_output_redis(pid, MPI_DA_GROUP,rc, latids, latide, lonids, lonide, &
 !                da_2d_num, da_3d_num, da_var_name_list, date_char, axb, axa, spread_b, spread_a)

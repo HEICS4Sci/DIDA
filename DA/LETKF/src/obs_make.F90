@@ -26,18 +26,18 @@ subroutine obs_interpolation_3d_2(xb, axb, ph, obs_d, obs_vid, obs_i, t1, t2)
          j = j + 1
       end do
       ph_pos(i) = j - 1
-#if (DEBUG == 1)
-      if (j > nz) then
-         ! if (pid == 0) then
-         ! print *, "LETKF haha", obs_d%ph(i, obs_i)
-         ! do j = 1, nz
-         !     print 123, ph(k, j)
-         ! end do
-         ! print *, " "
-         ! end if
-         !call log_error("Outside interpolation!")
-      end if
-#endif
+! #if (DEBUG == 1)
+!       if (j > nz) then
+!          ! if (pid == 0) then
+!          ! print *, "LETKF haha", obs_d%ph(i, obs_i)
+!          ! do j = 1, nz
+!          !     print 123, ph(k, j)
+!          ! end do
+!          ! print *, " "
+!          ! end if
+!          !call log_error("Outside interpolation!")
+!       end if
+! #endif
    end do
 
 123 FORMAT(F20.3, $)

@@ -5,9 +5,15 @@
 build
 .vscode
 anal/vv/output/
+anal/vv/log.err
+anal/vv/log.out
+anal/vv/*rankfile
 test/*
 !test/namelists
+!test/scripts
 !test/submit
 !test/*.py
 !test/*.input
 !test/*.sh
+!test/ai_models_test
+trash/

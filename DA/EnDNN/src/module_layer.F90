@@ -171,9 +171,11 @@ module layer
     end subroutine
 
     subroutine layer_clean()
-        
+
         if (allocated(my_grid)) deallocate(my_grid)
         if (allocated(upper_grid)) deallocate(upper_grid)
+        if (allocated(my_start)) deallocate(my_start)
+        if (allocated(my_length)) deallocate(my_length)
 
     end subroutine layer_clean
     

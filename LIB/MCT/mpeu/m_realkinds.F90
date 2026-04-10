@@ -36,7 +36,9 @@
 #endif
 
 !     Set the current default floating point precision
-      integer,parameter :: FP = DP
+! TODO: single version DIDA
+      ! integer,parameter :: FP = DP
+      integer,parameter :: FP = SP
 
       integer,parameter :: kind_r4=kind(mpeuR4)
       integer,parameter :: kind_r8=kind(mpeuR8)

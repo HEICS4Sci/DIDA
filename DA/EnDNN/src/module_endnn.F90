@@ -149,6 +149,16 @@ module endnn
 
     end subroutine
 
+    ! 释放 endnn_init 中分配的模块级数组，避免内存泄漏；应在程序结束或 DA 关闭时调用
+    subroutine endnn_final()
+        if (allocated(layer_x)) deallocate(layer_x)
+        if (allocated(layer_y)) deallocate(layer_y)
+        if (allocated(layer_lev)) deallocate(layer_lev)
+        if (allocated(layer_proc)) deallocate(layer_proc)
+        if (allocated(color)) deallocate(color)
+        if (allocated(dnn_layer_id)) deallocate(dnn_layer_id)
+    end subroutine endnn_final
+
     subroutine endnn_run()
 
         integer :: is_da_time

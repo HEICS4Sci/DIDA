@@ -211,6 +211,8 @@ contains
 
       deallocate(grid_lat)
       deallocate(grid_lon)
+      if (allocated(grid_lat_global)) deallocate(grid_lat_global)
+      if (allocated(grid_lon_global)) deallocate(grid_lon_global)
 
    end subroutine
 
@@ -223,7 +225,7 @@ contains
             write(*, 300) grid_lat(i), grid_lon(j)
          end do
       end do
-300   format(F10.2, " ", F10.2\)
+300   format(F10.2, " ", F10.2)
    end subroutine
 
 end module

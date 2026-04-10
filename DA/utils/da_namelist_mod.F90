@@ -1,4 +1,5 @@
 module da_namelist_mod
+  use iso_c_binding
   implicit none
 
   !! share
@@ -58,6 +59,9 @@ module da_namelist_mod
   logical       :: if_regular
   integer       :: obs_hrz_interval_lon
   integer       :: obs_hrz_interval_lat
+  integer       :: obs_pole_lon_num = 30   ! 极地（j=1 与 j=num_lat）经度稀疏常数：只取该数量的经度，从 1 起间隔 num_lon/obs_pole_lon_num
+  real(8)       :: lat_a = 90.0
+  real(8)       :: lat_b = 90.0
   integer       :: obs_vtc_interval
   character(3)  :: obs_var_name(5) = ['', '', '', '', '']
   integer       :: mpas_num_lev_start = 13
@@ -82,6 +86,15 @@ module da_namelist_mod
   integer       :: obs_stat_interval_vertical = 4
   character(256):: randn_filepath = 'N/A'
 
+  ! perlin
+  integer :: octaves
+  real(c_float) :: persistence, amplitude, stretch
+  integer :: num_members_files
+  logical :: perlin_seed_perturb = .false.
+  ! 初值文件数上限 153；层数上限需 >= Fengwu(69) 与 Fuxi(70)，取 80 兼容后续
+  integer, dimension(153) :: perlin_member_counts = 1
+  real(c_float), dimension(80) :: perlin_std_profile
+
   namelist /namelist_da/ &
     da_loc_distance, da_vert_distance, da_inflation_factor, da_gc_enable, da_gc_enable_vertical, da_obs_order, &
     da_obs_dense, da_obs_sparse, da_polar_letkf_lat, da_block_interval, da_vertical_interval, &
@@ -89,11 +102,12 @@ module da_namelist_mod
     da_conv_stride, da_pc_f, da_pc_p1, da_pc_p2, da_proc_f, da_proc_p, computing_precision
 
   namelist /namelist_obs/ &
-    ps_pos, if_regular, obs_hrz_interval_lon, obs_hrz_interval_lat, obs_vtc_interval, &
+    ps_pos, if_regular, obs_hrz_interval_lon, obs_hrz_interval_lat, obs_pole_lon_num, lat_a, lat_b, obs_vtc_interval, &
     obs_var_name, obs_err, mpas_num_lev_start, mpas_num_lev, onepoint_x, onepoint_y, onepoint_z, obs_sceneid, &
     if_sparse, if_aircar, if_aircft, if_satwnd, if_adpupa, if_gpsro, if_sfcshp, if_adpsfc, &
     polar_discard, adpupa_num_lev, gpsro_num_lev, obs_stat_interval_lon, obs_stat_interval_lat, obs_stat_interval_vertical, randn_filepath
 
+  namelist /namelist_perlin/ octaves, persistence, amplitude, stretch, num_members_files, perlin_seed_perturb, perlin_member_counts, perlin_std_profile
 contains
 
   subroutine parse_namelist(file_path)
@@ -105,8 +119,9 @@ contains
     read (10, nml=namelist_da)
     rewind (10)
     read (10, nml=namelist_obs)
+    rewind (10)
+    read (10, nml=namelist_perlin)
     close (10)
-
   end subroutine parse_namelist
 
 end module da_namelist_mod

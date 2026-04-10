@@ -41,13 +41,13 @@ module coupler_config
 
   !coupler constant
   integer :: DEFAULT_Id = 0
-  integer :: DA_Id = 2 ! now we use DA_Id=1
+  integer :: DA_Id = 1 ! now we use DA_Id=1
+  integer :: NN_Id = 2 ! now we use NN_Id=2
   integer :: ATM_Id = 1
-  integer :: CNN_Id = 3 ! now we use CNN_Id=2
   integer :: DEFAULT_Color = 9998
   integer :: ATM_Color = 9999
   integer :: DA_Color = 10000
-  integer :: CNN_Color = 10001
+  integer :: NN_Color = 10001
 
   integer, dimension(:), allocatable  :: atm_subid
   type(super_node) :: snode
@@ -62,6 +62,11 @@ module coupler_config
   character(256) :: redis_address
   character(30) :: atm_mpas_sceneid
   character(256) :: init_root_path
+  logical :: online_perlin_enabled = .false.
+  ! 初值由 NN 侧提供：.true. 时 DA 不做 Perlin/离线读，只收 9002；NN 侧在线生成或离线读后发 9002
+  ! 若为 .false.，则 LETKF 进程数须大于等于 NN 进程数
+  logical :: init_from_nn = .false.
+  character(256) :: forcing_path
   character(256) :: obs_root_path
   integer :: num_lon
   integer :: num_lat
@@ -70,7 +75,7 @@ module coupler_config
   character(30)   :: vert_coord_scheme    = 'hybrid'
   character(30)   :: vert_coord_template  = 'N/A'
 
-  integer :: wr_checkpoint = 0
+  logical :: checkpoint_enabled = .false.
   integer :: checkpoint_freq = 0
   character(256) :: checkpoint_path
   integer :: double_checkpoint = 0
@@ -95,7 +100,17 @@ module coupler_config
   integer :: da_mode
   logical :: ai_use_python
   logical :: ai_share_process
-  character(500) :: ai_parameter_path
+  integer :: ai_num_lev
+  character(256) :: ai_model_name
+  ! FengWu: enable/disable all FengWu API calls (init/run/normalization/finalize)
+  logical :: cfengwu_enabled = .false.
+  ! FengWu: >1 时将 NN 进程均分为若干段，每段使用带下标的权重/配置路径（见 nn_coupler）
+  integer :: fengwu_duplication = 1
+  ! FengWu: config/checkpoint/mean/std (EXPTEST_ROOT=/online1/thdida_group/share/exptest; 25km=1440x721, 100km=128x256)
+  character(500) :: fengwu_config_file
+  character(500) :: fengwu_checkpoint_path
+  character(500) :: fengwu_mean_file
+  character(500) :: fengwu_std_file
   integer :: atm_group
   integer :: atm_group_num
   integer :: atm_stride
@@ -103,10 +118,34 @@ module coupler_config
   integer :: da_group
   integer :: da_group_num
   integer :: da_stride
+  integer :: da_px = 0
+  integer :: da_py = 0
+  ! DA 进程号在 (lon,lat) 进程网格上的线性化方式：
+  ! lat_contiguous: 同一经度列上沿纬度连续（默认，兼容现有）
+  ! lon_contiguous: 同一纬度行上沿经度连续
+  character(32) :: da_proc_partition = 'lon_contiguous'
   integer :: da_root
   logical :: da_nc_enabled
   logical :: da_nc_force_fp32
-  integer :: da_output_on = 1
+  logical :: da_output_enabled = .true.
+  logical :: da_run_enabled = .true.
+  logical :: init_enabled = .true.
+  logical :: GPTLpr_enabled = .true.
+  logical :: GPTLpr_summary_enabled = .true.
+  logical :: DIDA_verbose = .false.
+  logical :: DIDA_gbar_enabled = .true.
+  logical :: da_lbar_enabled = .true.
+  logical :: decouple_enabled = .false.
+  ! DA<->NN 通信中间件: 'mct' 或 'gt'，默认 mct
+  character(16) :: comm_middleware = 'gtc'
+  ! if_regular 且为 .true. 时，跳过 LETKF 内 obs_num 的 MPI 交换，改用与 read_obs 一致的本地计数（见 read_obs_mod::regular_obs_num_for_bounds）
+  logical :: da_skip_obs_num_comm = .true.
+  ! LETKF 观测 MPI：边 (本 rank, 邻居) 分组键 mod(letkf_rk+neighbour_id, da_obs_comm_ngroup)；1 表示不分组
+  integer :: da_obs_comm_ngroup = 1
+  ! .true.：跳过 obs_num/obs_data 的 MPI 交换，改为磁盘树状 dump+读回（需 if_regular 时跳过 obs_num MPI；见 letkf_obs）
+  logical :: da_write_obs = .true.
+  ! da_write_obs 时每个 rank 目录下重复子目录个数；读取用 mod(letkf_rk, da_write_obs_duplication) 选副本
+  integer :: da_write_obs_duplication = 4
 
   !statements that specify the namelists
   namelist /namelist_total/ &
@@ -114,8 +153,11 @@ module coupler_config
     redis_address         , &
     atm_mpas_sceneid      , &
     init_root_path        , &
+    online_perlin_enabled , &
+    init_from_nn          , &
+    forcing_path         , &
     obs_root_path        , &
-    wr_checkpoint         , &
+    checkpoint_enabled         , &
     checkpoint_freq       , &
     checkpoint_path       , &
     double_checkpoint     , &
@@ -146,7 +188,14 @@ module coupler_config
     da_mode               , &
     ai_use_python         , &
     ai_share_process      , &
-    ai_parameter_path     , &
+    ai_model_name         , &
+    ai_num_lev            , &
+    cfengwu_enabled       , &
+    fengwu_duplication    , &
+    fengwu_config_file    , &
+    fengwu_checkpoint_path, &
+    fengwu_mean_file      , &
+    fengwu_std_file       , &
     atm_group             , &
     atm_group_num         , &
     atm_stride            , &
@@ -154,9 +203,57 @@ module coupler_config
     da_group              , &
     da_group_num          , &
     da_stride             , &
+    da_px                 , &
+    da_py                 , &
+    da_proc_partition     , &
     da_root               , &
     da_nc_enabled         , &
     da_nc_force_fp32       , &
-    da_output_on
+    da_output_enabled      , &
+    da_run_enabled         , &
+    init_enabled           , &
+    GPTLpr_enabled         , &
+    GPTLpr_summary_enabled , &
+    DIDA_verbose       , &
+    DIDA_gbar_enabled  , &
+    da_lbar_enabled , &
+    decouple_enabled, &
+    comm_middleware, &
+    da_skip_obs_num_comm, &
+    da_obs_comm_ngroup, &
+    da_write_obs, &
+    da_write_obs_duplication
+
+contains
+
+  pure logical function da_partition_is_lon_contiguous()
+    da_partition_is_lon_contiguous = (trim(adjustl(da_proc_partition)) == 'lon_contiguous')
+  end function da_partition_is_lon_contiguous
+
+  ! rank -> coords, coords(1)=lon block index (0-based), coords(2)=lat block index (0-based)
+  pure subroutine da_rank_to_coords(rank, px, py, cx, cy)
+    integer, intent(in) :: rank, px, py
+    integer, intent(out) :: cx, cy
+
+    if (da_partition_is_lon_contiguous()) then
+      cx = mod(rank, px)
+      cy = rank / px
+    else
+      cx = rank / py
+      cy = mod(rank, py)
+    end if
+  end subroutine da_rank_to_coords
+
+  ! coords -> rank, coords(1)=lon block index (0-based), coords(2)=lat block index (0-based)
+  pure subroutine da_coords_to_rank(cx, cy, px, py, rank)
+    integer, intent(in) :: cx, cy, px, py
+    integer, intent(out) :: rank
+
+    if (da_partition_is_lon_contiguous()) then
+      rank = cy * px + cx
+    else
+      rank = cx * py + cy
+    end if
+  end subroutine da_coords_to_rank
 
 end module coupler_config 

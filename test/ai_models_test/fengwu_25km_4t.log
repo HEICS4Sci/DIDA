@@ -1,0 +1,132 @@
+salloc: Pending job allocation 4615460
+salloc: job 4615460 queued and waiting for resources
+salloc: job 4615460 has been allocated resources
+salloc: Granted job allocation 4615460
+salloc: Nodes qhcn816 are ready for job
+[0] MPI startup(): Intel(R) MPI Library, Version 2021.13  Build 20240515 (id: df72937)
+[0] MPI startup(): Copyright (C) 2003-2024 Intel Corporation.  All rights reserved.
+[0] MPI startup(): library kind: release
+[0] MPI startup(): libfabric version: 1.20.1-impi
+[0] MPI startup(): libfabric provider: mlx
+[0] MPI startup(): File "/apps/support/intel_spr_rocky8.9/oneapi/2024.2.0/mpi/2021.13/opt/mpi/etc/tuning_spr_shm-ofi_mlx_100_x1.dat" not found
+[0] MPI startup(): File "/apps/support/intel_spr_rocky8.9/oneapi/2024.2.0/mpi/2021.13/opt/mpi/etc/tuning_spr_shm-ofi_mlx_100.dat" not found
+[0] MPI startup(): File "/apps/support/intel_spr_rocky8.9/oneapi/2024.2.0/mpi/2021.13/opt/mpi/etc/tuning_spr_shm-ofi_mlx.dat" not found
+[0] MPI startup(): Load tuning file: "/apps/support/intel_spr_rocky8.9/oneapi/2024.2.0/mpi/2021.13/opt/mpi/etc/tuning_spr_shm-ofi.dat"
+[0] MPI startup(): Number of NICs:  1 
+[0] MPI startup(): ===== NIC pinning on qhcn816 =====
+[0] MPI startup(): Rank    Thread id  Pin nic
+[0] MPI startup(): 0       0          mlx
+[0] MPI startup(): 1       0          mlx
+[0] MPI startup(): 2       0          mlx
+[0] MPI startup(): 3       0          mlx
+[0] MPI startup(): 4       0          mlx
+[0] MPI startup(): 5       0          mlx
+[0] MPI startup(): 6       0          mlx
+[0] MPI startup(): 7       0          mlx
+[0] MPI startup(): 8       0          mlx
+[0] MPI startup(): 9       0          mlx
+[0] MPI startup(): 10      0          mlx
+[0] MPI startup(): 11      0          mlx
+[0] MPI startup(): 12      0          mlx
+[0] MPI startup(): 13      0          mlx
+[0] MPI startup(): 14      0          mlx
+[0] MPI startup(): 15      0          mlx
+[0] MPI startup(): ===== CPU pinning =====
+[0] MPI startup(): Rank    Pid      Node name  Pin cpu
+[0] MPI startup(): 0       2239235  qhcn816    {16,17,18,19}
+[0] MPI startup(): 1       2239236  qhcn816    {20,21,22,23}
+[0] MPI startup(): 2       2239237  qhcn816    {0,1,2,3}
+[0] MPI startup(): 3       2239238  qhcn816    {4,5,6,7}
+[0] MPI startup(): 4       2239239  qhcn816    {8,9,10,11}
+[0] MPI startup(): 5       2239240  qhcn816    {12,13,14,15}
+[0] MPI startup(): 6       2239241  qhcn816    {24,25,26,27}
+[0] MPI startup(): 7       2239242  qhcn816    {28,29,30,31}
+[0] MPI startup(): 8       2239243  qhcn816    {32,33,34,35}
+[0] MPI startup(): 9       2239244  qhcn816    {36,37,38,39}
+[0] MPI startup(): 10      2239245  qhcn816    {40,41,42,43}
+[0] MPI startup(): 11      2239246  qhcn816    {44,45,46,47}
+[0] MPI startup(): 12      2239247  qhcn816    {48,49,50,51}
+[0] MPI startup(): 13      2239248  qhcn816    {52,53,54,55}
+[0] MPI startup(): 14      2239249  qhcn816    {56,57,58,59}
+[0] MPI startup(): 15      2239250  qhcn816    {60,61,62,63}
+[0] MPI startup(): I_MPI_ROOT=/apps/support/intel_spr_rocky8.9/oneapi/2024.2.0/mpi/2021.13
+[0] MPI startup(): I_MPI_MPIRUN=mpirun
+[0] MPI startup(): I_MPI_BIND_WIN_ALLOCATE=localalloc
+[0] MPI startup(): I_MPI_HYDRA_TOPOLIB=hwloc
+[0] MPI startup(): I_MPI_HYDRA_BOOTSTRAP=slurm
+[0] MPI startup(): I_MPI_RETURN_WIN_MEM_NUMA=2
+[0] MPI startup(): I_MPI_PIN_DOMAIN=omp:compact
+[0] MPI startup(): I_MPI_INTERNAL_MEM_POLICY=default
+[0] MPI startup(): I_MPI_DEBUG=5
+[2026-03-08 18:45:43.867221] torch_version=2.9.0+cu128
+[2026-03-08 18:45:43.867305] torch_threads=4
+[2026-03-08 18:45:43.867316] model=fengwu, resolution=25km, grid=721x1440
+[2026-03-08 18:45:43.867324] use_mpi=True
+[2026-03-08 18:45:44.405855] loading Fengwu model...
+[2026-03-08 18:45:44.405935] loading Fengwu model...
+[2026-03-08 18:45:44.405942] loading Fengwu model...
+[2026-03-08 18:45:44.405927] loading Fengwu model...
+[2026-03-08 18:45:44.405873] loading Fengwu model...
+[2026-03-08 18:45:44.405973] loading Fengwu model...
+[2026-03-08 18:45:44.405960] loading Fengwu model...
+[2026-03-08 18:45:44.405955] loading Fengwu model...
+[2026-03-08 18:45:44.406027] loading Fengwu model...
+[2026-03-08 18:45:44.405970] loading Fengwu model...
+[2026-03-08 18:45:44.405998] loading Fengwu model...
+[2026-03-08 18:45:44.406019] loading Fengwu model...
+[2026-03-08 18:45:44.405964] loading Fengwu model...
+[2026-03-08 18:45:44.406155] loading Fengwu model...
+[2026-03-08 18:45:44.406159] loading Fengwu model...
+[2026-03-08 18:45:44.406164] loading Fengwu model...
+/online1/thdida_group/share/miniconda3/envs/dida26new/lib/python3.10/site-packages/timm/models/layers/__init__.py:49: FutureWarning: Importing from timm.models.layers is deprecated, please import via timm.layers
+  warnings.warn(f"Importing from {__name__} is deprecated, please import via timm.layers", FutureWarning)
+/online1/thdida_group/share/miniconda3/envs/dida26new/lib/python3.10/site-packages/timm/models/layers/__init__.py:49: FutureWarning: Importing from timm.models.layers is deprecated, please import via timm.layers
+  warnings.warn(f"Importing from {__name__} is deprecated, please import via timm.layers", FutureWarning)
+/online1/thdida_group/share/miniconda3/envs/dida26new/lib/python3.10/site-packages/timm/models/layers/__init__.py:49: FutureWarning: Importing from timm.models.layers is deprecated, please import via timm.layers
+  warnings.warn(f"Importing from {__name__} is deprecated, please import via timm.layers", FutureWarning)
+/online1/thdida_group/share/miniconda3/envs/dida26new/lib/python3.10/site-packages/timm/models/layers/__init__.py:49: FutureWarning: Importing from timm.models.layers is deprecated, please import via timm.layers
+  warnings.warn(f"Importing from {__name__} is deprecated, please import via timm.layers", FutureWarning)
+/online1/thdida_group/share/miniconda3/envs/dida26new/lib/python3.10/site-packages/timm/models/layers/__init__.py:49: FutureWarning: Importing from timm.models.layers is deprecated, please import via timm.layers
+  warnings.warn(f"Importing from {__name__} is deprecated, please import via timm.layers", FutureWarning)
+/online1/thdida_group/share/miniconda3/envs/dida26new/lib/python3.10/site-packages/timm/models/layers/__init__.py:49: FutureWarning: Importing from timm.models.layers is deprecated, please import via timm.layers
+  warnings.warn(f"Importing from {__name__} is deprecated, please import via timm.layers", FutureWarning)
+/online1/thdida_group/share/miniconda3/envs/dida26new/lib/python3.10/site-packages/timm/models/layers/__init__.py:49: FutureWarning: Importing from timm.models.layers is deprecated, please import via timm.layers
+  warnings.warn(f"Importing from {__name__} is deprecated, please import via timm.layers", FutureWarning)
+/online1/thdida_group/share/miniconda3/envs/dida26new/lib/python3.10/site-packages/timm/models/layers/__init__.py:49: FutureWarning: Importing from timm.models.layers is deprecated, please import via timm.layers
+  warnings.warn(f"Importing from {__name__} is deprecated, please import via timm.layers", FutureWarning)
+/online1/thdida_group/share/miniconda3/envs/dida26new/lib/python3.10/site-packages/timm/models/layers/__init__.py:49: FutureWarning: Importing from timm.models.layers is deprecated, please import via timm.layers
+  warnings.warn(f"Importing from {__name__} is deprecated, please import via timm.layers", FutureWarning)
+/online1/thdida_group/share/miniconda3/envs/dida26new/lib/python3.10/site-packages/timm/models/layers/__init__.py:49: FutureWarning: Importing from timm.models.layers is deprecated, please import via timm.layers
+  warnings.warn(f"Importing from {__name__} is deprecated, please import via timm.layers", FutureWarning)
+/online1/thdida_group/share/miniconda3/envs/dida26new/lib/python3.10/site-packages/timm/models/layers/__init__.py:49: FutureWarning: Importing from timm.models.layers is deprecated, please import via timm.layers
+  warnings.warn(f"Importing from {__name__} is deprecated, please import via timm.layers", FutureWarning)
+/online1/thdida_group/share/miniconda3/envs/dida26new/lib/python3.10/site-packages/timm/models/layers/__init__.py:49: FutureWarning: Importing from timm.models.layers is deprecated, please import via timm.layers
+  warnings.warn(f"Importing from {__name__} is deprecated, please import via timm.layers", FutureWarning)
+/online1/thdida_group/share/miniconda3/envs/dida26new/lib/python3.10/site-packages/timm/models/layers/__init__.py:49: FutureWarning: Importing from timm.models.layers is deprecated, please import via timm.layers
+  warnings.warn(f"Importing from {__name__} is deprecated, please import via timm.layers", FutureWarning)
+/online1/thdida_group/share/miniconda3/envs/dida26new/lib/python3.10/site-packages/timm/models/layers/__init__.py:49: FutureWarning: Importing from timm.models.layers is deprecated, please import via timm.layers
+  warnings.warn(f"Importing from {__name__} is deprecated, please import via timm.layers", FutureWarning)
+/online1/thdida_group/share/miniconda3/envs/dida26new/lib/python3.10/site-packages/timm/models/layers/__init__.py:49: FutureWarning: Importing from timm.models.layers is deprecated, please import via timm.layers
+  warnings.warn(f"Importing from {__name__} is deprecated, please import via timm.layers", FutureWarning)
+/online1/thdida_group/share/miniconda3/envs/dida26new/lib/python3.10/site-packages/timm/models/layers/__init__.py:49: FutureWarning: Importing from timm.models.layers is deprecated, please import via timm.layers
+  warnings.warn(f"Importing from {__name__} is deprecated, please import via timm.layers", FutureWarning)
+[2026-03-08 18:45:55.271022] model loaded.
+[2026-03-08 18:45:55.271149] model loaded.
+[2026-03-08 18:45:55.271303] model loaded.
+[2026-03-08 18:45:55.272495] model loaded.
+[2026-03-08 18:45:55.276704] model loaded.
+[2026-03-08 18:45:55.279251] model loaded.
+[2026-03-08 18:45:55.280388] model loaded.
+[2026-03-08 18:45:55.281034] model loaded.
+[2026-03-08 18:45:55.283416] model loaded.
+[2026-03-08 18:45:55.313521] model loaded.
+[2026-03-08 18:45:55.329215] model loaded.
+[2026-03-08 18:45:55.334776] model loaded.
+[2026-03-08 18:45:55.367130] model loaded.
+[2026-03-08 18:45:55.369994] model loaded.
+[2026-03-08 18:45:55.379990] model loaded.
+[2026-03-08 18:45:55.380200] model loaded.
+[2026-03-08 18:49:18.224092] [fengwu] run 1/3: times(s)=[67.21017349977046, 66.63106794189662, 66.25830860482529, 66.26092006405815, 66.60354620404541, 66.60215185536072, 66.35342444386333, 66.37395198829472, 66.40697278920561, 66.41090959869325, 66.53729405114427, 69.01977034984156, 66.25461863866076, 66.32144348183647, 66.49301054794341, 66.5078714331612], mean=66.640340, std=0.653832
+[2026-03-08 18:49:18.226218] [fengwu] run 2/3: times(s)=[66.39086174406111, 65.47235862072557, 65.11892087711021, 65.11300036590546, 66.13445851393044, 66.23730101622641, 65.45088949520141, 66.10941293975338, 65.22476812917739, 65.23837088560686, 67.00572729622945, 66.24446411710232, 65.88278459012508, 65.88476670626551, 65.81011104397476, 65.70942051103339], mean=65.814226, std=0.514160
+[2026-03-08 18:49:18.226283] [fengwu] run 3/3: times(s)=[66.1984683922492, 65.55021989392117, 64.70458515174687, 64.70356526924297, 65.95767346397042, 65.94837525393814, 65.38129441719502, 65.38393027614802, 65.42861763341352, 65.56750759202987, 66.43338870955631, 65.79030848573893, 65.44169337162748, 65.84943843074143, 65.47258301032707, 64.41671659657732], mean=65.514273, std=0.527796
+salloc: Relinquishing job allocation 4615460

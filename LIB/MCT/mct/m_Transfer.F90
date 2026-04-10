@@ -34,6 +34,7 @@
   use m_mpif90
   use m_die
   use m_stdio
+  ! use flogger
 
   implicit none
 
@@ -139,6 +140,8 @@
   integer ::    AttrIndex,VectIndex,seg_start,seg_end
   integer ::    proc,nseg,mytag
   integer ::    mp_Type_rp1
+  integer ::    msg_count
+  character(len=256) :: log_msg
   logical ::    unordered
   type(AttrVect),pointer :: Av
   type(AttrVect),target  :: Avtmp
@@ -237,6 +240,15 @@
         if(present(Tag)) mytag=Tag
 
 
+        ! msg_count = Rout%locsize(proc)*numi
+        ! write(log_msg,'(A,I0,A,I0,A,I0,A,I0,A,I0)') &
+        !     'MCT isend(int): src_rank=', ThisMCTWorld%mygrank, &
+        !     ' dest_rank=', Rout%pe_list(proc), &
+        !     ' count=', msg_count, &
+        !     ' tag=', mytag, &
+        !     ' comp=', mycomp
+        ! call log_notice(trim(log_msg))
+
 	call MPI_ISEND(Rout%ip1(proc)%pi(1), &
 	     Rout%locsize(proc)*numi,MP_INTEGER,Rout%pe_list(proc), &
 	     mytag,ThisMCTWorld%MCT_comm,Rout%ireqs(proc),ier)
@@ -252,6 +264,15 @@
        mytag = DefaultTag + 1
        if(present(Tag)) mytag=Tag +1
 
+
+      !  msg_count = Rout%locsize(proc)*numr
+      !  write(log_msg,'(A,I0,A,I0,A,I0,A,I0,A,I0)') &
+      !      'MCT isend(real): src_rank=', ThisMCTWorld%mygrank, &
+      !      ' dest_rank=', Rout%pe_list(proc), &
+      !      ' count=', msg_count, &
+      !      ' tag=', mytag, &
+      !      ' comp=', mycomp
+      !  call log_notice(trim(log_msg))
 
        call MPI_ISEND(Rout%rp1(proc)%pr(1), &
 	    Rout%locsize(proc)*numr,mp_Type_rp1,Rout%pe_list(proc), &

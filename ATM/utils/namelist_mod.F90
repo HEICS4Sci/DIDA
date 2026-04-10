@@ -5,7 +5,7 @@ module namelist_mod
   use string
   use const_mod
   use flogger
-  use time_mod , start_time => start_time_array, end_time => end_time_array
+  use time_mod , only: start_time => start_time_array, end_time => end_time_array, run_days, run_hours
 #ifdef Only_Gmcore
 #else
   use coupler_config   , only: num_lon , num_lat , num_lev , case_name, da_in_seconds, da_var_name , vert_coord_scheme,vert_coord_template
@@ -339,7 +339,7 @@ contains
     write(*, *) 'nlat                = ', to_str(nlat)
     write(*, *) 'nlev                = ', to_str(nlev)
   if (num_proc_total /= 0) then
-    write(*,*) ,'num_proc_total      = ', to_str(num_proc_total)
+    write(*,*) 'num_proc_total      = ', to_str(num_proc_total)
   end if
     write(*, *) 'num_proc_lon        = ', to_str(irr_num_proc_lon)
     write(*, *) 'num_proc_lat        = ', to_str(irr_num_proc_lat)

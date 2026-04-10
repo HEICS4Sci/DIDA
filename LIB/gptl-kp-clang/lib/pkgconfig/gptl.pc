@@ -1,0 +1,16 @@
+prefix=/home/share/zhouyongxiao/gptl-8.1.1/install
+exec_prefix=${prefix}
+libdir=${exec_prefix}/lib
+includedir=${prefix}/include
+ccompiler=mpicc
+fcompiler=mpifort
+
+Name: gptl
+Description: GPTL profiling library
+URL: http://github.com/jmrosinski/GPTL
+Version: 8.1.1
+Requires.private: 
+Libs: -L${libdir} -lgptlf -lgptl  -rdynamic
+Libs.private: -fopenmp
+Cflags: -I${includedir}
+Fflags: -I${includedir}
