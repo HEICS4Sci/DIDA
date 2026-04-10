@@ -47,6 +47,7 @@ subroutine gen_obs_struct(ntimes, xb, axb)
 
 #define self obs_lc(0)%obs_data(i, 0)
 
+   call GPTLstart("gen_obs_struct_alloc_read")
    do i = 1, obs_type_num
       if (if_regular) then
          call pro_info_get_indx(global_bx, global_by, lats, late, lons, lone)
@@ -91,8 +92,10 @@ subroutine gen_obs_struct(ntimes, xb, axb)
 
       !if (pid == 0) print *, "LETKFhaha", self%ph(1,1), self%dis_yo(:,1,1),  self%obs_rinv(1,1,1)
    end do
+   call GPTLstop("gen_obs_struct_alloc_read")
 
 
+   call GPTLstart("gen_obs_struct_interp")
    do i = 1, obs_type_num
 
       ! find obs_vid
@@ -113,6 +116,9 @@ subroutine gen_obs_struct(ntimes, xb, axb)
       end do
 #endif
 
+#ifndef DIDA_SW
+      !$omp parallel do private(j, t_lat, t_lon, tx, ty, ax, ay, xb22, axb22)
+#endif
       do j = 1, self%obs_num
 
          ! interpolation
@@ -156,23 +162,33 @@ subroutine gen_obs_struct(ntimes, xb, axb)
 ! #endif
 
       end do
+#ifndef DIDA_SW
+      !$omp end parallel do
+#endif
 
    end do
+   call GPTLstop("gen_obs_struct_interp")
 
+   call GPTLstart("gen_obs_struct_demean")
    do i = 1, obs_type_num
+#ifndef DIDA_SW
+      !$omp parallel do collapse(3) private(j, nl, nv, ens_num, sum_y)
+#endif
       do j = 1, self%obs_num
          do nl = 1, self%obs_nz
             do nv = 1, self%obs_nvar
                !print *, "obs_vid(nv)=", obs_vid(nv),",obs pt lat=",self%lat(j),",lon=",self%lon(j),",ph=", self%ph(nl,j),",obs value=", self%dis_yo(nv,nl,j),",obs_rinv=",self%obs_rinv(nv,nl,j),",projection=",self%pro_yb(:,nv,nl,j)
                sum_y = sum(self%pro_yb(1:ens, nv, nl, j)) / ens
                self%dis_yo(nv, nl, j) = self%dis_yo(nv, nl, j) - sum_y
-               do ens_num = 1, ens
-                  self%pro_yb(ens_num, nv, nl, j) = self%pro_yb(ens_num, nv, nl, j) - sum_y
-               end do
+               self%pro_yb(1:ens, nv, nl, j) = self%pro_yb(1:ens, nv, nl, j) - sum_y
             end do
          end do
       end do
+#ifndef DIDA_SW
+      !$omp end parallel do
+#endif
    end do
+   call GPTLstop("gen_obs_struct_demean")
 
 ! #if (DEBUG == 1)
 !    call check_nan(self%dis_yo, self%obs_nvar, self%obs_nz, self%obs_num, "dis_yo after obs processing")

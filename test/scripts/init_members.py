@@ -32,6 +32,7 @@ def _load_libperlin_fortran(so_path: Optional[str] = None):
     """加载 libperlin.so（C+Fortran+flogger/string，含 generate_members_main_c），供 Python 直接调 Fortran。"""
     import ctypes
     candidates = []
+    load_errors = []
     if so_path:
         if os.path.isfile(so_path):
             candidates.append(so_path)
@@ -49,20 +50,33 @@ def _load_libperlin_fortran(so_path: Optional[str] = None):
     for path in candidates:
         if os.path.isfile(path):
             try:
-                return ctypes.CDLL(path)
-            except OSError:
+                return ctypes.CDLL(path), load_errors, candidates
+            except OSError as e:
+                load_errors.append((path, str(e)))
                 continue
-    return None
+    return None, load_errors, candidates
 
 
 def _initial_members_online_perlin(env, lib_path: Optional[str] = None) -> np.ndarray:
     """在线 Perlin：加载 libperlin.so，直接调用 Fortran generate_members_main_c，返回 (1,lev,lat,lon) float64。"""
     import ctypes
-    lib = _load_libperlin_fortran(lib_path)
+    lib, load_errors, candidates = _load_libperlin_fortran(lib_path)
     if lib is None:
+        detail = ""
+        if load_errors:
+            first_path, first_err = load_errors[0]
+            detail = (
+                f" 首个加载失败路径: {first_path}; "
+                f"dlopen错误: {first_err}。"
+            )
+        else:
+            # 没有文件命中时给出有限候选，便于快速排查路径
+            preview = ", ".join(candidates[:5])
+            detail = f" 已尝试候选(前5): {preview}。"
         raise RuntimeError(
             "未找到 libperlin.so。请在 DIDA 根目录 cmake && make，"
             "将 build 或 build/DA/perlin 加入 LD_LIBRARY_PATH 或传入 lib_path。"
+            + detail
         )
     try:
         fn = lib.generate_members_main_c

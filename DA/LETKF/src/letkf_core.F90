@@ -50,6 +50,7 @@ subroutine letkf_core(nanals, nobsl, hxens_in, rdiaginv, dep, rloc, trans, overl
   logical, intent(in) :: da_collect_matrix
 
   yb_type :: rho
+  yb_type :: inv_eval
   yb_type :: min_eigval
   yb_type :: debug_tmp
   integer :: i, j, nob, nanal, ierr, eignums
@@ -194,17 +195,31 @@ subroutine letkf_core(nanals, nobsl, hxens_in, rdiaginv, dep, rloc, trans, overl
 #ifdef DIDA_SW
   acc_tile = get_tile(nanals, 2*nanals*yb_size)
   !$acc PARALLEL LOOP TILE(acc_tile) COPYIN(letkf_ws_eival(j),nanals,acc_tile) COPY(letkf_ws_work1(*,j)) COPYOUT(letkf_ws_eivec(*,j))
+#else
+  !$omp parallel do schedule(static) private(i, inv_eval)
 #endif
   do j = 1, nanals
+    inv_eval = 1.0d0 / letkf_ws_eival(j)
+#ifndef DIDA_SW
+!$omp simd
+#endif
     do i = 1, nanals
-      ! letkf_ws_work1(i,j) = letkf_ws_eivec(i,j) / letkf_ws_eival(j)
       letkf_ws_eivec(i, j) = letkf_ws_work1(i, j)
-      letkf_ws_work1(i, j) = letkf_ws_work1(i, j)/letkf_ws_eival(j)
+      letkf_ws_work1(i, j) = letkf_ws_work1(i, j) * inv_eval
     end do
   end do
+  ! do j = 1, nanals
+  !   do i = 1, nanals
+  !     ! letkf_ws_work1(i,j) = letkf_ws_eivec(i,j) / letkf_ws_eival(j)
+  !     letkf_ws_eivec(i, j) = letkf_ws_work1(i, j)
+  !     letkf_ws_work1(i, j) = letkf_ws_work1(i, j)/letkf_ws_eival(j)
+  !   end do
+  ! end do
 #ifdef DIDA_SW
   !$acc END PARALLEL LOOP
   !$acc SCHEDYIELD
+#else
+  !$omp end parallel do
 #endif
   call GPTLstop("Q/E")
 
@@ -298,20 +313,33 @@ subroutine letkf_core(nanals, nobsl, hxens_in, rdiaginv, dep, rloc, trans, overl
 #ifdef DIDA_SW
   acc_tile = get_tile(nanals, 2*nanals*yb_size)
   !$acc PARALLEL LOOP TILE(acc_tile) COPYIN(letkf_ws_eival(j),letkf_ws_eivec(*,j),nanals,acc_tile) COPYOUT(letkf_ws_work1(*,j)) LOCAL(rho)
+#else
+  !$omp parallel do schedule(static) private(i, rho)
 #endif
   do j = 1, nanals
-    ! if (real(nanals - 1, 8)/letkf_ws_eival(j) < 0) then
-    !   call log_notice("Division by zero in letkf_core: letkf_ws_eival")
-    !   print *, real(nanals - 1, 8)/letkf_ws_eival(j)
-    ! end if
     rho = sqrt(real(nanals - 1, 8)/letkf_ws_eival(j))
+#ifndef DIDA_SW
+!$omp simd
+#endif
     do i = 1, nanals
-      letkf_ws_work1(i, j) = letkf_ws_eivec(i, j)*rho
+      letkf_ws_work1(i, j) = letkf_ws_eivec(i, j) * rho
     end do
   end do
+  ! do j = 1, nanals
+  !   ! if (real(nanals - 1, 8)/letkf_ws_eival(j) < 0) then
+  !   !   call log_notice("Division by zero in letkf_core: letkf_ws_eival")
+  !   !   print *, real(nanals - 1, 8)/letkf_ws_eival(j)
+  !   ! end if
+  !   rho = sqrt(real(nanals - 1, 8)/letkf_ws_eival(j))
+  !   do i = 1, nanals
+  !     letkf_ws_work1(i, j) = letkf_ws_eivec(i, j)*rho
+  !   end do
+  ! end do
 #ifdef DIDA_SW
   !$acc END PARALLEL LOOP
   !$acc SCHEDYIELD
+#else
+  !$omp end parallel do
 #endif
   call GPTLstop("Q*(sqrt(k-1)/val)")
 

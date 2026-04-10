@@ -189,6 +189,7 @@ subroutine letkf_compute_nooverlap(xb, axb, xa, axa, ntimes, &
    integer :: desc_unit = 101
    integer :: ierr
    character(len=256) :: desc_file
+   integer(8) :: collect_recl
 
    ! 观测数统计
    integer :: obs_count, cube_count
@@ -324,12 +325,14 @@ subroutine letkf_compute_nooverlap(xb, axb, xa, axa, ntimes, &
    call GPTLstart("da_collect_matrix_output")
    if (da_collect_matrix) then
       if (collect_need_output) then
+         collect_recl = int(collect_lat_num, 8) * int(collect_lon_num, 8) * &
+            int(ens, 8) * int(ens, 8) * int(yb_size, 8)
          open (10, &
             file='step_'//to_str(ntimes)//'_rank_'//to_str(letkf_rk)//'.bin', &
             access='direct', &
             form='unformatted', &
             status='replace', &
-            recl=collect_lat_num*collect_lon_num*ens*ens*yb_size)
+            recl=collect_recl)
          write (10, rec=1) evd_mats
          close (10)
 
@@ -522,6 +525,7 @@ subroutine letkf_compute_nooverlap_vertical(xb, axb, xa, axa, ntimes, &
    integer :: desc_unit = 101
    integer :: ierr
    character(len=256) :: desc_file
+   integer(8) :: collect_recl
 
    ! 观测数统计
    integer :: obs_count, cube_count
@@ -720,12 +724,14 @@ subroutine letkf_compute_nooverlap_vertical(xb, axb, xa, axa, ntimes, &
    call GPTLstart("da_collect_matrix_output")
    if (da_collect_matrix) then
       if (collect_need_output) then
+         collect_recl = int(collect_lat_num, 8) * int(collect_lon_num, 8) * &
+            int(ens, 8) * int(ens, 8) * int(yb_size, 8)
          open (10, &
             file='step_'//to_str(ntimes)//'_rank_'//to_str(letkf_rk)//'.bin', &
             access='direct', &
             form='unformatted', &
             status='replace', &
-            recl=collect_lat_num*collect_lon_num*ens*ens*yb_size)
+            recl=collect_recl)
          write (10, rec=1) evd_mats
          close (10)
 

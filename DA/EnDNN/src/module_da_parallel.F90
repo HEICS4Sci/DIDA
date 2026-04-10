@@ -312,8 +312,10 @@ contains
               !                          + gamma2*xa(ens_num, k, j, i) ! Kotsuki et al.(2017) fixed RTPP
               !xa_out(ens_num, k, j, i) = gamma1*(axb(k, j, i) + xb(ens_num, k, j, i)) &
               !                         + gamma2*(axa(k, j, i) + xa(ens_num, k, j, i)) ! hzd RTPP
+              ! xa_out(ens_num, k, j, i) = gamma1*(axb(k, j, i) + xb(ens_num, k, j, i)) &
+              !                            + gamma2*(axa(k, j, i) + (1 - alpha)*xa(ens_num, k, j, i) + alpha*xb(ens_num, k, j, i)) ! hzd RTPP
               xa_out(ens_num, k, j, i) = gamma1*(axb(k, j, i) + xb(ens_num, k, j, i)) &
-                                         + gamma2*(axa(k, j, i) + (1 - alpha)*xa(ens_num, k, j, i) + alpha*xb(ens_num, k, j, i)) ! hzd RTPP
+                                         + gamma2*(0.5*(axa(k, j, i) - axb(k, j, i)) + axb(k, j, i) + (1 - alpha)*xa(ens_num, k, j, i) + alpha*xb(ens_num, k, j, i)) ! hzd RTPP
 
             end do
             axa_update = sum(xa_out(1:ens, k, j, i))/ens

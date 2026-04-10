@@ -251,8 +251,8 @@ if __name__ == "__main__":
     # ===== 基础路径（DIDA test路径）=====
     base_root = "/home/share/zhouyongxiao/weihao/DIDA26-output/test"
     base_root = "/home/share/zhouyongxiao/huanghaopeng/DIDA26-260325/test/"
-    base_root = "/home/thdida_group/zhouyx/data/DIDA/test/"
     base_root = "/home/share/zhouyongxiao/eapp_data/DIDA-zyx/test/"
+    base_root = "/home/thdida_group/zhouyx/data/DIDA/test/"
     # cases = ["ht-3600.1", "ht-5280.1"]
     # cases = ["ht-3600.1"]
     # cases = ["ht-s256-192.1", "ht-s256-288.1", "ht-s256-480.1", "ht-s256-1392.1", "ht-s364-192", "ht-s364-480"]
@@ -260,7 +260,7 @@ if __name__ == "__main__":
     # cases = ["L1-25km-cfengwu-gt-x86", "L1-25km-python-mct-x86", "L1-25km-cfengwu-gtc-x86"]
     # cases = ["L1-25km-gtc"]
     cases = ["lw-5280.9"]
-    cases = ["validate-16.7"]
+    cases = ["validate-fuxi"]
 
     # 检测平台
     platform = get_platform()

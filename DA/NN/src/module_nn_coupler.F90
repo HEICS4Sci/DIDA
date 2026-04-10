@@ -137,6 +137,7 @@ contains
       start_t(1) = 1
       start_t(1) = start_t(1)*(mem_st - 1)*num_lat*num_lon*dnn_max + 1
       length_t(1) = local_nmem*num_lon*num_lat*dnn_max
+      ! [TODO] 9km OVERFLOW!!!!
       nn_gsize = dnn_max*num_lat*num_lon*svr_ensemble
       call GlobalSegMap_init(NN_Map, start_t, length_t, 0, MPI_NN_GROUP, NN_Id, gsize=nn_gsize)
       nn_lsize = GlobalSegMap_lsize(NN_Map, MPI_NN_GROUP)

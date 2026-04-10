@@ -66,10 +66,8 @@
     da_lbar_enabled = .true.
     comm_middleware = 'gtc'
     ! LETKF 观测 MPI 边分组：mod(letkf_rk+neighbour_id, da_obs_comm_ngroup)，1 表示不分组
-    da_skip_obs_num_comm = .false.
-    da_obs_comm_ngroup = 4
-    da_write_obs = .false.
-    da_write_obs_duplication = 4
+    da_skip_obs_num_comm = .true.
+    da_obs_comm_ngroup = 1
     vert_coord_template = 'wrf_l32'
     vert_coord_scheme = 'hybrid'
 /

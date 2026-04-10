@@ -27,13 +27,22 @@ else()
   target_compile_options(perlin PRIVATE -O3 -g)
 endif()
 
-# GPTL 计时：默认开启（dida.exe 链接 gptl）；Python ctypes 编译时 -DPERLIN_USE_GPTL=OFF 关闭
-option(PERLIN_USE_GPTL "Enable GPTL timing in perlin" ON)
+# GPTL 计时策略：
+# - shared libperlin.so（Python ctypes）默认关闭，避免 Python 侧加载 GPTL 依赖失败
+# - static libperlin.a（dida 链接）默认开启，保留 GPTL 计时
+# 仍可通过 -DPERLIN_USE_GPTL=ON/OFF 手动覆盖
+if(NOT DEFINED PERLIN_USE_GPTL)
+  if(DIDA_BUILD_STATIC_LIB)
+    set(PERLIN_USE_GPTL ON CACHE BOOL "Enable GPTL timing in perlin" FORCE)
+  else()
+    set(PERLIN_USE_GPTL OFF CACHE BOOL "Enable GPTL timing in perlin" FORCE)
+  endif()
+endif()
 if(PERLIN_USE_GPTL)
   target_compile_definitions(perlin PRIVATE PERLIN_USE_GPTL)
-  message(STATUS "perlin: PERLIN_USE_GPTL=ON (编译定义 PERLIN_USE_GPTL，启用 GPTL 计时)")
+  message(STATUS "perlin: PERLIN_USE_GPTL=ON (定义 PERLIN_USE_GPTL)")
 else()
-  message(STATUS "perlin: PERLIN_USE_GPTL=OFF (未定义 PERLIN_USE_GPTL，GPTL 计时关闭)")
+  message(STATUS "perlin: PERLIN_USE_GPTL=OFF (不定义 PERLIN_USE_GPTL)")
 endif()
 
 target_link_libraries(perlin PRIVATE flogger fortran_string ${MPI_Fortran_LIBRARIES} m)
