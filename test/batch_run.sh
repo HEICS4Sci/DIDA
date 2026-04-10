@@ -100,3 +100,6 @@ sh run.sh strong-s312-2200-l34848 namelists/perf-test/strong-s312-2200/l34848.in
 sh run.sh strong-s312-2200-l54720 namelists/perf-test/strong-s312-2200/l54720.input
 sh run.sh strong-s312-2200-l91200 namelists/perf-test/strong-s312-2200/l91200.input
 sh run.sh strong-s312-2200-l132480 namelists/perf-test/strong-s312-2200/l132480.input
+
+sh run.sh -f w-10250 namelists/perf-test/w/10250.input
+sh run.sh -f strong-s312-2200-l132480 namelists/perf-test/strong-s312-2200/l132480.input

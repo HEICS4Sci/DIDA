@@ -262,7 +262,7 @@ contains
 
     letkf_workspace_inited = .true.
 
-    ! call letkf_workspace_syevd_bench_tmp(letkf_bench_comm)
+    call letkf_workspace_syevd_bench_tmp(letkf_bench_comm)
   end subroutine letkf_core_workspace_init
 
 #ifdef DIDA_KP

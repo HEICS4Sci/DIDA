@@ -61,6 +61,8 @@ if [[ "$ENABLE_NUMA_DUPLICATION" == "1" ]]; then
   DIDA_EXE="${DIR}/kp-numa-launch.sh"
 fi
 
+# -x UCX_TLS=sm,rc \
+
 # ── mpirun ──
 COMMON_ARGS="--mca rmaps_rank_file_physical true \
     --mca grpcomm_direct_priority 100 \
@@ -78,8 +80,8 @@ COMMON_ARGS="--mca rmaps_rank_file_physical true \
     -x UCX_RNDV_THRESH=512K \
     -x UCX_UD_VERBS_TX_QUEUE_LEN=1024 \
     -x UCX_UD_VERBS_RX_QUEUE_LEN=32768 \
-    -x UCX_UD_VERBS_TIMEOUT=2400s \
-    -x UCX_RC_TIMEOUT=2400s \
+    -x UCX_UD_VERBS_TIMEOUT=600s \
+    -x UCX_RC_TIMEOUT=600s \
     -x UCX_RC_RETRY_COUNT=6 \
     -x OMP_NUM_THREADS -x OMP_PROC_BIND -x OMP_PLACES \
     -x OMP_MAX_ACTIVE_LEVELS -x OMP_DYNAMIC -x OMP_SCHEDULE \

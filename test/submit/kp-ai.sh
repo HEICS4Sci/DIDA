@@ -52,4 +52,4 @@ if [[ "${RANK_NUMA:-}" == "0" ]]; then
 fi
 
 "$@"
-exit $?
+# exit $?

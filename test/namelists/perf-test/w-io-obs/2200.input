@@ -54,7 +54,7 @@
     da_root = 0
     da_nc_enabled = .true.
     da_nc_force_fp32 = .true.
-    da_output_enabled = .true.
+    da_output_enabled = .false.
     da_run_enabled = .true.
     init_enabled = .true.
     GPTLpr_enabled = .true.
@@ -67,7 +67,7 @@
     vert_coord_scheme = 'hybrid'
     decouple_enabled = .false.
     da_skip_obs_num_comm = .true.
-    da_obs_comm_ngroup = 1
+    da_obs_comm_ngroup = 4
     da_write_obs = .true.
     da_write_obs_duplication = 8
     fengwu_duplication = 16
