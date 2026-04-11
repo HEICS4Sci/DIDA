@@ -11,6 +11,7 @@ program dida
   use nn_coupler
   use string
   use dida_timing_mod
+  use letkf_workspace_mod
 
   implicit none
 
@@ -156,6 +157,8 @@ program dida
   if (atm_gcolor(cinfo%globalrank) .eq. DA_Color) then
     call dida_timing_init(atm_groupmember%atm_subrank, "DA")
     call GPTLstart("da")
+
+    ! call letkf_core_workspace_init(16, atm_groupmember%atm_subcomm)
 
     call begin_log_and_timing(TID_INIT_DA_PARALLEL)
     call GPTLstart("init_da_parallel")

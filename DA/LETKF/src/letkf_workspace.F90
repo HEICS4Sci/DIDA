@@ -55,6 +55,7 @@ contains
     integer, intent(in) :: nanals
     integer, intent(in) :: comm_in
     integer :: lwork, liwork
+    integer :: ierr
     character(len=512) :: msg
 
     ! ── 平台专用局部变量 ──
@@ -263,6 +264,8 @@ contains
     letkf_workspace_inited = .true.
 
     ! call letkf_workspace_syevd_bench_tmp(letkf_bench_comm)
+    ! call MPI_Barrier(letkf_bench_comm, ierr)
+    ! call MPI_Abort(letkf_bench_comm, -1, ierr)
   end subroutine letkf_core_workspace_init
 
 #ifdef DIDA_KP
@@ -333,7 +336,7 @@ contains
     integer(4) :: iwkopt(1)
     real(4), allocatable :: tmpA_q(:, :), dume_q(:)
     real(4) :: qwk(1)
-    real(8) :: t0, local_avg
+    real(8) :: t0, t1, local_avg, syevd_elapsed_sum
     integer(c_int) :: rc_local, info_local, check_local, rc_ortho, rc_decomp
     real(c_float) :: ortho_metric, decomp_metric
     character(len=32) :: use_hbm
@@ -475,16 +478,19 @@ contains
     call MPI_Barrier(comm_bench, ierrq)
     write (msg, '(A,I0)') '[letkf_workspace][tmp] step: timed rounds begin, rounds=', n_round
     call log_notice_root(trim(msg))
-    t0 = MPI_Wtime()
+    syevd_elapsed_sum = 0.d0
     do i = 1, n_round
       write (msg, '(A,I0,A,I0)') '[letkf_workspace][tmp] timed iter begin ', i, '/', n_round
       call log_notice_root(trim(msg))
       call slacpy('A', n_bench, n_bench, a_cpy, n_bench, a, n_bench)
+      t0 = MPI_Wtime()
       call ssyevd('V', 'L', n_bench, a, n_bench, eval, work, lwork, iwork, liwork, info)
+      t1 = MPI_Wtime()
+      syevd_elapsed_sum = syevd_elapsed_sum + (t1 - t0)
       write (msg, '(A,I0,A,I0,A,I0)') '[letkf_workspace][tmp] timed iter done ', i, '/', n_round, ' info=', info
       call log_notice_root(trim(msg))
     end do
-    local_avg = (MPI_Wtime() - t0)/real(n_round, 8)
+    local_avg = syevd_elapsed_sum/real(n_round, 8)
     write (msg, '(A,F0.6)') '[letkf_workspace][tmp] step: timed rounds done, local_avg(s)=', local_avg
     call log_notice_root(trim(msg))
 

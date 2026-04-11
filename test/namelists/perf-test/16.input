@@ -43,11 +43,11 @@
     fengwu_std_file          = "/home/share/zhouyongxiao/share/exptest/fengwu-lite/configs/fengwu_std.npy"
     atm_group = 0
     atm_group_num = 0
-    atm_stride = 1024
+    atm_stride = 128
     atm_root = 0
-    da_group = 1024
+    da_group = 128
     da_group_num = 1
-    da_stride = 1024
+    da_stride = 128
     da_px = 0 ! 经度
     da_py = 0 ! 纬度
     da_proc_partition = 'lon_contiguous' ! lat_contiguous

@@ -4,6 +4,7 @@
 **/*.exe
 build
 .vscode
+tmp
 anal/vv/output/
 anal/vv/log.err
 anal/vv/log.out
