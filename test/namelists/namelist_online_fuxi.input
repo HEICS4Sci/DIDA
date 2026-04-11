@@ -37,7 +37,7 @@
     ai_share_process          = .false.
     ai_model_name             = "Fuxi" ! 支持 "Fuxi" or "Fengwu"
     ai_num_lev                = 70 ! Fuxi 70 ;  Fengwu 69
-    cfengwu_enabled           = .false.
+    cinference_enabled           = .false.
     fengwu_config_file       = "/online1/thdida_group/share/exptest/fengwu-lite/configs/model_128x256.yaml"
     fengwu_checkpoint_path   = "/online1/thdida_group/share/exptest/fengwu-lite/configs/weights_128x256.bin"
     fengwu_mean_file         = "/online1/thdida_group/share/exptest/fengwu-lite/configs/fengwu_mean_128x256.npy"

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 仅接收一个参数：复制份数 N（生成 .1 .. .N，与 fengwu_duplication 分段后缀一致）。
+# 仅接收一个参数：复制份数 N（生成 .1 .. .N，与 cfengwu_data_duplication 分段后缀一致）。
 # 在 ${SCRIPT_DIR}/exptest/fengwu-lite/configs 下校验 25km + 100km 所需文件；复制真实文件后，
 # 25km 的 weights_128x256_22.bin.N 为指向 weights_1440x721.bin.N 的软链接（与无后缀时一致）。
 
@@ -73,8 +73,8 @@ if [[ ${#missing[@]} -gt 0 ]]; then
   exit 1
 fi
 
-echo "fengwu_duplication: CFG=${CFG}"
-echo "fengwu_duplication: 8 data files + ${W25_LINK_NAME} -> ${W25_REAL_NAME} OK"
+echo "cfengwu_data_duplication: CFG=${CFG}"
+echo "cfengwu_data_duplication: 8 data files + ${W25_LINK_NAME} -> ${W25_REAL_NAME} OK"
 
 mkdir -p "${CFG}"
 
@@ -103,9 +103,9 @@ for ((i = 1; i <= N; i++)); do
 done
 
 if [[ "${all_backups_complete}" == true ]]; then
-  echo "fengwu_duplication: .1..${N} 备份已齐全，跳过复制，仅做 checksum 校验"
+  echo "cfengwu_data_duplication: .1..${N} 备份已齐全，跳过复制，仅做 checksum 校验"
 else
-  echo "fengwu_duplication: creating suffixed copies .1 .. .${N} (已有分段则跳过该段)"
+  echo "cfengwu_data_duplication: creating suffixed copies .1 .. .${N} (已有分段则跳过该段)"
   for ((i = 1; i <= N; i++)); do
     if backup_segment_complete "${i}"; then
       echo "  skip .${i}: backup already exists, not copying"
@@ -123,7 +123,7 @@ else
   done
 fi
 
-echo "fengwu_duplication: verifying md5sum (source == each backup)..."
+echo "cfengwu_data_duplication: verifying md5sum (source == each backup)..."
 verify_fail=0
 for ((i = 1; i <= N; i++)); do
   for base in "${REQUIRED_FILES[@]}"; do

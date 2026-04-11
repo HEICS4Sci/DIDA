@@ -18,8 +18,15 @@ export PNETCDF_ROOT=/work_ssd/software/soft/lib/pnetcdf/1.11.2-hpckit25.1.0.SPC0
 # FengWu (DA/NN) 依赖：NUMA + oneDNN + CBLAS + KSVML
 # 与 fengwu_inference-C2/scripts/env_C2_gcc.sh 一致
 export NUMA_ROOT="/home/share/zhouyongxiao/share/fengwu-lib/gcc"
-export DNNL_ROOT=$NUMA_ROOT
-export DNNL_LIB_DIR="."
+
+# Fuxi
+module load gcc/kudnn25.2.1/kudnn
+# 新 oneDNN（先用于验证 fengwu/fuxi 兼容性）
+export DNNL_ROOT="/home/share/zhouyongxiao/share/fuxi-lib/onednn"
+export DNNL_LIB_DIR="lib64"
+# 旧 oneDNN（暂时保留）
+# export DNNL_ROOT="$NUMA_ROOT"
+# export DNNL_LIB_DIR="."
 
 # KML: SME kblas + SVE512 ksvml（HPCKit setvars.sh 默认给 neon，这里显式覆盖）
 export KML_ROOT="/work_ssd/software/HPCKit/25.2.1/kml/gcc/lib"
@@ -27,7 +34,7 @@ export CBLAS_LIBRARY="${KML_ROOT}/sme/kblas/multi/libkblas.so"
 export KSVML_ROOT="${KML_ROOT}/sve512"
 
 # 将 sme/sve 路径插到 LD_LIBRARY_PATH 最前面，运行时优先于 neon
-export LD_LIBRARY_PATH="${NUMA_ROOT}:${KSVML_ROOT}:$(dirname "${CBLAS_LIBRARY}"):${LD_LIBRARY_PATH}"
+export LD_LIBRARY_PATH="${DNNL_ROOT}/${DNNL_LIB_DIR}:${NUMA_ROOT}:${KSVML_ROOT}:$(dirname "${CBLAS_LIBRARY}"):${LD_LIBRARY_PATH}"
 
 # Bisheng (disabled)
 # module load bisheng/compiler5.0.0.2/bishengmodule bisheng/hmpi25.2.1/release bisheng/kml25.2.1/kml

@@ -1,16 +1,21 @@
 #include "fuxi_api.h"
-#include <numa.h>
+#include <cstring>
+#include <exception>
+#include <iostream>
+#include <memory>
+
+namespace {
+std::unique_ptr<FuxiInitBundle> g_bundle;
+}
 
 FuxiInitBundle fuxi_init(std::string data_path, std::string precision) {
-    int cpu = sched_getcpu();
-    int node = numa_node_of_cpu(cpu);
-    std::string model_path = data_path + "/" + std::to_string(node) + "/model";
-    data_path = data_path + "/" + std::to_string(node) + "/data";
-    std::string mean_path = data_path + "/fp32_mean.bin";
-    std::string std_path = data_path + "/fp32_std.bin";
-    std::string channel_mask_path = data_path + "/fp32_channel_mask.bin";
-    std::string const_path = data_path + "/" + precision + "_const.bin";
-    std::string forcing_path = data_path + "/" + precision + "_forcing.bin";
+    std::string model_path = data_path + "/model";
+    std::string runtime_data_path = data_path + "/data";
+    std::string mean_path = runtime_data_path + "/fp32_mean.bin";
+    std::string std_path = runtime_data_path + "/fp32_std.bin";
+    std::string channel_mask_path = runtime_data_path + "/fp32_channel_mask.bin";
+    std::string const_path = runtime_data_path + "/" + precision + "_const.bin";
+    std::string forcing_path = runtime_data_path + "/" + precision + "_forcing.bin";
     Config config(model_path, mean_path, std_path, channel_mask_path, const_path, forcing_path, precision);
     // std::cout << "Data path: " << config.get_data_path() << std::endl;
     std::cout << "Checkpoint path: " << config.get_ckpt_path() << std::endl;
@@ -151,7 +156,7 @@ FuxiInitBundle fuxi_init(std::string data_path, std::string precision) {
 
     memory_manager->malloc();
 
-    return {model, forcing, stream, eng, config, dt};
+    return {model, forcing, stream, eng, config, dt, data_controller, memory_manager, decoder, mean, std, channel_mask, const_mem};
 }
 
 void fuxi_run(FuxiInitBundle &bundle, std::string forecast_time, int iternum, void *received_input, void *sending_output) {
@@ -216,4 +221,70 @@ void fuxi_run(FuxiInitBundle &bundle, std::string forecast_time, int iternum, vo
     // reorder(output_gen, sending_output_view).execute(stream, output_gen, sending_output_view);
     // stream.wait();
     read_from_dnnl_memory(sending_output, output_gen);
+}
+
+extern "C" int32_t fuxi_init_c(const char *data_path, const char *precision) {
+    if (data_path == nullptr || precision == nullptr) {
+        return -1;
+    }
+    try {
+        g_bundle = std::make_unique<FuxiInitBundle>(fuxi_init(std::string(data_path), std::string(precision)));
+    } catch (const std::exception &e) {
+        std::cerr << "[fuxi_api] fuxi_init_c failed: " << e.what() << std::endl;
+        g_bundle.reset();
+        return -2;
+    } catch (...) {
+        std::cerr << "[fuxi_api] fuxi_init_c failed: unknown exception" << std::endl;
+        g_bundle.reset();
+        return -3;
+    }
+    return 0;
+}
+
+extern "C" int32_t fuxi_get_model_info_c(int32_t *in_channels, int32_t *out_channels, int32_t *height, int32_t *width) {
+    if (!g_bundle) {
+        return -1;
+    }
+    if (in_channels) *in_channels = static_cast<int32_t>(DIDA_CHANNEL.size());
+    if (out_channels) *out_channels = static_cast<int32_t>(DIDA_CHANNEL.size());
+    if (height) *height = static_cast<int32_t>(g_bundle->config.get_image_size()[0]);
+    if (width) *width = static_cast<int32_t>(g_bundle->config.get_image_size()[1]);
+    return 0;
+}
+
+extern "C" int32_t fuxi_run_c(const char *forecast_time, int32_t iternum, void *received_input, void *sending_output) {
+    if (!g_bundle || received_input == nullptr || sending_output == nullptr) {
+        return -1;
+    }
+    std::string forecast = "20240912T00";
+    if (forecast_time != nullptr && std::strlen(forecast_time) > 0) {
+        forecast = forecast_time;
+    }
+    try {
+        fuxi_run(*g_bundle, forecast, static_cast<int>(iternum), received_input, sending_output);
+    } catch (const std::exception &e) {
+        std::cerr << "[fuxi_api] fuxi_run_c failed: " << e.what() << std::endl;
+        return -2;
+    } catch (...) {
+        std::cerr << "[fuxi_api] fuxi_run_c failed: unknown exception" << std::endl;
+        return -3;
+    }
+    return 0;
+}
+
+extern "C" void fuxi_finalize_c(void) {
+    if (!g_bundle) {
+        return;
+    }
+    delete g_bundle->model;
+    delete g_bundle->forcing;
+    delete g_bundle->decoder;
+    delete g_bundle->mean;
+    delete g_bundle->std;
+    delete g_bundle->channel_mask;
+    delete g_bundle->const_mem;
+    delete g_bundle->memory_manager;
+    delete g_bundle->data_controller;
+    delete g_bundle->eng;
+    g_bundle.reset();
 }

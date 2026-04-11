@@ -3229,7 +3229,7 @@
     "file": "/home/thdida_group/zhouyx/data/DIDA/DA/NN/src/module_nn_coupler.F90",
     "line": 210,
     "conds": [],
-    "code": "call log_notice(\"fengwu_duplication=\"//to_str(ncopy_eff)//\" nn_comm_rk=\"//to_str(nn_comm_rk)// &"
+    "code": "call log_notice(\"cfengwu_data_duplication=\"//to_str(ncopy_eff)//\" nn_comm_rk=\"//to_str(nn_comm_rk)// &"
   },
   {
     "src": "subroutine:nn_init",
@@ -3237,7 +3237,7 @@
     "file": "/home/thdida_group/zhouyx/data/DIDA/DA/NN/src/module_nn_coupler.F90",
     "line": 212,
     "conds": [],
-    "code": "call log_notice_root(\"fengwu_duplication=\"//to_str(ncopy_eff)//\" nn_comm_sz=\"//to_str(nn_comm_sz)// &"
+    "code": "call log_notice_root(\"cfengwu_data_duplication=\"//to_str(ncopy_eff)//\" nn_comm_sz=\"//to_str(nn_comm_sz)// &"
   },
   {
     "src": "subroutine:nn_init",

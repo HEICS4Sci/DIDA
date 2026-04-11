@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """仅补全 module_coupler_config.F90 中下列 namelist 项（若缺失则追加，使用模块默认值）：
   da_px, da_py, da_proc_partition（约 121–126 行）
-  fengwu_duplication（约 108 行）
+  cfengwu_data_duplication（约 108 行）
   decouple_enabled（约 138 行）
   da_skip_obs_num_comm, da_obs_comm_ngroup（约 142–144 行）
 """
@@ -16,7 +16,7 @@ NAMELIST_ORDER = [
     "da_px",
     "da_py",
     "da_proc_partition",
-    "fengwu_duplication",
+    "cfengwu_data_duplication",
     "decouple_enabled",
     "da_skip_obs_num_comm",
     "da_obs_comm_ngroup",
@@ -26,7 +26,7 @@ DEFAULTS: dict[str, str] = {
     "da_px": "0",
     "da_py": "0",
     "da_proc_partition": "'lon_contiguous'",
-    "fengwu_duplication": "1",
+    "cfengwu_data_duplication": "1",
     "decouple_enabled": ".false.",
     "da_skip_obs_num_comm": ".true.",
     "da_obs_comm_ngroup": "1",

@@ -40,7 +40,7 @@
     ai_share_process          = .false.
     ai_model_name             = "Fengwu" ! 支持 "Fuxi" or "Fengwu"
     ai_num_lev                = 69 ! Fuxi 70 ;  Fengwu 69
-    cfengwu_enabled            = .false.
+    cinference_enabled            = .false.
     fengwu_config_file       = "xxx"
     fengwu_checkpoint_path   = "xxx"
     fengwu_mean_file         = "xxx"

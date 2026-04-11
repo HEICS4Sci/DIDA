@@ -39,7 +39,8 @@ if [[ "$RANK_NUMA" == "0" ]]; then
   # run_timed_step "AI set_cpu_frequency" ./root_proxy set_cpu_frequency.sh 0-607 1.55GHz quite
   # run_timed_step "AI drop_cache" ./root_proxy drop_cache.sh
   # run_timed_step "AI refresh_mem_used" ./root_proxy refresh_mem_used.sh
-  run_timed_step "AI hugepage set" ./root_proxy hugepage.sh 0 0 0 0 0 2048 0 0 quiet
+  # run_timed_step "AI hugepage set" ./root_proxy hugepage.sh 0 0 0 0 0 2048 0 0 quiet
+  run_timed_step "AI hugepage set" ./root_proxy hugepage.sh 0 0 0 0 0 0 0 0 quiet
   : > "$STEP1_MARKER"
 else
   while [[ ! -f "$STEP1_MARKER" ]]; do sleep 0.1; done

@@ -2,17 +2,17 @@
     case_name = 'fengwu_test'
     redis_address = '172.16.149.1:6401,172.16.149.1:6402'
     atm_mpas_sceneid = 'e1801'
-    init_root_path = '/home/share/zhouyongxiao/weihao/data/qh0912/'
+    init_root_path = '/home/share/zhouyongxiao/share/fuxi-old-init/test_data/'
     online_perlin_enabled = .true.
     init_from_nn = .true.   ! 若为 .false.，则 LETKF 进程数须大于等于 NN 进程数
-    obs_root_path = '/home/share/zhouyongxiao/weihao/data/bin/'
-    forcing_path  = '/online1/thdida_group/share/fuxi_bell/test_data/forcing/d2m/'  ! Fuxi 需要海温强迫，不参与同化
+    obs_root_path = '/home/share/zhouyongxiao/share/fuxi-old-init/test_data/'
+    forcing_path  = '/home/share/zhouyongxiao/share/fuxi-old-init/test_data/'  ! Fuxi 需要海温强迫，不参与同化
     checkpoint_path = '/online1/thdida_group/share/dida26_checkpoint'
     checkpoint_enabled = .false.
     checkpoint_freq = 2
     double_checkpoint = 0
-    num_lon = 1440
-    num_lat = 721
+    num_lon = 3600
+    num_lat = 1801
     num_lev = 13
     atm_mpas2atm_time = '1 days'
     atm_phase_diff = 1800
@@ -24,37 +24,38 @@
     atm_ensemble_group = 0
     da_ensemble = 1
     svr_ensemble = 16
-    da_var_name = 'phi:q:u:v:pt'
-    dnn_var_name = '10u:10v:T2m:msl:phi:q:u:v:pt'
-    dnn_var_lev = 1, 1, 1, 1, 13, 13, 13, 13, 13
-    is_da_var = 0, 0, 0, 0, 1, 1, 1, 1, 1
+    da_var_name = 'phi:q:u:v:pt'    
+    ! Fuxi with d2m
+    dnn_var_name = '10u:10v:T2m:msl:d2m:phi:q:u:v:pt' ! Fuxi 增加d2m 地表变量
+    dnn_var_lev = 1, 1, 1, 1, 1, 13, 13, 13, 13, 13
+    is_da_var = 0, 0, 0, 0, 0, 1, 1, 1, 1, 1
     lev_phs = 5000, 10000, 15000, 20000, 25000, 30000, 40000, 50000, 60000,
               70000, 85000, 92500, 100000
     da_asynchronous = 0
     da_mode = 0
     ai_use_python             = .false.
     ai_share_process          = .false.
-    ai_model_name             = "Fengwu" ! 支持 "Fuxi" or "Fengwu"
-    ai_num_lev                = 69 ! Fuxi 70 ;  Fengwu 69
-    cfengwu_enabled            = .true.
-    fengwu_config_file       = "/home/share/zhouyongxiao/share/exptest/fengwu-lite/configs/model_1440x721.yaml"
-    fengwu_checkpoint_path   = "/home/share/zhouyongxiao/share/exptest/fengwu-lite/configs/weights_128x256_22.bin"
-    fengwu_mean_file         = "/home/share/zhouyongxiao/share/exptest/fengwu-lite/configs/fengwu_mean.npy"
-    fengwu_std_file          = "/home/share/zhouyongxiao/share/exptest/fengwu-lite/configs/fengwu_std.npy"
+    ai_model_name             = "Fuxi" ! 支持 "Fuxi" or "Fengwu"
+    ai_num_lev                = 70 ! Fuxi 70 ;  Fengwu 69
+    cinference_enabled            = .true.
+    cfengwu_data_path          = "/home/share/zhouyongxiao/share/fengwu-c/25km"
+    cfengwu_data_duplication        = 16
+    cfuxi_data_path           = "/home/share/zhouyongxiao/share/fuxi-c/data"
+    cfuxi_data_duplication          = 16
     atm_group = 0
     atm_group_num = 0
-    atm_stride = 128
+    atm_stride = 512
     atm_root = 0
-    da_group = 128
+    da_group = 512
     da_group_num = 1
-    da_stride = 128
+    da_stride = 512
     da_px = 0 ! 经度
     da_py = 0 ! 纬度
     da_proc_partition = 'lon_contiguous' ! lat_contiguous
     da_root = 0
     da_nc_enabled = .true.
     da_nc_force_fp32 = .true.
-    da_output_enabled = .false.
+    da_output_enabled = .true.
     da_run_enabled = .true.
     init_enabled = .true.
     GPTLpr_enabled = .true.
@@ -70,7 +71,6 @@
     da_obs_comm_ngroup = 1
     da_write_obs = .false.
     da_write_obs_duplication = 4
-    fengwu_duplication = 16
 /
 
 &namelist_atm

@@ -41,6 +41,7 @@ module nn_coupler
   use flogger
   use mpi
   use fengwu_fortran
+  use fuxi_fortran
   use dida_timing_mod
   implicit none
 
@@ -57,8 +58,12 @@ module nn_coupler
   integer :: n_var
   ! 2d + 3d*lev
   integer :: dnn_max
-  ! cfengwu 时用模型 in/out 通道数分配 buffer（out 可为 138，与 Python opt[:,:69] 一致只发前 dnn_max）；否则与 dnn_max 一致
-  integer :: nn_fengwu_in_ch, nn_fengwu_out_ch
+  ! C 推理时用模型 in/out 通道数分配 buffer（发送给 DA 时只取前 dnn_max 通道）
+  integer :: nn_model_in_ch, nn_model_out_ch
+  integer, parameter :: NN_MODEL_NONE = 0
+  integer, parameter :: NN_MODEL_FENGWU = 1
+  integer, parameter :: NN_MODEL_FUXI = 2
+  integer :: nn_model_kind = NN_MODEL_NONE
 
   integer :: nn_ierr
 
@@ -186,53 +191,61 @@ contains
 
     call GPTLstart("nn_model_init")
     call begin_log_and_timing(TID_NN_MODEL_INIT)
-    ! cfengwu 时先 init 并取模型通道数，再按模型 in/out 分配 buffer（out 可为 138）；否则用 dnn_max
-    if (cfengwu_enabled) then
-      block
-        integer :: ncopy_eff, iseg, iv, fw_base, fw_rem, fw_thr
-        character(512) :: fw_cfg, fw_ckpt, fw_mean, fw_std
+    ! cinference_enabled 时按 ai_model_name 初始化 C 推理模型；否则用 dnn_max 直通
+    if (cinference_enabled) then
+      select case (to_lower_str(trim(ai_model_name)))
+      case ("fengwu")
+        block
+          integer :: ncopy_eff, iseg, iv, fw_base, fw_rem, fw_thr, l
+          character(512) :: fw_dir, fw_cfg, fw_ckpt, fw_mean, fw_std
 
-        ncopy_eff = fengwu_duplication
-        if (ncopy_eff < 1) ncopy_eff = 1
+          ncopy_eff = cfengwu_data_duplication
+          if (ncopy_eff < 1) ncopy_eff = 1
+          if (nn_comm_sz > 0 .and. ncopy_eff > nn_comm_sz) ncopy_eff = nn_comm_sz
 
-        if (ncopy_eff > 1) then
-          fw_base = nn_comm_sz / ncopy_eff
-          fw_rem = mod(nn_comm_sz, ncopy_eff)
-          fw_thr = fw_rem * (fw_base + 1)
-          if (nn_comm_rk < fw_thr) then
-            iseg = nn_comm_rk / (fw_base + 1) + 1
+          if (ncopy_eff > 1) then
+            fw_base = nn_comm_sz / ncopy_eff
+            fw_rem = mod(nn_comm_sz, ncopy_eff)
+            fw_thr = fw_rem * (fw_base + 1)
+            if (nn_comm_rk < fw_thr) then
+              iseg = nn_comm_rk / (fw_base + 1)
+            else
+              iseg = fw_rem + (nn_comm_rk - fw_thr) / fw_base
+            end if
+            call log_notice("cfengwu_data_duplication="//to_str(ncopy_eff)//" nn_comm_rk="//to_str(nn_comm_rk)// &
+              " -> segment "//to_str(iseg))
+            call log_notice_root("cfengwu_data_duplication="//to_str(ncopy_eff)//" nn_comm_sz="//to_str(nn_comm_sz)// &
+              ": listing all Fengwu data dirs (segments 0.."//to_str(ncopy_eff - 1)//")")
+            do iv = 0, ncopy_eff - 1
+              call log_notice_root("fengwu["//to_str(iv)//"] data_dir: "//trim(cfengwu_data_path)//'/'//to_str(iv))
+            end do
           else
-            iseg = fw_rem + (nn_comm_rk - fw_thr) / fw_base + 1
+            iseg = 0
           end if
-          fw_cfg = trim(fengwu_config_file)//'.'//to_str(iseg)
-          fw_ckpt = trim(fengwu_checkpoint_path)//'.'//to_str(iseg)
-          fw_mean = trim(fengwu_mean_file)//'.'//to_str(iseg)
-          fw_std = trim(fengwu_std_file)//'.'//to_str(iseg)
-          call log_notice("fengwu_duplication="//to_str(ncopy_eff)//" nn_comm_rk="//to_str(nn_comm_rk)// &
-            " -> segment "//to_str(iseg))
-          call log_notice_root("fengwu_duplication="//to_str(ncopy_eff)//" nn_comm_sz="//to_str(nn_comm_sz)// &
-            ": listing all suffixed FengWu paths (segments 1.."//to_str(ncopy_eff)//")")
-          do iv = 1, ncopy_eff
-            call log_notice_root("fengwu["//to_str(iv)//"] config_file: "//trim(fengwu_config_file)//'.'//to_str(iv))
-            call log_notice_root("fengwu["//to_str(iv)//"] checkpoint: "//trim(fengwu_checkpoint_path)//'.'//to_str(iv))
-            call log_notice_root("fengwu["//to_str(iv)//"] mean_file: "//trim(fengwu_mean_file)//'.'//to_str(iv))
-            call log_notice_root("fengwu["//to_str(iv)//"] std_file: "//trim(fengwu_std_file)//'.'//to_str(iv))
-          end do
-        else
-          fw_cfg = fengwu_config_file
-          fw_ckpt = fengwu_checkpoint_path
-          fw_mean = fengwu_mean_file
-          fw_std = fengwu_std_file
-        end if
 
-        call log_notice_root("BEGIN: fengwu_init")
-        nn_ierr = fengwu_init_opt(trim(fw_cfg), trim(fw_ckpt), trim(fw_mean), trim(fw_std))
-      end block
-      if (nn_ierr /= fengwu_ok) then
-        call log_error_root("fengwu_init failed with code "//to_str(nn_ierr))
-        nn_fengwu_in_ch = dnn_max
-        nn_fengwu_out_ch = dnn_max
-      else
+          fw_dir = trim(cfengwu_data_path)
+          if (len_trim(fw_dir) == 0) then
+            call log_error_root("cfengwu_data_path is empty")
+            call MPI_Abort(MPI_COMM_WORLD, 1, nn_ierr)
+          end if
+          l = len_trim(fw_dir)
+          do while (l > 1 .and. fw_dir(l:l) == '/')
+            l = l - 1
+          end do
+          fw_dir = fw_dir(:l)
+          if (ncopy_eff > 1) fw_dir = trim(fw_dir)//'/'//to_str(iseg)
+          fw_cfg = trim(fw_dir)//'/model.yaml'
+          fw_ckpt = trim(fw_dir)//'/weights.bin'
+          fw_mean = trim(fw_dir)//'/mean.npy'
+          fw_std = trim(fw_dir)//'/std.npy'
+
+          call log_notice_root("BEGIN: fengwu_init")
+          nn_ierr = fengwu_init_opt(trim(fw_cfg), trim(fw_ckpt), trim(fw_mean), trim(fw_std))
+        end block
+        if (nn_ierr /= fengwu_ok) then
+          call log_error_root("fengwu_init failed with code "//to_str(nn_ierr))
+          call MPI_Abort(MPI_COMM_WORLD, 1, nn_ierr)
+        end if
         call log_notice_root("fengwu_init OK")
         block
           integer(c_int) :: fw_in_ch, fw_out_ch, fw_height, fw_width
@@ -241,32 +254,113 @@ contains
             call log_error_root("fengwu_get_model_info failed")
             call MPI_Abort(MPI_COMM_WORLD, 1, nn_ierr)
           end if
-          nn_fengwu_in_ch = int(fw_in_ch)
-          nn_fengwu_out_ch = int(fw_out_ch)
-          if (nn_fengwu_in_ch /= dnn_max) then
-            call log_error_root("nn_fengwu_in_ch must equal dnn_max (DA state channels), got nn_fengwu_in_ch="// &
-              to_str(nn_fengwu_in_ch)//" dnn_max="//to_str(dnn_max)//". Check namelist dnn_var_lev sum.")
+          nn_model_in_ch = int(fw_in_ch)
+          nn_model_out_ch = int(fw_out_ch)
+          if (nn_model_in_ch /= dnn_max) then
+            call log_error_root("fengwu in_ch must equal dnn_max, got in_ch="//to_str(nn_model_in_ch)// &
+              " dnn_max="//to_str(dnn_max))
             call MPI_Abort(MPI_COMM_WORLD, 1, nn_ierr)
           end if
           if (int(fw_height) /= local_nlat .or. int(fw_width) /= local_nlon) then
             call log_error_root("fengwu model spatial mismatch: model (h,w)=("// &
               to_str(int(fw_height))//","//to_str(int(fw_width))//") vs coupler (lat,lon)=("// &
-              to_str(local_nlat)//","//to_str(local_nlon)//"). Ensure num_lon/num_lat match model.")
+              to_str(local_nlat)//","//to_str(local_nlon)//")")
             call MPI_Abort(MPI_COMM_WORLD, 1, nn_ierr)
           end if
-          call log_notice_root("fengwu model channels: in="//to_str(nn_fengwu_in_ch)//" out="//to_str(nn_fengwu_out_ch))
         end block
-      end if
+        nn_model_kind = NN_MODEL_FENGWU
+        call log_notice_root("nn model selected: Fengwu, in="//to_str(nn_model_in_ch)//" out="//to_str(nn_model_out_ch))
+
+      case ("fuxi")
+        block
+          integer :: ncopy_eff, iseg, fx_base, fx_rem, fx_thr, l
+          character(512) :: fx_root
+
+          ncopy_eff = cfuxi_data_duplication
+          if (ncopy_eff < 1) ncopy_eff = 1
+          if (nn_comm_sz > 0 .and. ncopy_eff > nn_comm_sz) ncopy_eff = nn_comm_sz
+
+          if (ncopy_eff > 1) then
+            fx_base = nn_comm_sz / ncopy_eff
+            fx_rem = mod(nn_comm_sz, ncopy_eff)
+            fx_thr = fx_rem * (fx_base + 1)
+            if (nn_comm_rk < fx_thr) then
+              iseg = nn_comm_rk / (fx_base + 1)
+            else
+              iseg = fx_rem + (nn_comm_rk - fx_thr) / fx_base
+            end if
+            call log_notice("cfuxi_data_duplication="//to_str(ncopy_eff)//" nn_comm_rk="//to_str(nn_comm_rk)// &
+              " -> segment "//to_str(iseg))
+          else
+            iseg = 0
+          end if
+
+          fx_root = trim(cfuxi_data_path)
+          if (len_trim(fx_root) == 0) then
+            call log_error_root("cfuxi_data_path is empty")
+            call MPI_Abort(MPI_COMM_WORLD, 1, nn_ierr)
+          end if
+          l = len_trim(fx_root)
+          do while (l > 1 .and. fx_root(l:l) == '/')
+            l = l - 1
+          end do
+          if (l >= 5) then
+            if (fx_root(l-4:l) == '/data') l = l - 5
+          end if
+          if (l <= 0) then
+            call log_error_root("cfuxi_data_path is invalid after trimming /data suffix: "//trim(cfuxi_data_path))
+            call MPI_Abort(MPI_COMM_WORLD, 1, nn_ierr)
+          end if
+          fx_root = fx_root(:l)
+          if (ncopy_eff > 1) fx_root = trim(fx_root)//'/'//to_str(iseg)
+
+          call log_notice_root("BEGIN: fuxi_init")
+          nn_ierr = fuxi_init_opt(trim(fx_root), "fp32")
+        end block
+        if (nn_ierr /= fuxi_ok) then
+          call log_error_root("fuxi_init failed with code "//to_str(nn_ierr)// &
+            ", data_path="//trim(cfuxi_data_path))
+          call MPI_Abort(MPI_COMM_WORLD, 1, nn_ierr)
+        end if
+        block
+          integer(c_int) :: fx_in_ch, fx_out_ch, fx_height, fx_width
+          nn_ierr = fuxi_get_model_info_c(fx_in_ch, fx_out_ch, fx_height, fx_width)
+          if (nn_ierr /= fuxi_ok) then
+            call log_error_root("fuxi_get_model_info failed")
+            call MPI_Abort(MPI_COMM_WORLD, 1, nn_ierr)
+          end if
+          nn_model_in_ch = int(fx_in_ch)
+          nn_model_out_ch = int(fx_out_ch)
+          if (nn_model_in_ch /= dnn_max) then
+            call log_error_root("fuxi in_ch must equal dnn_max, got in_ch="//to_str(nn_model_in_ch)// &
+              " dnn_max="//to_str(dnn_max))
+            call MPI_Abort(MPI_COMM_WORLD, 1, nn_ierr)
+          end if
+          if (int(fx_height) /= local_nlat .or. int(fx_width) /= local_nlon) then
+            call log_error_root("fuxi model spatial mismatch: model (h,w)=("// &
+              to_str(int(fx_height))//","//to_str(int(fx_width))//") vs coupler (lat,lon)=("// &
+              to_str(local_nlat)//","//to_str(local_nlon)//")")
+            call MPI_Abort(MPI_COMM_WORLD, 1, nn_ierr)
+          end if
+        end block
+        nn_model_kind = NN_MODEL_FUXI
+        call log_notice_root("nn model selected: Fuxi, in="//to_str(nn_model_in_ch)//" out="//to_str(nn_model_out_ch))
+
+      case default
+        call log_error_root("Unsupported ai_model_name="//trim(ai_model_name)//", expected Fuxi or Fengwu")
+        call MPI_Abort(MPI_COMM_WORLD, 1, nn_ierr)
+      end select
     else
-      nn_fengwu_in_ch = dnn_max
-      nn_fengwu_out_ch = dnn_max
+      nn_model_kind = NN_MODEL_NONE
+      nn_model_in_ch = dnn_max
+      nn_model_out_ch = dnn_max
     end if
 
-    allocate(data_in(local_nlon, local_nlat, nn_fengwu_in_ch, local_nmem))
-    allocate(data_out(local_nlon, local_nlat, nn_fengwu_out_ch, local_nmem))
+    allocate(data_in(local_nlon, local_nlat, nn_model_in_ch, local_nmem))
+    allocate(data_out(local_nlon, local_nlat, nn_model_out_ch, local_nmem))
     if (yb_size == 8) then
-      allocate(data_in_slice_fp32(local_nlon, local_nlat, nn_fengwu_in_ch))
-      allocate(data_out_slice_fp32(local_nlon, local_nlat, nn_fengwu_out_ch))
+      allocate(data_in_slice_fp32(local_nlon, local_nlat, nn_model_in_ch))
+      allocate(data_out_slice_fp32(local_nlon, local_nlat, nn_model_out_ch))
     end if
     call end_log_and_timing(TID_NN_MODEL_INIT)
     call GPTLstop("nn_model_init")
@@ -476,47 +570,45 @@ contains
   subroutine nn_predict()
     integer :: im
 
-    if (cfengwu_enabled) then
-      do im = 1, local_nmem
+    if (cinference_enabled) then
+      select case (nn_model_kind)
+      case (NN_MODEL_FENGWU)
+        do im = 1, local_nmem
           if (yb_size == 4) then
-            ! 与 Python 一致：送入模型前对输入做 (x - mean) / std 归一化
             nn_ierr = fengwu_apply_input_normalization(c_loc(data_in(1, 1, 1, im)), &
-                int(nn_fengwu_in_ch, c_int), int(local_nlat, c_int), int(local_nlon, c_int))
+                int(nn_model_in_ch, c_int), int(local_nlat, c_int), int(local_nlon, c_int))
             if (nn_ierr /= fengwu_ok) then
               call log_error_root("fengwu_apply_input_normalization failed member "//to_str(im)//" code "//to_str(nn_ierr))
               call MPI_Abort(MPI_COMM_WORLD, 1, nn_ierr)
             end if
             nn_ierr = fengwu_run(c_loc(data_in(1, 1, 1, im)), c_loc(data_out(1, 1, 1, im)), &
-                                1_c_int, int(nn_fengwu_in_ch, c_int), int(local_nlat, c_int), int(local_nlon, c_int))
+                                 1_c_int, int(nn_model_in_ch, c_int), int(local_nlat, c_int), int(local_nlon, c_int))
             if (nn_ierr /= fengwu_ok) then
               call log_error_root("fengwu_run failed member "//to_str(im)//" code "//to_str(nn_ierr))
               call MPI_Abort(MPI_COMM_WORLD, 1, nn_ierr)
             end if
-            ! 与 Python 一致：推理后对输出做 output*std+mean 反归一化（buffer 为 nn_fengwu_out_ch 通道）
             nn_ierr = fengwu_apply_output_denormalization(c_loc(data_out(1, 1, 1, im)), &
-                int(nn_fengwu_out_ch, c_int), int(local_nlat, c_int), int(local_nlon, c_int))
+                int(nn_model_out_ch, c_int), int(local_nlat, c_int), int(local_nlon, c_int))
             if (nn_ierr /= fengwu_ok) then
               call log_error_root("fengwu_apply_output_denormalization failed member "//to_str(im)//" code "//to_str(nn_ierr))
               call MPI_Abort(MPI_COMM_WORLD, 1, nn_ierr)
             end if
           else if (yb_size == 8) then
             data_in_slice_fp32 = real(data_in(:, :, :, im), kind=4)
-            ! 与 Python 一致：送入模型前对输入做归一化
             nn_ierr = fengwu_apply_input_normalization(c_loc(data_in_slice_fp32), &
-                int(nn_fengwu_in_ch, c_int), int(local_nlat, c_int), int(local_nlon, c_int))
+                int(nn_model_in_ch, c_int), int(local_nlat, c_int), int(local_nlon, c_int))
             if (nn_ierr /= fengwu_ok) then
               call log_error_root("fengwu_apply_input_normalization failed member "//to_str(im)//" code "//to_str(nn_ierr))
               call MPI_Abort(MPI_COMM_WORLD, 1, nn_ierr)
             end if
             nn_ierr = fengwu_run(c_loc(data_in_slice_fp32), c_loc(data_out_slice_fp32), &
-                                1_c_int, int(nn_fengwu_in_ch, c_int), int(local_nlat, c_int), int(local_nlon, c_int))
+                                 1_c_int, int(nn_model_in_ch, c_int), int(local_nlat, c_int), int(local_nlon, c_int))
             if (nn_ierr /= fengwu_ok) then
               call log_error_root("fengwu_run failed member "//to_str(im)//" code "//to_str(nn_ierr))
               call MPI_Abort(MPI_COMM_WORLD, 1, nn_ierr)
             end if
-            ! 与 Python 一致：推理后对输出做反归一化（buffer 为 nn_fengwu_out_ch 通道）
             nn_ierr = fengwu_apply_output_denormalization(c_loc(data_out_slice_fp32), &
-                int(nn_fengwu_out_ch, c_int), int(local_nlat, c_int), int(local_nlon, c_int))
+                int(nn_model_out_ch, c_int), int(local_nlat, c_int), int(local_nlon, c_int))
             if (nn_ierr /= fengwu_ok) then
               call log_error_root("fengwu_apply_output_denormalization failed member "//to_str(im)//" code "//to_str(nn_ierr))
               call MPI_Abort(MPI_COMM_WORLD, 1, nn_ierr)
@@ -527,9 +619,36 @@ contains
             call MPI_Abort(MPI_COMM_WORLD, 1, nn_ierr)
           end if
         end do
-      else
-        data_out = data_in
-      end if
+
+      case (NN_MODEL_FUXI)
+        do im = 1, local_nmem
+          if (yb_size == 4) then
+            nn_ierr = fuxi_run_opt("20240912T00", 0, c_loc(data_in(1, 1, 1, im)), c_loc(data_out(1, 1, 1, im)))
+            if (nn_ierr /= fuxi_ok) then
+              call log_error_root("fuxi_run failed member "//to_str(im)//" code "//to_str(nn_ierr))
+              call MPI_Abort(MPI_COMM_WORLD, 1, nn_ierr)
+            end if
+          else if (yb_size == 8) then
+            data_in_slice_fp32 = real(data_in(:, :, :, im), kind=4)
+            nn_ierr = fuxi_run_opt("20240912T00", 0, c_loc(data_in_slice_fp32), c_loc(data_out_slice_fp32))
+            if (nn_ierr /= fuxi_ok) then
+              call log_error_root("fuxi_run failed member "//to_str(im)//" code "//to_str(nn_ierr))
+              call MPI_Abort(MPI_COMM_WORLD, 1, nn_ierr)
+            end if
+            data_out(:, :, :, im) = real(data_out_slice_fp32, kind=8)
+          else
+            call log_error_root("unsupported yb_size="//to_str(yb_size)//", expect 4 or 8")
+            call MPI_Abort(MPI_COMM_WORLD, 1, nn_ierr)
+          end if
+        end do
+
+      case default
+        call log_error_root("cinference_enabled=true but model is not initialized")
+        call MPI_Abort(MPI_COMM_WORLD, 1, nn_ierr)
+      end select
+    else
+      data_out = data_in
+    end if
     end subroutine nn_predict
 
   subroutine nn_recv_from_letkf(gt_tag, MPI_NN_GROUP)
@@ -614,7 +733,27 @@ contains
     if (allocated(data_out)) deallocate(data_out)
     if (allocated(data_in_slice_fp32)) deallocate(data_in_slice_fp32)
     if (allocated(data_out_slice_fp32)) deallocate(data_out_slice_fp32)
-    if (cfengwu_enabled) call fengwu_finalize()
+    if (cinference_enabled) then
+      select case (nn_model_kind)
+      case (NN_MODEL_FENGWU)
+        call fengwu_finalize()
+      case (NN_MODEL_FUXI)
+        call fuxi_finalize_c()
+      end select
+    end if
   end subroutine nn_final
+
+  function to_lower_str(s) result(out)
+    character(len=*), intent(in) :: s
+    character(len=len(s)) :: out
+    integer :: i, ia
+    out = s
+    do i = 1, len(s)
+      ia = iachar(out(i:i))
+      if (ia >= iachar('A') .and. ia <= iachar('Z')) then
+        out(i:i) = achar(ia + 32)
+      end if
+    end do
+  end function to_lower_str
 
 end module nn_coupler
