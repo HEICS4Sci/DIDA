@@ -15,6 +15,7 @@ module da_output_mod
   use fiona
 #endif
   use da_vert_coord_mod
+  use mkdir_p_mod, only: mkdir_p
 
   implicit none
 
@@ -485,8 +486,8 @@ contains
                 '/rank_'//trim(pid_str)//'_'//trim(adjustl(date_char))//'.bin'
 
     if (.not. dirs_created) then
-      call execute_command_line('mkdir -p '//trim(base_dir)//'/'//trim(prefix_amb)//'/'//trim(hier_path), wait=.true.)
-      call execute_command_line('mkdir -p '//trim(base_dir)//'/'//trim(prefix_axb)//'/'//trim(hier_path), wait=.true.)
+      call mkdir_p(trim(base_dir)//'/'//trim(prefix_amb)//'/'//trim(hier_path))
+      call mkdir_p(trim(base_dir)//'/'//trim(prefix_axb)//'/'//trim(hier_path))
       dirs_created = .true.
     end if
 

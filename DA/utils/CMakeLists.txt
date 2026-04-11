@@ -45,6 +45,8 @@ set(utils_files
   var_info.F90
   vert_coord_mod.F90
   randn_mod.F90
+  mkdir_p_mod.F90
+  mkdir_p.c
   da_output.F90
 )
 # KP：内存池（my_mempool + Fortran binding）；x86、sw 不编译

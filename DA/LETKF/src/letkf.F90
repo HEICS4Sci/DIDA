@@ -18,6 +18,7 @@ module letkf_mod
   use dida_timing_mod
   ! use mpal
   use string
+  use mkdir_p_mod, only: mkdir_p
 
   use mpi
   implicit none

@@ -1028,7 +1028,7 @@ end subroutine letkf_obs_dump_get_hier_path
 subroutine letkf_obs_dump_ensure_dir(dpath)
    character(len=*), intent(in) :: dpath
 
-   call execute_command_line('mkdir -p '//trim(dpath), wait=.true.)
+   call mkdir_p(trim(dpath))
    call log_notice_root("[letkf_obs] da_write_obs: directory CREATED (mkdir -p): "//trim(dpath))
 
 end subroutine letkf_obs_dump_ensure_dir
