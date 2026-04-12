@@ -115,7 +115,7 @@ subroutine letkf_init(nlat_in, nlon_in, n_in, pid_in, &
    if (allocated(obs_comm_lj)) deallocate (obs_comm_lj)
    n_obs_comm_links = 0
    neighbor_info_recorded = .false.
-   letkf_obs_dump_root_ready = .false.
+   letkf_obs_dump_dirs_created = .false.
 
    ! call mpal_init(precision)
 

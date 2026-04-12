@@ -23,7 +23,7 @@ else()
 endif()
 
 option(FUXI_VERBOSE "Enable verbose output" OFF)
-option(FUXI_PERFTEST "Enable performance test output" ON)
+option(FUXI_PERFTEST "Enable performance test output" OFF)
 option(FUXI_OPTIMIZE "Enable -O3 optimization" ON)
 option(FUXI_BUILD_TOOLS "Build standalone fuxi tools (main/check/test)" ${PROJECT_IS_TOP_LEVEL})
 

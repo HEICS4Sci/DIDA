@@ -170,7 +170,7 @@ module letkf_mod
   logical, save :: neighbor_info_recorded = .false.
 
   ! da_write_obs：仅首次确保 letkf_obs_dump 根目录存在（无 nt_* 子层，各周期共用同一路径树）
-  logical, save :: letkf_obs_dump_root_ready = .false.
+  logical, save :: letkf_obs_dump_dirs_created = .false.
 
   ! 非 skip 路径：comm_obs_data 一次枚举邻居 (i,j)（除 0,0），与 mpi 双层循环顺序一致
   integer, dimension(:), allocatable, save :: obs_comm_li

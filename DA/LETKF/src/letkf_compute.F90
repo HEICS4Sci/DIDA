@@ -108,6 +108,26 @@ subroutine letkf_obs_stat_mpi_gather_log(stat_label, obs_count, cube_count, loca
 end subroutine letkf_obs_stat_mpi_gather_log
 #endif
 
+subroutine letkf_log_progress(progress_label, processed_count, total_count, next_progress_mark)
+   use string
+   use flogger
+   implicit none
+   character(len=*), intent(in) :: progress_label
+   integer, intent(in) :: processed_count, total_count
+   integer, intent(inout) :: next_progress_mark
+   integer :: progress_pct
+
+   if (letkf_rk /= 0) return
+   if (total_count <= 0) return
+
+   do while (next_progress_mark <= 100 .and. processed_count*100 >= total_count*next_progress_mark)
+      progress_pct = min(100, next_progress_mark)
+      call log_notice_root("[letkf_compute] ["//trim(progress_label)//"] progress " // &
+         to_str(progress_pct) // "% (" // to_str(processed_count) // "/" // to_str(total_count) // ")")
+      next_progress_mark = next_progress_mark + 10
+   end do
+end subroutine letkf_log_progress
+
 ! Without vertical localization
 subroutine letkf_compute_nooverlap(xb, axb, xa, axa, ntimes, &
    yb, dis, rdiaginv, rloc, tmp_gc, tmp_flag)
@@ -196,6 +216,7 @@ subroutine letkf_compute_nooverlap(xb, axb, xa, axa, ntimes, &
    integer :: local_max_obs, local_min_obs
    integer :: global_max_obs, global_min_obs
    real(8) :: global_avg_obs
+   integer :: total_cube_count, next_progress_mark
    ! 观测数为0的格点坐标（用于结束打印）
    integer :: max_cubes, num_zero, idx
    integer, allocatable :: zero_i(:), zero_j(:)
@@ -225,6 +246,8 @@ subroutine letkf_compute_nooverlap(xb, axb, xa, axa, ntimes, &
    local_max_obs = 0
    local_min_obs = huge(local_min_obs)
    max_cubes = ((nlon - 1)/cube_n + 1)*((nlat - 1)/cube_n + 1)
+   total_cube_count = max_cubes
+   next_progress_mark = 10
    allocate (zero_i(max_cubes), zero_j(max_cubes))
    num_zero = 0
 
@@ -260,6 +283,7 @@ subroutine letkf_compute_nooverlap(xb, axb, xa, axa, ntimes, &
          obs_count = obs_count + nobsl
          if (nobsl > local_max_obs) local_max_obs = nobsl
          if (nobsl < local_min_obs) local_min_obs = nobsl
+         call letkf_log_progress("NoVertical", cube_count, total_cube_count, next_progress_mark)
 
          if (nobsl > 0) then
             ! 有观测：正常 LETKF 更新
@@ -532,6 +556,7 @@ subroutine letkf_compute_nooverlap_vertical(xb, axb, xa, axa, ntimes, &
    integer :: local_max_obs, local_min_obs
    integer :: global_max_obs, global_min_obs
    real(8) :: global_avg_obs
+   integer :: total_cube_count_v, total_vert_count, processed_vert_count, next_progress_mark_v
    ! 观测数为0的格点坐标（用于结束打印）
    integer :: max_cubes_v, num_zero_v, idx_v
    integer, allocatable :: zero_i_v(:), zero_j_v(:)
@@ -557,6 +582,10 @@ subroutine letkf_compute_nooverlap_vertical(xb, axb, xa, axa, ntimes, &
    local_max_obs = 0
    local_min_obs = huge(local_min_obs)
    max_cubes_v = ((nlon - 1)/cube_n + 1)*((nlat - 1)/cube_n + 1)
+   total_cube_count_v = max_cubes_v
+   total_vert_count = total_cube_count_v*((nz - 1)/cube_nz + 1)
+   processed_vert_count = 0
+   next_progress_mark_v = 10
    allocate (zero_i_v(max_cubes_v), zero_j_v(max_cubes_v))
    num_zero_v = 0
 
@@ -683,6 +712,9 @@ subroutine letkf_compute_nooverlap_vertical(xb, axb, xa, axa, ntimes, &
                end do
                call GPTLstop("xb2xa")
 
+               processed_vert_count = processed_vert_count + 1
+               call letkf_log_progress("Vertical", processed_vert_count, total_vert_count, next_progress_mark_v)
+
             end do
          else
             ! nobsl=0：无观测，分析=背景
@@ -690,6 +722,8 @@ subroutine letkf_compute_nooverlap_vertical(xb, axb, xa, axa, ntimes, &
             zero_i_v(num_zero_v) = i
             zero_j_v(num_zero_v) = j
             xa(:, :, sj:ej, si:ei) = xb(:, :, sj:ej, si:ei)
+            processed_vert_count = processed_vert_count + ((nz - 1)/cube_nz + 1)
+            call letkf_log_progress("Vertical", processed_vert_count, total_vert_count, next_progress_mark_v)
          end if
 
       end do

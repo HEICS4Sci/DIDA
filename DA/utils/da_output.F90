@@ -486,8 +486,23 @@ contains
                 '/rank_'//trim(pid_str)//'_'//trim(adjustl(date_char))//'.bin'
 
     if (.not. dirs_created) then
-      call mkdir_p(trim(base_dir)//'/'//trim(prefix_amb)//'/'//trim(hier_path))
-      call mkdir_p(trim(base_dir)//'/'//trim(prefix_axb)//'/'//trim(hier_path))
+      block
+        integer, parameter :: MKDIR_GROUP_SIZE = 16
+        integer :: grp_start, grp_end, r
+        character(256) :: grp_hier_path
+
+        grp_start = (pid / MKDIR_GROUP_SIZE) * MKDIR_GROUP_SIZE
+        grp_end = min(grp_start + MKDIR_GROUP_SIZE - 1, nproc - 1)
+
+        if (pid == grp_start) then
+          do r = grp_start, grp_end
+            call da_bin_get_hier_path(grp_hier_path, r, nproc)
+            call mkdir_p(trim(base_dir)//'/'//trim(prefix_amb)//'/'//trim(grp_hier_path))
+            call mkdir_p(trim(base_dir)//'/'//trim(prefix_axb)//'/'//trim(grp_hier_path))
+          end do
+        end if
+        call MPI_Barrier(MPI_DA_GROUP, ierr)
+      end block
       dirs_created = .true.
     end if
 

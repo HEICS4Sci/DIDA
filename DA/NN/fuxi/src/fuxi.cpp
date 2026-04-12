@@ -397,12 +397,12 @@ void FUXI::unnormalize(memory &input, stream &stream) {
 }
 
 void FUXI::predict(memory &input, stream &stream, std::vector<std::string> times, int step) {
-    std::cout << "Starting normalize..." << std::endl;
+    // std::cout << "Starting normalize..." << std::endl;
     #ifdef FUXI_VERBOSE
     // print_stats(input, dc_->get_engine(), stream);
     #endif
     normalize(input, stream);
-    std::cout << "Normalize finished. Getting conds..." << std::endl;
+    // std::cout << "Normalize finished. Getting conds..." << std::endl;
     #ifdef FUXI_VERBOSE
     print_stats(input, dc_->get_engine(), stream);
     output_memory_to_file(input, "input_normalized.bin" + std::to_string(step) + ".bin");
@@ -413,9 +413,9 @@ void FUXI::predict(memory &input, stream &stream, std::vector<std::string> times
     );
     memory result(result_md, dc_->get_engine(), input.get_data_handle());
     get_conds(times, step);
-    std::cout << "Conds got. Resetting input..." << std::endl;
+    // std::cout << "Conds got. Resetting input..." << std::endl;
     reset_input(input, stream);
-    std::cout << "Input reset. Storing sst..." << std::endl;
+    // std::cout << "Input reset. Storing sst..." << std::endl;
     #ifdef FUXI_VERBOSE
     output_memory_to_file(input, "input_after_reset.bin" + std::to_string(step) + ".bin");
     #endif
@@ -427,9 +427,9 @@ void FUXI::predict(memory &input, stream &stream, std::vector<std::string> times
     // memory sst_in_input(one_channel_md_, dc_->get_engine(), input_handle + size_t(68) * size * input_channel_stride);
     // one_channel_copy_.execute(stream, sst_in_input, sst);
     stream.wait();
-    std::cout << "Starting Transformer forward..." << std::endl;
+    // std::cout << "Starting Transformer forward..." << std::endl;
     decoder_->forward(input, result, stream, conds_, nullptr);
-    std::cout << "End Transformer forward." << std::endl;
+    // std::cout << "End Transformer forward." << std::endl;
     // #ifdef FUXI_VERBOSE
     // output_memory_to_file(result, "output_before_fix.bin" + std::to_string(step) + ".bin");
     // #endif

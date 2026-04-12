@@ -116,9 +116,9 @@ subroutine gen_obs_struct(ntimes, xb, axb)
       end do
 #endif
 
-#ifndef DIDA_SW
-      !$omp parallel do private(j, t_lat, t_lon, tx, ty, ax, ay, xb22, axb22)
-#endif
+! #ifndef DIDA_SW
+!       !$omp parallel do private(j, t_lat, t_lon, tx, ty, ax, ay, xb22, axb22)
+! #endif
       do j = 1, self%obs_num
 
          ! interpolation
@@ -162,18 +162,18 @@ subroutine gen_obs_struct(ntimes, xb, axb)
 ! #endif
 
       end do
-#ifndef DIDA_SW
-      !$omp end parallel do
-#endif
+! #ifndef DIDA_SW
+!       !$omp end parallel do
+! #endif
 
    end do
    call GPTLstop("gen_obs_struct_interp")
 
    call GPTLstart("gen_obs_struct_demean")
    do i = 1, obs_type_num
-#ifndef DIDA_SW
-      !$omp parallel do collapse(3) private(j, nl, nv, ens_num, sum_y)
-#endif
+! #ifndef DIDA_SW
+!       !$omp parallel do collapse(3) private(j, nl, nv, ens_num, sum_y)
+! #endif
       do j = 1, self%obs_num
          do nl = 1, self%obs_nz
             do nv = 1, self%obs_nvar
@@ -184,9 +184,9 @@ subroutine gen_obs_struct(ntimes, xb, axb)
             end do
          end do
       end do
-#ifndef DIDA_SW
-      !$omp end parallel do
-#endif
+! #ifndef DIDA_SW
+!       !$omp end parallel do
+! #endif
    end do
    call GPTLstop("gen_obs_struct_demean")
 
@@ -331,7 +331,6 @@ subroutine comm_obs_data(ntimes)
    integer :: dup_sel, idup, uio
    integer :: ios
    character(len=1024) :: obs_dump_base, fbin, dump_root, obs_dir, obs_hier_dir
-   character(len=16384) :: mkdup_cmd
    integer :: id_mk
    integer :: site_id_w, site_id_ne, letkf_np
    integer :: kchk, nchk, nzchk, nvchk
@@ -582,10 +581,6 @@ subroutine comm_obs_data(ntimes)
          " of "//to_str(da_write_obs_duplication)//" (mod letkf_rk, dup)")
       obs_dump_base = './letkf_obs_dump/'
       dump_root = './letkf_obs_dump'
-      if (.not. letkf_obs_dump_root_ready) then
-         call letkf_obs_dump_ensure_dir(dump_root)
-         letkf_obs_dump_root_ready = .true.
-      end if
 
       has_local_obs = .false.
       do k = 1, obs_type_num
@@ -593,17 +588,36 @@ subroutine comm_obs_data(ntimes)
       end do
 
       call MPI_Comm_size(comm_letkf, letkf_np, ierr)
+
+      if (.not. letkf_obs_dump_dirs_created) then
+         block
+            integer, parameter :: MKDIR_GROUP_SIZE = 16
+            integer :: grp_start, grp_end, r, d
+            character(len=1024) :: grp_hier_dir
+
+            call log_notice_root("[letkf_obs] da_write_obs: directory CREATED (mkdir -p): "//trim(dump_root))
+
+            grp_start = (letkf_rk / MKDIR_GROUP_SIZE) * MKDIR_GROUP_SIZE
+            grp_end = min(grp_start + MKDIR_GROUP_SIZE - 1, letkf_np - 1)
+
+            if (letkf_rk == grp_start) then
+               do r = grp_start, grp_end
+                  call letkf_obs_dump_get_hier_path(grp_hier_dir, r, letkf_np)
+                  do d = 0, da_write_obs_duplication - 1
+                     call mkdir_p(trim(obs_dump_base)//trim(grp_hier_dir)//'/dup_'//trim(to_str(d)))
+                  end do
+               end do
+            end if
+            call MPI_Barrier(comm_letkf, ierr)
+         end block
+         letkf_obs_dump_dirs_created = .true.
+      end if
+
+      call GPTLstart("writeobs dump write")
       if (has_local_obs) then
          site_id_w = letkf_rk
          call log_notice("[letkf_obs] da_write_obs writer site_id(rank)="//to_str(site_id_w))
          call letkf_obs_dump_get_hier_path(obs_hier_dir, site_id_w, letkf_np)
-
-         mkdup_cmd = 'mkdir -p'
-         do id_mk = 0, da_write_obs_duplication - 1
-            obs_dir = trim(obs_dump_base)//trim(obs_hier_dir)//'/dup_'//trim(to_str(id_mk))
-            mkdup_cmd = trim(mkdup_cmd)//' '//trim(obs_dir)
-         end do
-         call execute_command_line(trim(mkdup_cmd), wait=.true.)
 
          do idup = 0, da_write_obs_duplication - 1
             obs_dir = trim(obs_dump_base)//trim(obs_hier_dir)//'/dup_'//trim(to_str(idup))
@@ -640,9 +654,13 @@ subroutine comm_obs_data(ntimes)
             close (uio)
          end do
       end if
+      call GPTLstop("writeobs dump write")
 
+      call GPTLstart("writeobs barrier")
       call MPI_Barrier(comm_letkf, ierr)
+      call GPTLstop("writeobs barrier")
 
+      call GPTLstart("writeobs dump read")
       do i = -north_n, south_n
          do j = -obs_lc(i)%west_n, obs_lc(i)%east_n
             if (i == 0 .and. j == 0) cycle
@@ -707,6 +725,7 @@ subroutine comm_obs_data(ntimes)
             close (uio)
          end do
       end do
+      call GPTLstop("writeobs dump read")
 
    else
 
@@ -1023,12 +1042,3 @@ subroutine letkf_obs_dump_get_hier_path(fpath, rank, np)
       if (d > 1) d = d/max_children
    end do
 end subroutine letkf_obs_dump_get_hier_path
-
-! 仅当目录尚不存在时 mkdir -p；每次均 log_notice_root 标明 CREATED 或 EXISTS(skip)
-subroutine letkf_obs_dump_ensure_dir(dpath)
-   character(len=*), intent(in) :: dpath
-
-   call mkdir_p(trim(dpath))
-   call log_notice_root("[letkf_obs] da_write_obs: directory CREATED (mkdir -p): "//trim(dpath))
-
-end subroutine letkf_obs_dump_ensure_dir

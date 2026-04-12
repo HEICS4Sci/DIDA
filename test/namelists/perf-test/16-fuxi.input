@@ -17,8 +17,8 @@
     atm_mpas2atm_time = '1 days'
     atm_phase_diff = 1800
     da_endnn_in_seconds = 30
-    da_start_time = 2024, 9, 12, 0, 0
-    end_time = 2024, 9, 13, 0, 0
+    da_start_time = 2024, 9, 8, 0, 0
+    end_time = 2024, 9, 9, 0, 0
     da_in_seconds = 21600
     atm_ensemble_total = 16
     atm_ensemble_group = 0
@@ -44,11 +44,11 @@
     cfuxi_data_duplication          = 16
     atm_group = 0
     atm_group_num = 0
-    atm_stride = 512
+    atm_stride = 2048
     atm_root = 0
-    da_group = 512
+    da_group = 2048
     da_group_num = 1
-    da_stride = 512
+    da_stride = 2048
     da_px = 0 ! 经度
     da_py = 0 ! 纬度
     da_proc_partition = 'lon_contiguous' ! lat_contiguous
@@ -102,9 +102,9 @@
 /
 
 &namelist_da
-    da_loc_distance = 200.0
-    da_vert_distance = -1
-    da_inflation_factor = 0.9
+    da_loc_distance = 75.0
+    da_vert_distance = -1 ! 0.3
+    da_inflation_factor = 1.4
     da_polar_letkf_lat = 90.0
     da_gc_enable = .true.
     da_gc_enable_vertical = .true.
@@ -132,7 +132,7 @@
     lat_b = 80.0
     obs_vtc_interval = 1
     obs_var_name = 'phi', 'q', 'u', 'v', 'pt'
-    obs_err = 0.15
+    obs_err = 0.23
     mpas_num_lev_start = 1
     mpas_num_lev = 13
     onepoint_x = 720
@@ -163,15 +163,15 @@
     amplitude = 0.2
     stretch = 1.0
     ! 种子场(组长)是否需要扰动
-    perlin_seed_perturb = .false.
+    perlin_seed_perturb = .true.
     ! 待扰动的集合成员文件数(暂时只支持153)
     num_members_files = 153
     ! perlin扰动成员数量(长度等于num_members_files)
     ! perlin_member_counts = 16, 152*0 ! 4, 12, 151*2 (318 member)   
-    perlin_member_counts = 16*1, 137*0   
-    ! perlin参数
+    perlin_member_counts = 1*16,  152*0
+    ! perlin参数  d2m 20.75559967    !!!! 注意 q unit g/kg
     perlin_std_profile =
-        5.6104536, 4.7982206, 21.320108, 1336.2115, 3755.281, 4357.5884,              
+        5.6104536, 4.7982206, 21.320108, 1336.2115, 20.75559967, 3755.281, 4357.5884,              
         5253.3013, 5540.730957, 5405.7305, 5020.1948, 4104.2334, 3299.703,            
         2629.7202, 2060.9873, 1399.3411, 1187.542, 1098.9952, 1.15552844e-07,         
         4.2315241e-07, 3.1627283e-06, 2.0937428e-05, 7.0296366e-05, 0.00016131853,    
