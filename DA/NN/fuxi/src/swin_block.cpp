@@ -2,6 +2,39 @@
 
 memory *SwinBlock::mask_ = nullptr;
 
+
+
+
+
+// 核心逻辑：按块主序紧凑填充，处理边缘残块
+template <typename T>
+void fill_mask_packed_tiled(T* base, int split, int seq_len, int B, bool is_edge_window, T mask_val) {
+    T* curr_ptr = base; // 运行指针，始终指向下一个待填写的内存位置
+
+    for (int ib = 0; ib < (seq_len + B - 1) / B; ++ib) {
+        int i_start = ib * B;
+        int i_end = std::min(i_start + B, seq_len);
+        int curr_h = i_end - i_start; // 当前块的实际高度
+
+        for (int jb = 0; jb < (seq_len + B - 1) / B; ++jb) {
+            int j_start = jb * B;
+            int j_end = std::min(j_start + B, seq_len);
+            int curr_w = j_end - j_start; // 当前块的实际宽度
+
+            // 填充当前这个尺寸为 (curr_h * curr_w) 的块
+            for (int i = i_start; i < i_end; ++i) {
+                for (int j = j_start; j < j_end; ++j) {
+                    bool is_masked = is_edge_window && 
+                                   ((i < split && j >= split) || (i >= split && j < split));
+                    
+                    *curr_ptr = is_masked ? mask_val : (T)0;
+                    curr_ptr++; 
+                }
+            }
+        }
+    }
+}
+
 SwinBlock::SwinBlock(std::string name, DataController *dc, MemoryManager *mm, memory::data_type dtype,
         memory::desc input_md, memory::desc output_md, memory::desc embed_md,
         int num_heads, int window_size, int shift_size, int n_kv_heads, int embed_dim)
@@ -60,47 +93,31 @@ SwinBlock::SwinBlock(std::string name, DataController *dc, MemoryManager *mm, me
         int n_windows = n_windows_h * n_windows_w;
         int seq_len = window_size * window_size;
 
+        const int BS = ATTENTION_BLK_SIZE;
+        const int n_blks = (seq_len + BS - 1) / BS; 
+
         // generate mask
         // mask needed: n_windows * seq_len * seq_len
         if (sliding_ && cyclic_shift_ && mask_ == nullptr) {
+            // 物理内存严格等于实际大小，不加任何 Padding
             memory::desc mask_md({n_windows, seq_len, seq_len}, dtype_, memory::format_tag::abc);
             mask_ = new memory(mask_md, dc_->get_engine());
+            
             void *mask_handle = mask_->get_data_handle();
-            int size = dtype_ == memory::data_type::f32 ? 4 : 2;
-            memset(mask_handle, 0, n_windows * seq_len * seq_len * size);
             int split = window_size * (window_size - shift_size);
-            if (size == 2) {
-                for (int window = (n_windows_h - 1) * n_windows_w; window < n_windows; window++) {
-                    unsigned short *base = reinterpret_cast<unsigned short*>(mask_handle) + window * seq_len * seq_len;
-                    for (int i = 0; i < split; i++) {
-                        for (int j = split; j < seq_len; j++) {
-                            base[i * seq_len + j] = 0xc2c8;
-                        }
-                    }
-                    for (int i = split; i < seq_len; i++) {
-                        for (int j = 0; j < split; j++) {
-                            base[i * seq_len + j] = 0xc2c8;
-                        }
-                    }
-                }
-            } else {
-                for (int window = (n_windows_h - 1) * n_windows_w; window < n_windows; window++) {
-                    float *base = reinterpret_cast<float*>(mask_handle) + window * seq_len * seq_len;
-                    for (int i = 0; i < split; i++) {
-                        for (int j = split; j < seq_len; j++) {
-                            base[i * seq_len + j] = -100.0f;
-                        }
-                    }
-                    for (int i = split; i < seq_len; i++) {
-                        for (int j = 0; j < split; j++) {
-                            base[i * seq_len + j] = -100.0f;
-                        }
-                    }
+
+            for (int w = 0; w < n_windows; w++) {
+                bool is_edge_window = (w >= (n_windows_h - 1) * n_windows_w);
+                size_t window_offset = (size_t)w * seq_len * seq_len;
+
+                if (dtype_ == memory::data_type::f32) {
+                    float *w_base = static_cast<float*>(mask_handle) + window_offset;
+                    fill_mask_packed_tiled<float>(w_base, split, seq_len, BS, is_edge_window, -100.0f);
+                } else {
+                    uint16_t *w_base = static_cast<uint16_t*>(mask_handle) + window_offset;
+                    fill_mask_packed_tiled<uint16_t>(w_base, split, seq_len, BS, is_edge_window, 0xc2c8);
                 }
             }
-            // std::cout << "Got mask!" << std::endl;
-            // print_stats(*mask_, dc_->get_engine(), stream);
-            // output_memory_to_file(*mask_, "mask.bin");
         }
 
         // Step #1
@@ -341,8 +358,10 @@ void SwinBlock::forward(memory &input, memory &output, stream &stream, memory &e
         #ifdef FUXI_PERFTEST
         auto end = std::chrono::high_resolution_clock::now();
         std::cout << "Time taken for attention: " << std::chrono::duration_cast<std::chrono::milliseconds>(end - start).count() << " ms" << std::endl;
-        #endif
 
+        record_time("Attention", std::chrono::duration_cast<std::chrono::milliseconds>(end - start).count());
+        #endif
+        
         // Step #4
         window_reverse_.execute(stream, x_mod_windowed_6D, x_mod_rolled_6D);
         if (cyclic_shift_) {
@@ -407,6 +426,8 @@ void SwinBlock::forward(memory &input, memory &output, stream &stream, memory &e
         #ifdef FUXI_PERFTEST
         end = std::chrono::high_resolution_clock::now();
         std::cout << "Time taken for MLP: " << std::chrono::duration_cast<std::chrono::milliseconds>(end - start).count() << " ms" << std::endl;
+        
+        record_time("MLP", std::chrono::duration_cast<std::chrono::milliseconds>(end - start).count());
         #endif
 
         // stream.wait();

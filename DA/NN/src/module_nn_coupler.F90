@@ -79,12 +79,13 @@ module nn_coupler
   ayb_type, allocatable, dimension(:), target    :: recvdata
   ayb_type, dimension(:), pointer               :: recvdata_ptr   ! MCT AttrVect 要求 pointer
   ayb_type, pointer                             :: recvdata_4dview(:,:,:,:)
-  yb_type, allocatable, dimension(:,:,:,:), target :: data_in, data_out
+  yb_type, pointer, dimension(:,:,:,:)          :: data_in => null(), data_out => null()
   real(4), allocatable, dimension(:,:,:), target  :: data_in_slice_fp32, data_out_slice_fp32
   yb_type, allocatable, dimension(:,:,:,:)        :: gt_io_recv_data, gt_recv_data_2stage, gt_send_data_reverse
 
   ! GTC 专用缓冲区（替代 GT 的 gt_io_recv_data + gt_recv_data_2stage + gt_send_data_reverse）
-  yb_type, allocatable, dimension(:,:,:,:) :: c_send_buf
+  yb_type, allocatable, dimension(:,:,:,:), target :: c_send_buf
+  logical :: data_io_uses_c_send_buf = .false.
 
 contains
 
@@ -304,17 +305,14 @@ contains
           do while (l > 1 .and. fx_root(l:l) == '/')
             l = l - 1
           end do
-          if (l >= 5) then
-            if (fx_root(l-4:l) == '/data') l = l - 5
-          end if
           if (l <= 0) then
-            call log_error_root("cfuxi_data_path is invalid after trimming /data suffix: "//trim(cfuxi_data_path))
+            call log_error_root("cfuxi_data_path is invalid: "//trim(cfuxi_data_path))
             call MPI_Abort(MPI_COMM_WORLD, 1, nn_ierr)
           end if
           fx_root = fx_root(:l)
           if (ncopy_eff > 1) fx_root = trim(fx_root)//'/'//to_str(iseg)
 
-          call log_notice_root("BEGIN: fuxi_init")
+          call log_notice_root("BEGIN: fuxi_init, root="//trim(fx_root))
           nn_ierr = fuxi_init_opt(trim(fx_root), "fp32")
         end block
         if (nn_ierr /= fuxi_ok) then
@@ -356,8 +354,20 @@ contains
       nn_model_out_ch = dnn_max
     end if
 
-    allocate(data_in(local_nlon, local_nlat, nn_model_in_ch, local_nmem))
-    allocate(data_out(local_nlon, local_nlat, nn_model_out_ch, local_nmem))
+    data_io_uses_c_send_buf = .false.
+    if (nn_model_kind == NN_MODEL_FUXI .and. trim(comm_middleware) == 'gtc') then
+      if (nn_model_out_ch /= dnn_max) then
+        call log_error_root("fuxi out_ch must equal dnn_max for gtc buffer reuse, got out_ch="//to_str(nn_model_out_ch)// &
+          " dnn_max="//to_str(dnn_max))
+        call MPI_Abort(MPI_COMM_WORLD, 1, nn_ierr)
+      end if
+      data_in => c_send_buf
+      data_out => c_send_buf
+      data_io_uses_c_send_buf = .true.
+    else
+      allocate(data_in(local_nlon, local_nlat, nn_model_in_ch, local_nmem))
+      allocate(data_out(local_nlon, local_nlat, nn_model_out_ch, local_nmem))
+    end if
     if (yb_size == 8) then
       allocate(data_in_slice_fp32(local_nlon, local_nlat, nn_model_in_ch))
       allocate(data_out_slice_fp32(local_nlon, local_nlat, nn_model_out_ch))
@@ -696,7 +706,9 @@ contains
         if (send_init) then
           call gtc_trans_run(c_nn2da_ptr, c_send_buf, "x:y:z:w")
         else
-          c_send_buf(:,:,:,:) = data_out(:,:,1:dnn_max,:)
+          if (nn_model_kind /= NN_MODEL_FUXI) then
+            c_send_buf(:,:,:,:) = data_out(:,:,1:dnn_max,:)
+          end if
           call gtc_trans_run(c_nn2da_ptr, c_send_buf, "x:y:z:w")
         end if
       end if
@@ -722,6 +734,10 @@ contains
       call gt_nn2da_2stage%cleanup()
       call gt_grid%cleanup()
     else if (trim(comm_middleware) == 'gtc') then
+      if (data_io_uses_c_send_buf) then
+        nullify(data_in)
+        nullify(data_out)
+      end if
       if (allocated(c_send_buf)) deallocate(c_send_buf)
       call gtc_trans_destroy(c_da2nn_io_ptr)
       call gtc_trans_destroy(c_da2nn_ptr)
@@ -729,8 +745,10 @@ contains
       call gtc_grid_destroy(c_grid_io_ptr)
       call gtc_grid_destroy(c_grid_ptr)
     end if
-    if (allocated(data_in)) deallocate(data_in)
-    if (allocated(data_out)) deallocate(data_out)
+    if (.not. data_io_uses_c_send_buf) then
+      if (associated(data_in)) deallocate(data_in)
+      if (associated(data_out)) deallocate(data_out)
+    end if
     if (allocated(data_in_slice_fp32)) deallocate(data_in_slice_fp32)
     if (allocated(data_out_slice_fp32)) deallocate(data_out_slice_fp32)
     if (cinference_enabled) then

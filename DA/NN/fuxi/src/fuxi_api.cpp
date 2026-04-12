@@ -175,8 +175,9 @@ void fuxi_run(FuxiInitBundle &bundle, std::string forecast_time, int iternum, vo
 
     memory::desc received_input_md({1, (int)DIDA_CHANNEL.size(), image_size[0], image_size[1]}, dt, memory::format_tag::abcd);
     // memory::desc received_input_nchw_md({1, (int)DIDA_CHANNEL.size(), image_size[0], image_size[1]}, dt, memory::format_tag::abcd);
-    memory received_input_view = model->get_memory_manager()->get_memory(10, received_input_md);
-    write_to_dnnl_memory(received_input, received_input_view);
+    // memory received_input_view = model->get_memory_manager()->get_memory(10, received_input_md);
+    memory received_input_view(received_input_md, *eng, received_input);
+     // write_to_dnnl_memory(received_input, received_input_view);
     // memory received_input_nchw(received_input_nchw_md, eng);
     // reorder(received_input_view, received_input_nchw).execute(stream, received_input_view, received_input_nchw);
     
@@ -208,7 +209,8 @@ void fuxi_run(FuxiInitBundle &bundle, std::string forecast_time, int iternum, vo
     output_memory_to_file(input_gen, "final_result_" + std::to_string(iternum) + ".bin");
     #endif
 
-    memory output_gen = model->get_memory_manager()->get_memory(10, received_input_md);
+    // memory output_gen = model->get_memory_manager()->get_memory(10, received_input_md);
+    memory output_gen(received_input_md, *eng, sending_output);
     degenerate_output(*eng, stream, input_gen, output_gen, *forcing,dt);
     std::cout << "Output degenerated!" << std::endl;
 

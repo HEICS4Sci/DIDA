@@ -207,6 +207,7 @@ void Transformer::forward(memory &input, memory &output, stream &stream,
             #ifdef FUXI_PERFTEST
             auto end = std::chrono::high_resolution_clock::now();
             std::cout << "Time taken for block " << i << ": " << std::chrono::duration_cast<std::chrono::milliseconds>(end - start).count() << " ms" << std::endl;
+            record_time("Swin Block", std::chrono::duration_cast<std::chrono::milliseconds>(end - start).count());
             #endif
         
         }
@@ -237,6 +238,7 @@ void Transformer::forward(memory &input, memory &output, stream &stream,
         #ifdef FUXI_PERFTEST
         auto end = std::chrono::high_resolution_clock::now();
         std::cout << "Time taken for pred_layer: " << std::chrono::duration<double, std::milli>(end - start).count() << " ms" << std::endl;
+        record_time("Pred Layer", std::chrono::duration_cast<std::chrono::milliseconds>(end - start).count());
         #endif
         // reorder_output_.execute(stream, {
         //     {DNNL_ARG_SRC, output_nhwc_}, {DNNL_ARG_DST, output}

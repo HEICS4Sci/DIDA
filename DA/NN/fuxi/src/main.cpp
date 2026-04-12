@@ -28,7 +28,6 @@ int main(int argc, char* argv[]) {
 
     size_t size = 70 * 1801 * 3600 * 4;
     std::vector<char> input(size);
-    std::vector<char> output(size);
 
     int cpu = sched_getcpu();
     int node = numa_node_of_cpu(cpu);
@@ -46,7 +45,7 @@ int main(int argc, char* argv[]) {
     if (world_rank == 0) std::cout << "Starting run..." << std::endl;
     
     start = std::chrono::high_resolution_clock::now();
-    fuxi_run(bundle, "20240912T00", 0, input.data(), output.data());
+    fuxi_run(bundle, "20240912T00", 0, input.data(), input.data());
     end = std::chrono::high_resolution_clock::now();
     
     elapsed = end - start;
@@ -58,7 +57,8 @@ int main(int argc, char* argv[]) {
     // 仅示例：可能需要根据 rank 保存不同的输出，避免写冲突
     if (world_rank == 0) {
         std::ofstream output_f("/home/share/zhouyongxiao/eapp_data/fuxi-shy/test_output/output_0.bin", std::ios::binary);
-        output_f.write(output.data(), size);
+        output_f.write(input.data(), size);
+        print_perf_stats();
     }
 
     // 4. 清理 MPI 环境

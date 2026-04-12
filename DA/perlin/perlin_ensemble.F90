@@ -400,19 +400,23 @@ contains
   end function get_file_index
 
   !---------------------------------------------------------------------------
-  ! 生成初值文件路径（与 CMake DIDA_PLATFORM 一致：kp→2024，x86/sw→2017）
-  ! kp: base_path/2024091200_{file_idx}.bin
-  ! x86/sw: base_path/20171217_336_{file_idx}.bin
+  ! 生成初值文件路径
+  ! 根据 namelist 中的 da_start_time 动态生成日期前缀：
+  !   init_root_path + YYYY-MM-DD-HH_MM_00 + _{file_idx}.bin
   ! base_path 可能含 C 传入的 null/乱码，只取到第一个 null 或非可打印字符为止
   !---------------------------------------------------------------------------
   subroutine get_input_filename(base_path, file_idx, filename)
+    use datetime
+    use coupler_config, only: da_start_time_array => da_start_time
     character(len=*), intent(in)  :: base_path
     integer, intent(in)           :: file_idx  ! 0-based
     character(len=1024), intent(out) :: filename
-    integer :: max_base, j, path_end  ! 预留最长后缀约 24 字节
+    integer :: max_base, j, path_end  ! 预留最长后缀约 32 字节
+    type(datetime_type) :: da_start_time
+    character(len=32) :: date_char
 
     path_end = 0
-    do j = 1, min(len(base_path), 1024 - 24)
+    do j = 1, min(len(base_path), 1024 - 32)
       if (ichar(base_path(j:j)) < 32 .or. ichar(base_path(j:j)) > 126) exit  ! null 或非可打印
       path_end = j
     end do
@@ -424,11 +428,18 @@ contains
         exit
       end if
     end do
-#if defined(DIDA_KP)
-    write (filename, '(A, "/2024091200_", I0, ".bin")') base_path(1:max_base), file_idx
-#else
-    write (filename, '(A, "/20171217_336_", I0, ".bin")') base_path(1:max_base), file_idx
-#endif
+    da_start_time = create_datetime(year=da_start_time_array(1), &
+                                    month=da_start_time_array(2), &
+                                    day=da_start_time_array(3), &
+                                    hour=da_start_time_array(4), &
+                                    minute=da_start_time_array(5))
+    date_char = da_start_time%format('%Y-%m-%d-%H_%M_00')
+
+    if (max_base > 0 .and. base_path(max_base:max_base) == '/') then
+      write (filename, '(A, A, "_", I0, ".bin")') base_path(1:max_base), trim(date_char), file_idx
+    else
+      write (filename, '(A, "/", A, "_", I0, ".bin")') base_path(1:max_base), trim(date_char), file_idx
+    end if
   end subroutine get_input_filename
 
   !---------------------------------------------------------------------------

@@ -356,9 +356,6 @@ private:
     reorder reorder_qv_attn_;
     reorder reorder_o_attn_;
 
-    memory::desc k_divided_md_;
-    memory::desc k_attn_md_;
-    reorder reorder_k_attn_;
 
     std::vector<KDNN::SoftmaxLayerFWD> softmax_;
 

@@ -68,7 +68,7 @@ void print_element(dnnl::memory &mem, std::vector<int> idx) {
     std::cout << "] = " << *base << std::endl;
 }
 
-static std::string test_output_path = "../test_output/";
+static std::string test_output_path = "/home/share/zhouyongxiao/eapp_data/fuxi-shy/test_output/";
 
 void output_memory_to_file(dnnl::memory &mem, std::string filename) {
     auto dt = mem.get_desc().get_data_type();
