@@ -93,6 +93,22 @@ module gtc
       character(c_char), intent(in) :: layout(*)
     end subroutine gtc_trans_run_f64
 
+    subroutine gtc_trans_run_i8(transfer, data, layout) &
+        bind(C, name="gtc_trans_run_i8")
+      import :: c_ptr, c_int8_t, c_char
+      type(c_ptr), value :: transfer
+      integer(c_int8_t) :: data(*)
+      character(c_char), intent(in) :: layout(*)
+    end subroutine gtc_trans_run_i8
+
+    subroutine gtc_trans_run_i16(transfer, data, layout) &
+        bind(C, name="gtc_trans_run_i16")
+      import :: c_ptr, c_int16_t, c_char
+      type(c_ptr), value :: transfer
+      integer(c_int16_t) :: data(*)
+      character(c_char), intent(in) :: layout(*)
+    end subroutine gtc_trans_run_i16
+
     subroutine gtc_trans_run_i32(transfer, data, layout) &
         bind(C, name="gtc_trans_run_i32")
       import :: c_ptr, c_int32_t, c_char
@@ -114,6 +130,8 @@ module gtc
 interface gtc_trans_run
   module procedure gtc_trans_run_f32_wrap
   module procedure gtc_trans_run_f64_wrap
+  module procedure gtc_trans_run_i8_wrap
+  module procedure gtc_trans_run_i16_wrap
   module procedure gtc_trans_run_i32_wrap
   module procedure gtc_trans_run_i64_wrap
 end interface
@@ -126,9 +144,8 @@ end interface
 
 contains
 
-  ! legacy compat: keeps peer_color parameter for existing Fortran callers
-  function gtc_grid_create(fcomm, my_color, peer_color, xst, xed, yst, yed, zst, zed, wst, wed) result(ptr)
-    integer, intent(in) :: fcomm, my_color, peer_color
+  function gtc_grid_create(fcomm, my_color, xst, xed, yst, yed, zst, zed, wst, wed) result(ptr)
+    integer, intent(in) :: fcomm, my_color
     integer, intent(in) :: xst, xed, yst, yed, zst, zed, wst, wed
     type(c_ptr) :: ptr
     ptr = gtc_grid_create_c(fcomm, my_color, xst, xed, yst, yed, zst, zed, wst, wed)
@@ -154,6 +171,20 @@ contains
     real(8) :: data(:,:,:,:)
     character(len=*), intent(in) :: layout
     call gtc_trans_run_f64(transfer, data, trim(layout)//c_null_char)
+  end subroutine
+
+  subroutine gtc_trans_run_i8_wrap(transfer, data, layout)
+    type(c_ptr), intent(in) :: transfer
+    integer(1) :: data(:,:,:,:)
+    character(len=*), intent(in) :: layout
+    call gtc_trans_run_i8(transfer, data, trim(layout)//c_null_char)
+  end subroutine
+
+  subroutine gtc_trans_run_i16_wrap(transfer, data, layout)
+    type(c_ptr), intent(in) :: transfer
+    integer(2) :: data(:,:,:,:)
+    character(len=*), intent(in) :: layout
+    call gtc_trans_run_i16(transfer, data, trim(layout)//c_null_char)
   end subroutine
 
   subroutine gtc_trans_run_i32_wrap(transfer, data, layout)

@@ -81,6 +81,9 @@ module da_coupler
    type(c_ptr), save :: c_da2nn_io_ptr = c_null_ptr
    yb_type, allocatable :: c_io_send(:,:,:,:)
 
+   ! ==================== GTC-DBG 专用 (comm_middleware == 'gtc-dbg') ====================
+   xb_type, allocatable :: gtc_dbg_recv_buf(:,:,:,:)
+
 contains
 
    subroutine init_da_coupler(MPI_DA_GROUP)
@@ -130,7 +133,7 @@ contains
       nc_mem = nc_memed - nc_memst + 1
 
       ! ---------- MCT 专用：MCTWorld、DA/NC/NN/Bin 的 GlobalSegMap/Rearranger/AttrVect/Router ----------
-      if ((.not. decouple_enabled) .and. trim(comm_middleware) == 'mct') then
+      if ((.not. decouple_enabled) .and. (trim(comm_middleware) == 'mct' .or. trim(comm_middleware) == 'gtc-dbg')) then
          call log_print_root("comm_middleware: DA coupler using MCT")
          call MCTWorld_init(ncomps, MPI_COMM_WORLD, MPI_DA_GROUP, DA_Id)
 
@@ -294,16 +297,18 @@ contains
             1, num_lon, 1, num_lat, nc_memst, nc_memed, n_max)
          call gt_io_da2nn%init(gt_grid_io, GT_MODE_NAIVE, DA_Color, NN_Color)
          call log_notice_root("grid_transfer: DA IO grid initialized, num_peers="//to_str(gt_grid_io%num_peers))
-      else if ((.not. decouple_enabled) .and. trim(comm_middleware) == 'gtc') then
+      end if
+
+      if ((.not. decouple_enabled) .and. (trim(comm_middleware) == 'gtc' .or. trim(comm_middleware) == 'gtc-dbg')) then
         call log_notice_root("comm_middleware: DA coupler using GTC (C++)")
         block
           double precision :: t0, t1
           t0 = MPI_Wtime()
-          c_grid_io_ptr = gtc_grid_create(MPI_COMM_WORLD, DA_Color, NN_Color, 1, num_lon, 1, num_lat, 1, n_max, nc_memst, nc_memed)
+          c_grid_io_ptr = gtc_grid_create(MPI_COMM_WORLD, DA_Color, 1, num_lon, 1, num_lat, 1, n_max, nc_memst, nc_memed)
           t1 = MPI_Wtime()
           call log_notice_root("GTC: gtc_grid_create(c_grid_io_ptr)      "//to_str(t1-t0, 2)//"s")
           t0 = t1
-          c_grid_ptr = gtc_grid_create(MPI_COMM_WORLD, DA_Color, NN_Color, xst, xed, yst, yed, 1, n_max, 1, svr_ensemble)
+          c_grid_ptr = gtc_grid_create(MPI_COMM_WORLD, DA_Color, xst, xed, yst, yed, 1, n_max, 1, svr_ensemble)
           t1 = MPI_Wtime()
           call log_notice_root("GTC: gtc_grid_create(c_grid_ptr)      "//to_str(t1-t0, 2)//"s")
           t0 = t1
@@ -512,7 +517,8 @@ contains
          end if
          allocate(gt_send_data(local_nlon, local_nlat, dnn_max, svr_ensemble))
          allocate(gt_recv_data_reverse_2stage(local_nlon, local_nlat, dnn_max, svr_ensemble))
-      else if (trim(comm_middleware) == 'gtc') then
+      end if
+      if (trim(comm_middleware) == 'gtc' .or. trim(comm_middleware) == 'gtc-dbg') then
          if (.not. init_from_nn) then
             if (nc_mem > 0) then
                allocate(c_io_send(num_lon, num_lat, dnn_max, nc_mem))
@@ -545,12 +551,15 @@ contains
       call MPI_Comm_rank(MPI_COMM_WORLD, myglobalrank, ierr)
       call MPI_Comm_size(MPI_DA_GROUP, lsize_da, ierr)
 
-      if ((.not. decouple_enabled) .and. trim(comm_middleware) == 'mct') then
+      if ((.not. decouple_enabled) .and. (trim(comm_middleware) == 'mct' .or. trim(comm_middleware) == 'gtc-dbg')) then
          allocate (recvdata(1:avsize))
          allocate (recv_nooverlap(1:av_nsize))
          allocate (nn_data(1:nn_size))
          nn_data_4dview(1:dnn_max, 1:local_nlon, 1:local_nlat, 1:mem_num) => nn_data
          allocate (recv_ncdata(1:nc_size))
+      end if
+      if (trim(comm_middleware) == 'gtc-dbg') then
+         allocate(gtc_dbg_recv_buf(svr_ensemble, dnn_max, local_nlat, local_nlon))
       end if
 
 
@@ -596,6 +605,7 @@ contains
 
       do ts = 1, da_time
          call GPTLstart("letkf_cycles")
+         call log_print_root("GOGOGO letkf_cycles: ts = "//to_str(ts))
          call begin_log_and_timing(TID_LETKF_CYCLE, to_str(ts))
 
          ! TODO: ts - 1 == 0 for the first step after loading checkpoint
@@ -672,6 +682,7 @@ contains
             call MPI_Barrier(MPI_COMM_WORLD, ierr)
             call end_log_and_timing(TID_GBAR_BEFORE_RECV, to_str(ts))
             call GPTLstop("letkf_gbar_before_recv_from_nn")
+            if (ts == da_time) exit
          end if
 
          if (.not. decouple_enabled) then
@@ -707,12 +718,13 @@ contains
       if (allocated(perlin_data)) deallocate (perlin_data)
       if (allocated(nc_data)) deallocate (nc_data)
       if (allocated(temp_data)) deallocate (temp_data)
-      if ((.not. decouple_enabled) .and. trim(comm_middleware) == 'mct') then
+      if ((.not. decouple_enabled) .and. (trim(comm_middleware) == 'mct' .or. trim(comm_middleware) == 'gtc-dbg')) then
          if (associated(recvdata)) deallocate (recvdata)
          if (associated(recv_nooverlap)) deallocate (recv_nooverlap)
          if (associated(nn_data)) deallocate (nn_data)
          if (associated(recv_ncdata)) deallocate (recv_ncdata)
       end if
+      if (allocated(gtc_dbg_recv_buf)) deallocate (gtc_dbg_recv_buf)
    contains
       subroutine letkf_init_members()
          if (init_from_nn) then
@@ -769,7 +781,38 @@ contains
                   end do
                end if
             end if
-            if (trim(comm_middleware) == 'mct') then
+            ! --- GTC IO path (gtc or gtc-dbg): send to NN, recv back ---
+            if (trim(comm_middleware) == 'gtc' .or. trim(comm_middleware) == 'gtc-dbg') then
+               if (nc_mem > 0) then
+                  if (online_perlin_enabled) then
+                     debug_int = 0
+                     do iz = 1, dnn_max
+                        do iy = 1, num_lat
+                           do ix = 1, num_lon
+                              c_io_send(ix, iy, iz, 1) = real(perlin_data(debug_int + 1), kind=kind(c_io_send))
+                              debug_int = debug_int + 1
+                           end do
+                        end do
+                     end do
+                  else
+                     do mem_i = 1, nc_mem
+                        do iz = 1, dnn_max
+                           do iy = 1, num_lat
+                              do ix = 1, num_lon
+                                 c_io_send(ix, iy, iz, mem_i) = real(nc_data(ix, iy, iz, mem_i), kind=kind(c_io_send))
+                              end do
+                           end do
+                        end do
+                     end do
+                  end if
+               end if
+               call gtc_trans_run(c_da2nn_io_ptr, c_io_send, "x:y:z:w")
+               data_from_svr = 0.0
+               call gtc_trans_run(c_nn2da_ptr, data_from_svr, "w:z:y:x")
+               if (trim(comm_middleware) == 'gtc-dbg') gtc_dbg_recv_buf = data_from_svr
+            end if
+            ! --- MCT local path (mct or gtc-dbg): Rearranger within DA ---
+            if (trim(comm_middleware) == 'mct' .or. trim(comm_middleware) == 'gtc-dbg') then
                if (nc_mem > 0) then
                   debug_int = 0
                   do mem_i = 1, nc_mem
@@ -789,7 +832,9 @@ contains
                data_from_svr = reshape(nn_data_4dview(1:dnn_max, 1:local_nlon, 1:local_nlat, 1:mem_num), &
                   shape=[mem_num, dnn_max, local_nlat, local_nlon], &
                   order=[2, 4, 3, 1])
-            else if (trim(comm_middleware) == 'gt') then
+            end if
+            ! --- GT path (gt only) ---
+            if (trim(comm_middleware) == 'gt') then
                if (nc_mem > 0) then
                   if (online_perlin_enabled) then
                      debug_int = 0
@@ -825,34 +870,20 @@ contains
                      end do
                   end do
                end do
-            else if (trim(comm_middleware) == 'gtc') then
-               if (nc_mem > 0) then
-                  if (online_perlin_enabled) then
-                     debug_int = 0
-                     do iz = 1, dnn_max
-                        do iy = 1, num_lat
-                           do ix = 1, num_lon
-                              c_io_send(ix, iy, iz, 1) = real(perlin_data(debug_int + 1), kind=kind(c_io_send))
-                              debug_int = debug_int + 1
-                           end do
-                        end do
-                     end do
-                  else
-                     do mem_i = 1, nc_mem
-                        do iz = 1, dnn_max
-                           do iy = 1, num_lat
-                              do ix = 1, num_lon
-                                 c_io_send(ix, iy, iz, mem_i) = real(nc_data(ix, iy, iz, mem_i), kind=kind(c_io_send))
-                              end do
-                           end do
-                        end do
-                     end do
-                  end if
-               end if
-               call gtc_trans_run(c_da2nn_io_ptr, c_io_send, "x:y:z:w")
-               data_from_svr = 0.0
-               call gtc_trans_run(c_nn2da_ptr, data_from_svr, "w:z:y:x")
             end if
+            ! --- GTC-DBG comparison ---
+            if (trim(comm_middleware) == 'gtc-dbg') then
+               call compare_gtc_vs_mct_4d(gtc_dbg_recv_buf, data_from_svr, &
+                  svr_ensemble, dnn_max, local_nlat, local_nlon, "letkf_init(not_from_nn)")
+            end if
+         end if
+         if (trim(comm_middleware) == 'gtc' .or. trim(comm_middleware) == 'gtc-dbg') then
+            if (allocated(c_io_send)) deallocate(c_io_send)
+            call gtc_trans_destroy(c_da2nn_io_ptr)
+            c_da2nn_io_ptr = c_null_ptr
+            call gtc_grid_destroy(c_grid_io_ptr)
+            c_grid_io_ptr = c_null_ptr
+            call log_notice_root("GTC: released c_da2nn_io_ptr and c_grid_io_ptr after init")
          end if
       end subroutine letkf_init_members
 
@@ -873,13 +904,22 @@ contains
 
       subroutine letkf_recv_from_nn(gt_tag)
          integer, intent(in) :: gt_tag
-         if (trim(comm_middleware) == 'mct') then
+         ! --- GTC recv (gtc or gtc-dbg) ---
+         if (trim(comm_middleware) == 'gtc' .or. trim(comm_middleware) == 'gtc-dbg') then
+            data_from_svr = 0.0
+            call gtc_trans_run(c_nn2da_ptr, data_from_svr, "w:z:y:x")
+            if (trim(comm_middleware) == 'gtc-dbg') gtc_dbg_recv_buf = data_from_svr
+         end if
+         ! --- MCT recv (mct or gtc-dbg) ---
+         if (trim(comm_middleware) == 'mct' .or. trim(comm_middleware) == 'gtc-dbg') then
             call MCT_Recv(DA_AV_NN, R_DA2NN)
             call AttrVect_exportRAttr(DA_AV_NN, "val", nn_data, da_isize)
             data_from_svr = reshape(nn_data_4dview(1:dnn_max, 1:local_nlon, 1:local_nlat, 1:mem_num), &
                shape=[mem_num, dnn_max, local_nlat, local_nlon], &
                order=[2, 4, 3, 1])
-         else if (trim(comm_middleware) == 'gt') then
+         end if
+         ! --- GT recv (gt only) ---
+         if (trim(comm_middleware) == 'gt') then
             gt_recv_data_reverse_2stage = 0.0
             call gt_nn2da_2stage%execute(MPI_COMM_WORLD, gt_recv_data_reverse_2stage, gt_tag)
             do gt_im = 1, svr_ensemble
@@ -891,27 +931,37 @@ contains
                   end do
                end do
             end do
-         else if (trim(comm_middleware) == 'gtc') then
-            data_from_svr = 0.0
-            call gtc_trans_run(c_nn2da_ptr, data_from_svr, "w:z:y:x")
+         end if
+         call log_print_root("GOGOGO letkf_recv_from_nn done.")
+         ! --- GTC-DBG comparison ---
+         if (trim(comm_middleware) == 'gtc-dbg') then
+            call log_print_root("GOGOGO compare_gtc_vs_mct_4d.")
+            call compare_gtc_vs_mct_4d(gtc_dbg_recv_buf, data_from_svr, &
+               svr_ensemble, dnn_max, local_nlat, local_nlon, &
+               "letkf_recv tag="//to_str(gt_tag))
          end if
       end subroutine letkf_recv_from_nn
 
       subroutine letkf_send_to_nn(gt_tag)
          integer, intent(in) :: gt_tag
-         if (trim(comm_middleware) == 'mct') then
+         ! --- GTC send (gtc or gtc-dbg) ---
+         if (trim(comm_middleware) == 'gtc' .or. trim(comm_middleware) == 'gtc-dbg') then
+            call gtc_trans_run(c_da2nn_ptr, data_to_svr, "w:z:y:x")
+         end if
+         ! --- MCT send (mct or gtc-dbg) ---
+         if (trim(comm_middleware) == 'mct' .or. trim(comm_middleware) == 'gtc-dbg') then
             nn_data_4dview = reshape(data_to_svr(1:svr_ensemble, 1:dnn_max, 1:local_nlat, 1:local_nlon), &
                shape=[dnn_max, local_nlon, local_nlat, mem_num], &
                order=[4, 1, 3, 2])
             call AttrVect_importRAttr(DA_AV_NN, "val", nn_data, nn_size)
             call MCT_Send(DA_AV_NN, R_DA2NN)
-         else if (trim(comm_middleware) == 'gt') then
+         end if
+         ! --- GT send (gt only) ---
+         if (trim(comm_middleware) == 'gt') then
             gt_send_data = reshape(real(data_to_svr(1:svr_ensemble, 1:dnn_max, 1:local_nlat, 1:local_nlon), kind=kind(gt_send_data)), &
                shape=[local_nlon, local_nlat, dnn_max, svr_ensemble], &
                order=[4, 3, 2, 1])
             call gt_da2nn_2stage%execute(MPI_COMM_WORLD, gt_send_data, gt_tag)
-         else if (trim(comm_middleware) == 'gtc') then
-            call gtc_trans_run(c_da2nn_ptr, data_to_svr, "w:z:y:x")
          end if
       end subroutine letkf_send_to_nn
 
@@ -1035,7 +1085,7 @@ contains
          integer :: n_start, i, ix, iy, iz, debug_int
          character(len=20) :: tname
 
-         if (trim(comm_middleware) == 'mct') then
+         if (trim(comm_middleware) == 'mct' .or. trim(comm_middleware) == 'gtc-dbg') then
             n_start = 0
             do i = 1, da_nvar
                do iz = 1, da_var_lev(i)
@@ -1120,7 +1170,7 @@ contains
       implicit none
       integer :: groupid
 
-      if ((.not. decouple_enabled) .and. trim(comm_middleware) == 'mct') then
+      if ((.not. decouple_enabled) .and. (trim(comm_middleware) == 'mct' .or. trim(comm_middleware) == 'gtc-dbg')) then
 #if defined ATM_COUPLING
          do groupid = 1, atm_ensemble_group
             call Router_clean(R_DA2ATM(groupid))
@@ -1158,12 +1208,12 @@ contains
          call gt_grid%cleanup()
       end if
 
-      if ((.not. decouple_enabled) .and. trim(comm_middleware) == 'gtc') then
+      if ((.not. decouple_enabled) .and. (trim(comm_middleware) == 'gtc' .or. trim(comm_middleware) == 'gtc-dbg')) then
          if (allocated(c_io_send)) deallocate(c_io_send)
-         call gtc_trans_destroy(c_da2nn_io_ptr)
+         if (c_associated(c_da2nn_io_ptr)) call gtc_trans_destroy(c_da2nn_io_ptr)
          call gtc_trans_destroy(c_da2nn_ptr)
          call gtc_trans_destroy(c_nn2da_ptr)
-         call gtc_grid_destroy(c_grid_io_ptr)
+         if (c_associated(c_grid_io_ptr)) call gtc_grid_destroy(c_grid_io_ptr)
          call gtc_grid_destroy(c_grid_ptr)
       end if
 
@@ -1185,5 +1235,90 @@ contains
          static_string(i:i) = ts
       end do
    end function static_string
+
+   subroutine compare_gtc_vs_mct_4d(gtc_arr, mct_arr, n1, n2, n3, n4, tag)
+      use, intrinsic :: ieee_arithmetic
+      implicit none
+      integer, intent(in) :: n1, n2, n3, n4
+      real(4), intent(in) :: gtc_arr(n1, n2, n3, n4)
+      real(4), intent(in) :: mct_arr(n1, n2, n3, n4)
+      character(len=*), intent(in) :: tag
+      integer :: i, j, k, l, gtc_nan_cnt, mct_nan_cnt, diff_cnt
+      real(4) :: max_diff, cur_diff
+      integer :: first_nan_i(4), first_diff_i(4)
+      real(4) :: first_nan_gtc, first_nan_mct, first_diff_gtc, first_diff_mct
+      logical :: found_nan, found_diff
+      real(4), parameter :: eps = 1.0e-6
+      character(len=32) :: s_max_diff, s_nan_mct, s_diff_gtc, s_diff_mct
+      integer :: cmp_ierr
+
+      gtc_nan_cnt = 0; mct_nan_cnt = 0; diff_cnt = 0
+      max_diff = 0.0; found_nan = .false.; found_diff = .false.
+      first_nan_i = 0; first_diff_i = 0
+
+      do l = 1, n4
+        do k = 1, n3
+          do j = 1, n2
+            do i = 1, n1
+              if (ieee_is_nan(gtc_arr(i,j,k,l))) then
+                gtc_nan_cnt = gtc_nan_cnt + 1
+                if (.not. found_nan) then
+                  found_nan = .true.
+                  first_nan_i = [i, j, k, l]
+                  first_nan_gtc = gtc_arr(i,j,k,l)
+                  first_nan_mct = mct_arr(i,j,k,l)
+                end if
+              end if
+              if (ieee_is_nan(mct_arr(i,j,k,l))) then
+                mct_nan_cnt = mct_nan_cnt + 1
+              end if
+              if (.not. ieee_is_nan(gtc_arr(i,j,k,l)) .and. .not. ieee_is_nan(mct_arr(i,j,k,l))) then
+                cur_diff = abs(gtc_arr(i,j,k,l) - mct_arr(i,j,k,l))
+                if (cur_diff > max_diff) max_diff = cur_diff
+                if (cur_diff > eps) then
+                  diff_cnt = diff_cnt + 1
+                  if (.not. found_diff) then
+                    found_diff = .true.
+                    first_diff_i = [i, j, k, l]
+                    first_diff_gtc = gtc_arr(i,j,k,l)
+                    first_diff_mct = mct_arr(i,j,k,l)
+                  end if
+                end if
+              end if
+            end do
+          end do
+        end do
+      end do
+
+      call log_print_root("GOGOGO compare_gtc_vs_mct_4d 1.0.")
+      write(s_max_diff, '(ES12.5)') max_diff
+      if (gtc_nan_cnt == 0 .and. mct_nan_cnt == 0 .and. diff_cnt == 0) then
+        call log_print_root("GOGOGO [GTC-DBG] FUCK if 1.0")
+        call log_notice("[GTC-DBG] "//trim(tag)//": PASS  max_diff="//trim(adjustl(s_max_diff)))
+        call log_print_root("[GTC-DBG] "//trim(tag)//": PASS  max_diff="//trim(adjustl(s_max_diff)))
+      else
+        call log_print_root("GOGOGO [GTC-DBG] FUCK else 1.0")
+        call log_notice("[GTC-DBG] "//trim(tag)//": FAIL  GTC_NaN="// &
+          to_str(gtc_nan_cnt)//" MCT_NaN="//to_str(mct_nan_cnt)// &
+          " diff_cnt="//to_str(diff_cnt)//" max_diff="//trim(adjustl(s_max_diff)))
+        if (found_nan) then
+          write(s_nan_mct, '(ES12.5)') first_nan_mct
+          call log_notice("[GTC-DBG]   first_nan at ("// &
+            to_str(first_nan_i(1))//","//to_str(first_nan_i(2))//","// &
+            to_str(first_nan_i(3))//","//to_str(first_nan_i(4))//")  MCT_val="// &
+            trim(adjustl(s_nan_mct)))
+        end if
+        if (found_diff) then
+          write(s_diff_gtc, '(ES12.5)') first_diff_gtc
+          write(s_diff_mct, '(ES12.5)') first_diff_mct
+          call log_notice("[GTC-DBG]   first_diff at ("// &
+            to_str(first_diff_i(1))//","//to_str(first_diff_i(2))//","// &
+            to_str(first_diff_i(3))//","//to_str(first_diff_i(4))//")  GTC="// &
+            trim(adjustl(s_diff_gtc))//" MCT="//trim(adjustl(s_diff_mct)))
+        end if
+        call MPI_Abort(MPI_COMM_WORLD, 1, cmp_ierr)
+      end if
+      call log_print_root("GOGOGO [GTC-DBG] FUCK END")
+   end subroutine compare_gtc_vs_mct_4d
 
 end module da_coupler

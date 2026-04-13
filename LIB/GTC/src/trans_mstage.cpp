@@ -7,7 +7,6 @@
 #include "trans.h"
 
 #define GTC_DEBUG 1
-#warning "FAST GTC"
 
 #define GTC_MSTAGE_MAX_STAGES    8
 #define GTC_MSTAGE_MAX_CHAIN_LEN (GTC_MSTAGE_MAX_STAGES + 1)
@@ -54,6 +53,12 @@ struct gtc_mstage_action {
     };
 };
 
+struct gtc_mstage_peer_group {
+    int peer_rank;
+    int buf_offset;
+    int total_count;
+};
+
 struct gtc_mstage_stage_info {
     std::vector<gtc_mstage_action> sends;
     std::vector<int> send_buf_offsets;
@@ -62,6 +67,9 @@ struct gtc_mstage_stage_info {
     std::vector<gtc_mstage_action> recvs;
     std::vector<int> recv_buf_offsets;
     int total_recv_size;
+
+    std::vector<gtc_mstage_peer_group> send_peers;
+    std::vector<gtc_mstage_peer_group> recv_peers;
 };
 
 struct gtc_trans_mstage {
@@ -85,6 +93,8 @@ struct gtc_trans_mstage {
 
     /* pre-allocated MPI request buffer (sized to max sends+recvs across stages) */
     std::vector<MPI_Request> reqs_buf;
+
+    bool ondemand_buffer = false;
 };
 
 void calc_naive_chains(gtc_trans_mstage* sm, gtc_grid* g, int sender_color, int recv_color);
@@ -95,6 +105,8 @@ void distribute_chain_descriptors(gtc_trans* t);
 void distribute_chain_descriptors_2stage_grouping_fast(gtc_trans_mstage* sm, gtc_grid* g, int sender_color, int recv_color);
 void distribute_chain_descriptors_3stage_grouping_fast(gtc_trans_mstage* sm, gtc_grid* g, int sender_color, int recv_color);
 void build_chain_actions(gtc_trans* t);
+void allocate_buffers(gtc_trans_mstage* sm);
+void deallocate_buffers(gtc_trans_mstage* sm);
 
 gtc_trans_mstage* gtc_trans_mstage_create()
 {
@@ -105,11 +117,8 @@ gtc_trans_mstage* gtc_trans_mstage_create()
 
 void gtc_trans_mstage_destroy(gtc_trans_mstage* sm)
 {
-    if (!sm)
-        return;
-    for (auto p : sm->send_bufs) free(p);
-    for (auto p : sm->recv_bufs) free(p);
-    for (auto p : sm->fwd_bufs) free(p);
+    if (!sm) return;
+    deallocate_buffers(sm);
     delete sm;
 }
 
@@ -123,9 +132,9 @@ void gtc_trans_mstage_set_style_int(gtc_trans* t, int style)
     if (style == 97) {
         gtc_trans_mstage_set_style(t, "naive");
     } else if (style == 98) {
-        gtc_trans_mstage_set_style(t, "3stage-fastsetup");
+        gtc_trans_mstage_set_style(t, "3stage+fastsetup+ondemandbuffer");
     } else if (style == 99) {
-        gtc_trans_mstage_set_style(t, "3stage-fastsetup");
+        gtc_trans_mstage_set_style(t, "3stage+fastsetup+ondemandbuffer");
     } else {
         fprintf(stderr, "gtc_trans_mstage_set_style_int: unknown style int %d\n", style);
         MPI_Abort(MPI_COMM_WORLD, 1);
@@ -138,29 +147,39 @@ void gtc_trans_mstage_setup(gtc_trans* t)
     gtc_trans_mstage* sm = t->sm;
     gtc_grid* g          = t->grid;
 
-    if (sm->style_name == "naive") {
+    auto has = [&](std::string &sn, const char* f) { return sn.find(f) != std::string::npos; };
+
+    if (has(sm->style_name, "naive")) {
         calc_naive_chains(sm, g, t->sender_color, t->recv_color);
-        distribute_chain_descriptors(t);
-        build_chain_actions(t);
-    } else if (sm->style_name == "2stage") {
-        calc_2stage_grouping_chains(sm, g, t->sender_color, t->recv_color);
-        distribute_chain_descriptors(t);
-        build_chain_actions(t);
-    } else if (sm->style_name == "3stage") {
+    } else if (has(sm->style_name, "3stage")) {
         calc_3stage_grouping_chains(sm, g, t->sender_color, t->recv_color);
-        distribute_chain_descriptors(t);
-        build_chain_actions(t);
-    } else if (sm->style_name == "2stage-fastsetup") {
+    } else if (has(sm->style_name, "2stage")) {
         calc_2stage_grouping_chains(sm, g, t->sender_color, t->recv_color);
-        distribute_chain_descriptors_2stage_grouping_fast(sm, g, t->sender_color, t->recv_color);
-        build_chain_actions(t);
-    } else if (sm->style_name == "3stage-fastsetup") {
-        calc_3stage_grouping_chains(sm, g, t->sender_color, t->recv_color);
-        distribute_chain_descriptors_3stage_grouping_fast(sm, g, t->sender_color, t->recv_color);
-        build_chain_actions(t);
     } else {
         fprintf(stderr, "gtc_trans_mstage_setup: unknown style \"%s\"\n", sm->style_name.c_str());
         MPI_Abort(MPI_COMM_WORLD, 1);
+    }
+
+    if (!has(sm->style_name, "fastsetup")) {
+        distribute_chain_descriptors(t);
+    } else {
+        if (has(sm->style_name, "3stage"))
+            distribute_chain_descriptors_3stage_grouping_fast(sm, g, t->sender_color, t->recv_color);
+        else if (has(sm->style_name, "2stage"))
+            distribute_chain_descriptors_2stage_grouping_fast(sm, g, t->sender_color, t->recv_color);
+        else {
+            fprintf(stderr, "gtc_trans_mstage_setup: unknown fast setup \"%s\"\n", sm->style_name.c_str());
+            MPI_Abort(MPI_COMM_WORLD, 1);
+        }
+    }
+
+    build_chain_actions(t);
+
+    if (!has(sm->style_name, "ondemandbuffer")) {
+        sm->ondemand_buffer = false;
+        allocate_buffers(sm);
+    } else {
+        sm->ondemand_buffer = true;
     }
 
 #if GTC_DEBUG
@@ -177,6 +196,8 @@ template<typename T> void gtc_trans_mstage_run(gtc_trans* t, MPI_Comm comm, T* d
 {
     gtc_grid* g          = t->grid;
     gtc_trans_mstage* sm = t->sm;
+
+    if (sm->ondemand_buffer) allocate_buffers(sm);
 
     for (int s = 0; s < sm->num_stages; s++) {
         auto& st  = sm->stages[s];
@@ -197,22 +218,14 @@ template<typename T> void gtc_trans_mstage_run(gtc_trans* t, MPI_Comm comm, T* d
             }
         }
 
-        /* Post Irecv */
-        for (int i = 0; i < (int)st.recvs.size(); i++) {
-            const auto& act = st.recvs[i];
-            MPI_Irecv(
-                &rbuf[st.recv_buf_offsets[i]], act.payload_count * (int)sizeof(T), MPI_BYTE, act.peer_rank, 8310 + s, comm,
-                &sm->reqs_buf[nreqs++]
-            );
+        /* Post Irecv (aggregated per peer) */
+        for (const auto& pg : st.recv_peers) {
+            MPI_Irecv(&rbuf[pg.buf_offset], pg.total_count * (int)sizeof(T), MPI_BYTE, pg.peer_rank, 8310 + s, comm, &sm->reqs_buf[nreqs++]);
         }
 
-        /* Post Isend */
-        for (int i = 0; i < (int)st.sends.size(); i++) {
-            const auto& act = st.sends[i];
-            MPI_Isend(
-                &sbuf[st.send_buf_offsets[i]], act.payload_count * (int)sizeof(T), MPI_BYTE, act.peer_rank, 8310 + s, comm,
-                &sm->reqs_buf[nreqs++]
-            );
+        /* Post Isend (aggregated per peer) */
+        for (const auto& pg : st.send_peers) {
+            MPI_Isend(&sbuf[pg.buf_offset], pg.total_count * (int)sizeof(T), MPI_BYTE, pg.peer_rank, 8310 + s, comm, &sm->reqs_buf[nreqs++]);
         }
 
         /* Waitall */
@@ -232,10 +245,14 @@ template<typename T> void gtc_trans_mstage_run(gtc_trans* t, MPI_Comm comm, T* d
             }
         }
     }
+
+    if (sm->ondemand_buffer) deallocate_buffers(sm);
 }
 
 template void gtc_trans_mstage_run<float>(gtc_trans*, MPI_Comm, float*, const int[4]);
 template void gtc_trans_mstage_run<double>(gtc_trans*, MPI_Comm, double*, const int[4]);
+template void gtc_trans_mstage_run<int8_t>(gtc_trans*, MPI_Comm, int8_t*, const int[4]);
+template void gtc_trans_mstage_run<int16_t>(gtc_trans*, MPI_Comm, int16_t*, const int[4]);
 template void gtc_trans_mstage_run<int32_t>(gtc_trans*, MPI_Comm, int32_t*, const int[4]);
 template void gtc_trans_mstage_run<int64_t>(gtc_trans*, MPI_Comm, int64_t*, const int[4]);
 
@@ -742,8 +759,10 @@ void distribute_chain_descriptors_2stage_grouping_fast(gtc_trans_mstage* sm, gtc
 
         for (int si = s_start; si < s_end; si++) {
             for (int ri = r_start; ri < r_end; ri++) {
+                int pc = grid_overlap_count(all_grids, senders[si], recvers[ri]);
+                if (pc == 0) continue;
                 gtc_mstage_desc d = {};
-                d.payload_count = grid_overlap_count(all_grids, senders[si], recvers[ri]);
+                d.payload_count = pc;
                 d.chain_len = 3;
                 d.chain[0] = senders[si];
                 d.chain[1] = my_rank;
@@ -762,11 +781,13 @@ void distribute_chain_descriptors_2stage_grouping_fast(gtc_trans_mstage* sm, gtc
         int my_rg = my_ridx / rgrp_size;
 
         for (int si = 0; si < S; si++) {
+            int pc = grid_overlap_count(all_grids, senders[si], my_rank);
+            if (pc == 0) continue;
             int sg   = si / sgrp_size;
             int slot = sg * Gr + my_rg;
 
             gtc_mstage_desc d = {};
-            d.payload_count = grid_overlap_count(all_grids, senders[si], my_rank);
+            d.payload_count = pc;
             d.chain_len = 3;
             d.chain[0] = senders[si];
             d.chain[1] = fwd_ranks[slot];
@@ -848,8 +869,10 @@ void distribute_chain_descriptors_3stage_grouping_fast(gtc_trans_mstage* sm, gtc
                 int r_end   = std::min(r_start + rgrp_size, R);
                 int fwd2_slot = ssg * total_receiver_subgroups + rsi;
                 for (int ri = r_start; ri < r_end; ri++) {
+                    int pc = grid_overlap_count(all_grids, senders[si], recvers[ri]);
+                    if (pc == 0) continue;
                     gtc_mstage_desc d = {};
-                    d.payload_count = grid_overlap_count(all_grids, senders[si], recvers[ri]);
+                    d.payload_count = pc;
                     d.chain_len = 4;
                     d.chain[0] = senders[si];
                     d.chain[1] = my_rank;
@@ -880,8 +903,10 @@ void distribute_chain_descriptors_3stage_grouping_fast(gtc_trans_mstage* sm, gtc
             int fwd1_slot = sg * Gr1 + rsg;
             for (int si = s_start; si < s_end; si++) {
                 for (int ri = r_start; ri < r_end; ri++) {
+                    int pc = grid_overlap_count(all_grids, senders[si], recvers[ri]);
+                    if (pc == 0) continue;
                     gtc_mstage_desc d = {};
-                    d.payload_count = grid_overlap_count(all_grids, senders[si], recvers[ri]);
+                    d.payload_count = pc;
                     d.chain_len = 4;
                     d.chain[0] = senders[si];
                     d.chain[1] = fwd1_ranks[fwd1_slot];
@@ -903,13 +928,15 @@ void distribute_chain_descriptors_3stage_grouping_fast(gtc_trans_mstage* sm, gtc
         int my_rsg  = my_grsl / Gr2;
 
         for (int si = 0; si < S; si++) {
+            int pc = grid_overlap_count(all_grids, senders[si], my_rank);
+            if (pc == 0) continue;
             int gssl = si / sgrp_size;
             int ssg  = gssl / Gs2;
             int fwd1_slot = gssl * Gr1 + my_rsg;
             int fwd2_slot = ssg * total_receiver_subgroups + my_grsl;
 
             gtc_mstage_desc d = {};
-            d.payload_count = grid_overlap_count(all_grids, senders[si], my_rank);
+            d.payload_count = pc;
             d.chain_len = 4;
             d.chain[0] = senders[si];
             d.chain[1] = fwd1_ranks[fwd1_slot];
@@ -1051,6 +1078,30 @@ void build_chain_actions(gtc_trans* t)
             st.recv_buf_offsets[i] = st.total_recv_size;
             st.total_recv_size += st.recvs[i].payload_count;
         }
+
+        for (int i = 0; i < (int)st.sends.size(); ) {
+            int j = i;
+            while (j < (int)st.sends.size() && st.sends[j].peer_rank == st.sends[i].peer_rank) j++;
+            gtc_mstage_peer_group pg;
+            pg.peer_rank = st.sends[i].peer_rank;
+            pg.buf_offset = st.send_buf_offsets[i];
+            pg.total_count = 0;
+            for (int k = i; k < j; k++) pg.total_count += st.sends[k].payload_count;
+            st.send_peers.push_back(pg);
+            i = j;
+        }
+
+        for (int i = 0; i < (int)st.recvs.size(); ) {
+            int j = i;
+            while (j < (int)st.recvs.size() && st.recvs[j].peer_rank == st.recvs[i].peer_rank) j++;
+            gtc_mstage_peer_group pg;
+            pg.peer_rank = st.recvs[i].peer_rank;
+            pg.buf_offset = st.recv_buf_offsets[i];
+            pg.total_count = 0;
+            for (int k = i; k < j; k++) pg.total_count += st.recvs[k].payload_count;
+            st.recv_peers.push_back(pg);
+            i = j;
+        }
     }
 #if GTC_DEBUG
     {
@@ -1060,27 +1111,6 @@ void build_chain_actions(gtc_trans* t)
              agg.self, agg.avg, agg.min, agg.loc_min, agg.max, agg.loc_max);
     }
 #endif
-    /* ============================================================ */
-    /* Phase 4: Pre-allocate buffers (sized for double = max type)  */
-    /* ============================================================ */
-    double t4 = MPI_Wtime();
-    sm->send_bufs.resize(sm->num_stages, nullptr);
-    sm->recv_bufs.resize(sm->num_stages, nullptr);
-    for (int s = 0; s < sm->num_stages; s++) {
-        if (sm->stages[s].total_send_size > 0)
-            sm->send_bufs[s] = malloc(sm->stages[s].total_send_size * sizeof(double));
-        if (sm->stages[s].total_recv_size > 0)
-            sm->recv_bufs[s] = malloc(sm->stages[s].total_recv_size * sizeof(double));
-    }
-    sm->fwd_bufs.resize(sm->fwd_sizes.size(), nullptr);
-    for (int i = 0; i < (int)sm->fwd_sizes.size(); i++) sm->fwd_bufs[i] = malloc(sm->fwd_sizes[i] * sizeof(double));
-
-    int max_reqs = 0;
-    for (int s = 0; s < sm->num_stages; s++) {
-        int n = (int)sm->stages[s].sends.size() + (int)sm->stages[s].recvs.size();
-        if (n > max_reqs) max_reqs = n;
-    }
-    sm->reqs_buf.resize(max_reqs);
 #if GTC_DEBUG
     {
         constexpr double TO_MB = 1.0 / (1024.0 * 1024.0);
@@ -1090,21 +1120,24 @@ void build_chain_actions(gtc_trans* t)
             recv_bytes += sm->stages[s].total_recv_size * sizeof(double);
         }
         for (int i = 0; i < (int)sm->fwd_sizes.size(); i++) fwd_bytes += sm->fwd_sizes[i] * sizeof(double);
-        double dt = MPI_Wtime() - t4;
         double total_mb = (send_bytes + fwd_bytes + recv_bytes) * TO_MB;
-        double vals[5] = { dt, total_mb, send_bytes * TO_MB, fwd_bytes * TO_MB, recv_bytes * TO_MB };
-        mys_aggregate_t aggs[5];
-        mys_aggregate_analysis_array(5, vals, aggs);
-        DLOG(0, "mstage Phase4 alloc     | self %6.3f | avg %6.3f | min %6.3f (%6d) | max %6.3f (%6d)",
+        double vals[4] = { total_mb, send_bytes * TO_MB, fwd_bytes * TO_MB, recv_bytes * TO_MB };
+        mys_aggregate_t aggs[4];
+        mys_aggregate_analysis_array(4, vals, aggs);
+        DLOG(0, "mstage buf_sizes        | total    MB | self %6.2f | avg %6.2f | min %6.2f (%6d) | max %6.2f (%6d)",
              aggs[0].self, aggs[0].avg, aggs[0].min, aggs[0].loc_min, aggs[0].max, aggs[0].loc_max);
-        DLOG(0, "  total    MB           | self %6.2f | avg %6.2f | min %6.2f (%6d) | max %6.2f (%6d)",
-             aggs[1].self, aggs[1].avg, aggs[1].min, aggs[1].loc_min, aggs[1].max, aggs[1].loc_max);
         DLOG(0, "  send_buf MB           | self %6.2f | avg %6.2f | min %6.2f (%6d) | max %6.2f (%6d)",
-             aggs[2].self, aggs[2].avg, aggs[2].min, aggs[2].loc_min, aggs[2].max, aggs[2].loc_max);
+             aggs[1].self, aggs[1].avg, aggs[1].min, aggs[1].loc_min, aggs[1].max, aggs[1].loc_max);
         DLOG(0, "  fwd_buf  MB           | self %6.2f | avg %6.2f | min %6.2f (%6d) | max %6.2f (%6d)",
-             aggs[3].self, aggs[3].avg, aggs[3].min, aggs[3].loc_min, aggs[3].max, aggs[3].loc_max);
+             aggs[2].self, aggs[2].avg, aggs[2].min, aggs[2].loc_min, aggs[2].max, aggs[2].loc_max);
         DLOG(0, "  recv_buf MB           | self %6.2f | avg %6.2f | min %6.2f (%6d) | max %6.2f (%6d)",
-             aggs[4].self, aggs[4].avg, aggs[4].min, aggs[4].loc_min, aggs[4].max, aggs[4].loc_max);
+             aggs[3].self, aggs[3].avg, aggs[3].min, aggs[3].loc_min, aggs[3].max, aggs[3].loc_max);
+        for (int s = 0; s < sm->num_stages; s++) {
+            const auto& st = sm->stages[s];
+            DLOG(0, "  stage %d: send_actions=%d send_peers=%d recv_actions=%d recv_peers=%d max_reqs=%d",
+                 s, (int)st.sends.size(), (int)st.send_peers.size(), (int)st.recvs.size(), (int)st.recv_peers.size(),
+                 (int)st.send_peers.size() + (int)st.recv_peers.size());
+        }
     }
 #endif
     /* ============================================================ */
@@ -1133,3 +1166,34 @@ void build_chain_actions(gtc_trans* t)
 #endif
 }
 
+void allocate_buffers(gtc_trans_mstage* sm)
+{
+    if (!sm->send_bufs.empty()) return;
+    sm->send_bufs.resize(sm->num_stages, nullptr);
+    sm->recv_bufs.resize(sm->num_stages, nullptr);
+    for (int s = 0; s < sm->num_stages; s++) {
+        if (sm->stages[s].total_send_size > 0)
+            sm->send_bufs[s] = malloc(sm->stages[s].total_send_size * sizeof(double));
+        if (sm->stages[s].total_recv_size > 0)
+            sm->recv_bufs[s] = malloc(sm->stages[s].total_recv_size * sizeof(double));
+    }
+    sm->fwd_bufs.resize(sm->fwd_sizes.size(), nullptr);
+    for (int i = 0; i < (int)sm->fwd_sizes.size(); i++) sm->fwd_bufs[i] = malloc(sm->fwd_sizes[i] * sizeof(double));
+    int max_reqs = 0;
+    for (int s = 0; s < sm->num_stages; s++) {
+        int n = (int)sm->stages[s].send_peers.size() + (int)sm->stages[s].recv_peers.size();
+        if (n > max_reqs) max_reqs = n;
+    }
+    sm->reqs_buf.resize(max_reqs);
+}
+
+void deallocate_buffers(gtc_trans_mstage* sm)
+{
+    for (auto p : sm->send_bufs) free(p);
+    for (auto p : sm->recv_bufs) free(p);
+    for (auto p : sm->fwd_bufs) free(p);
+    sm->send_bufs.clear();
+    sm->recv_bufs.clear();
+    sm->fwd_bufs.clear();
+    sm->reqs_buf.clear();
+}

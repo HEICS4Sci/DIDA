@@ -12,7 +12,9 @@
 # python3 calc_mem.py --from-namelist ../test/namelists/half-test/s128/m7680.input --O 9623 --M 102400 --B-mct 8
 # python3 calc_mem.py --from-namelist ../test/namelists/half-test/s128/m10224.input --O 9623 --M 102400 --B-mct 8
 
-python3 calc_mem.py --from-namelist ../test/namelists/perf-test/s264/10250.input --O 200 --M 102400 --B-mct 8
+python3 calc_mem.py --from-namelist ../test/namelists/wcy.input --O 4000 --M 102400 --B-mct 8
+
+# python3 calc_mem.py --from-namelist ../test/namelists/perf-test/s264/10250.input --O 200 --M 102400 --B-mct 8
 # python3 calc_mem.py --from-namelist ../test/namelists/perf-test/s264/7700.input --O 200 --M 102400 --B-mct 8
 
 # python3 calc_mem.py --from-namelist ../test/namelists/fuxi_16mem.input --O 57122 --M 102400 --B-mct 8

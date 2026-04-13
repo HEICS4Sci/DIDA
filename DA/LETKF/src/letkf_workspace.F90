@@ -300,7 +300,7 @@ contains
   ! 临时基准：mempool 分配 + C 矩阵生成 + Fortran syevd + C 正确性检查
   subroutine letkf_workspace_syevd_bench_tmp(comm_bench)
     integer, intent(in) :: comm_bench
-    integer, parameter :: n_bench = 10250
+    integer, parameter :: n_bench = 10240
     integer, parameter :: n_warmup = 3
     integer, parameter :: n_round = 3
     character(len=1024) :: msg

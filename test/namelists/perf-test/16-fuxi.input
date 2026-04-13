@@ -44,11 +44,11 @@
     cfuxi_data_duplication          = 16
     atm_group = 0
     atm_group_num = 0
-    atm_stride = 2048
+    atm_stride = 16
     atm_root = 0
-    da_group = 2048
+    da_group = 16
     da_group_num = 1
-    da_stride = 2048
+    da_stride = 16
     da_px = 0 ! 经度
     da_py = 0 ! 纬度
     da_proc_partition = 'lon_contiguous' ! lat_contiguous

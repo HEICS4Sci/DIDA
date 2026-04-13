@@ -36,6 +36,8 @@ void gtc_trans_mstage_set_style(gtc_trans *t, const char *style);
 void gtc_trans_mstage_set_style_int(gtc_trans *t, int style); // old API
 void gtc_trans_run_f32(gtc_trans *transfer, float   *data, const char *data_layout);
 void gtc_trans_run_f64(gtc_trans *transfer, double  *data, const char *data_layout);
+void gtc_trans_run_i8(gtc_trans *transfer, int8_t *data, const char *data_layout);
+void gtc_trans_run_i16(gtc_trans *transfer, int16_t *data, const char *data_layout);
 void gtc_trans_run_i32(gtc_trans *transfer, int32_t *data, const char *data_layout);
 void gtc_trans_run_i64(gtc_trans *transfer, int64_t *data, const char *data_layout);
 

@@ -44,7 +44,9 @@ program dida
   character(len=16) :: test_env
   character(256) namelist_path_dida, namelist_path_ATM
   real(8) :: t0, t1
+  real(8) :: tpn0, tpn1
   real(8) :: elapsed
+  real(8) :: elapsedpn
   character(8) :: mpi_init_date
   character(10) :: mpi_init_time
   character(len=32) :: mpi_ts_str
@@ -92,6 +94,22 @@ program dida
     call MPI_Barrier(MPI_COMM_WORLD, ierr)
     t1 = MPI_Wtime()
     elapsed = t1 - t0
+
+    tpn0 = MPI_Wtime()
+    call MPI_Barrier(MPI_COMM_WORLD, ierr)
+    tpn1 = MPI_Wtime()
+    elapsedpn = tpn1 - tpn0
+    if (myglobalrank == 0) then
+      write (*, '(a,f14.6,a)') ' [DIDA] second MPI_Barrier elapsed: ', elapsedpn, ' s'
+    end if
+
+    tpn0 = MPI_Wtime()
+    call MPI_Barrier(MPI_COMM_WORLD, ierr)
+    tpn1 = MPI_Wtime()
+    elapsedpn = tpn1 - tpn0
+    if (myglobalrank == 0) then
+      write (*, '(a,f14.6,a)') ' [DIDA] third MPI_Barrier elapsed: ', elapsedpn, ' s'
+    end if
 
     if (myglobalrank == 0) then
       call date_and_time(date=mpi_init_date, time=mpi_init_time)

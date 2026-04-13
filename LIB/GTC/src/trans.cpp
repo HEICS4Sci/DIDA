@@ -57,5 +57,7 @@ void gtc_trans_run(gtc_trans *t, T *d, const char *layout) {
 
 void gtc_trans_run_f32(gtc_trans *t, float *d, const char *layout)    { gtc_trans_run<float>(t, d, layout); }
 void gtc_trans_run_f64(gtc_trans *t, double *d, const char *layout)   { gtc_trans_run<double>(t, d, layout); }
+void gtc_trans_run_i8(gtc_trans *t, int8_t *d, const char *layout)    { gtc_trans_run<int8_t>(t, d, layout); }
+void gtc_trans_run_i16(gtc_trans *t, int16_t *d, const char *layout)  { gtc_trans_run<int16_t>(t, d, layout); }
 void gtc_trans_run_i32(gtc_trans *t, int32_t *d, const char *layout)  { gtc_trans_run<int32_t>(t, d, layout); }
 void gtc_trans_run_i64(gtc_trans *t, int64_t *d, const char *layout)  { gtc_trans_run<int64_t>(t, d, layout); }

@@ -103,5 +103,7 @@ void gtc_trans_naive_run(gtc_trans *transfer,
 
 template void gtc_trans_naive_run<float>(gtc_trans*, MPI_Comm, float*, const int[4]);
 template void gtc_trans_naive_run<double>(gtc_trans*, MPI_Comm, double*, const int[4]);
+template void gtc_trans_naive_run<int8_t>(gtc_trans*, MPI_Comm, int8_t*, const int[4]);
+template void gtc_trans_naive_run<int16_t>(gtc_trans*, MPI_Comm, int16_t*, const int[4]);
 template void gtc_trans_naive_run<int32_t>(gtc_trans*, MPI_Comm, int32_t*, const int[4]);
 template void gtc_trans_naive_run<int64_t>(gtc_trans*, MPI_Comm, int64_t*, const int[4]);
