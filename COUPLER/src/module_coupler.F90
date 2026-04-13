@@ -26,6 +26,8 @@ contains
 
     open (10, file=file_path, status='old')
     read (10, nml=namelist_total)
+    rewind (10)
+    read (10, nml=namelist_checkpoint)
     close (10)
 
     da_proc_partition = to_lower_ascii(trim(adjustl(da_proc_partition)))

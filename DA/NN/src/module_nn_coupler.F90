@@ -551,8 +551,17 @@ contains
     delta_time = end_time - da_start_time
     da_time = ceiling((delta_time%days*86400 + delta_time%hours*3600 + delta_time%minutes*60 + delta_time%seconds)/da_in_seconds)
 
+    if (restart_ts > 0) then
+      call log_notice_root("NN checkpoint restart: skipping ts 1.."//to_str(restart_ts - 1) &
+         //", resuming from ts="//to_str(restart_ts))
+    end if
+
     ! 进入同化循环：等待 LETKF 消息 (MCT_Recv / gt 6001+ts)，推理后发回 (MCT_Send / gt 8001+ts)
     do ts = 1, da_time
+      ! ts < restart_ts: DA also cycles, skip to avoid communication deadlock
+      ! 但第一步 (ts==1) 必须完整执行一次，需与 LETKF 侧保持一致，否则会通信不匹配
+      if (ts < restart_ts .and. ts /= 1) cycle
+
 
       if ((.not. decouple_enabled) .and. DIDA_gbar_enabled) then
         call GPTLstart("nn_gbar_before_recv_from_letkf")

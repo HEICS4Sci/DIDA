@@ -75,11 +75,20 @@ module coupler_config
   character(30)   :: vert_coord_scheme    = 'hybrid'
   character(30)   :: vert_coord_template  = 'N/A'
 
+  ! checkpoint 参数（由 namelist_checkpoint 读取）
   logical :: checkpoint_enabled = .false.
   integer :: checkpoint_freq = 0
-  character(256) :: checkpoint_path
+  character(256) :: checkpoint_path = ''
   integer :: double_checkpoint = 0
+  integer :: restart_ts = 0
 
+  namelist /namelist_checkpoint/ &
+    checkpoint_enabled , &
+    checkpoint_freq    , &
+    checkpoint_path    , &
+    double_checkpoint  , &
+    restart_ts
+    
   character(30)  :: atm_mpas2atm_time
   integer :: atm_phase_diff
   integer :: da_endnn_in_seconds
@@ -162,10 +171,6 @@ module coupler_config
     init_from_nn          , &
     forcing_path         , &
     obs_root_path        , &
-    checkpoint_enabled         , &
-    checkpoint_freq       , &
-    checkpoint_path       , &
-    double_checkpoint     , &
     num_lon               , &
     num_lat               , &
     num_lev               , &

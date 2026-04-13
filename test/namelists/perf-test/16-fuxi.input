@@ -7,10 +7,6 @@
     init_from_nn = .true.   ! 若为 .false.，则 LETKF 进程数须大于等于 NN 进程数
     obs_root_path = '/home/share/zhouyongxiao/share/fuxi-init/hres_init/'
     forcing_path  = '/home/share/zhouyongxiao/share/fuxi-init/forcing/'  ! Fuxi 需要海温强迫，不参与同化
-    checkpoint_path = '/online1/thdida_group/share/dida26_checkpoint'
-    checkpoint_enabled = .false.
-    checkpoint_freq = 2
-    double_checkpoint = 0
     num_lon = 3600
     num_lat = 1801
     num_lev = 13
@@ -44,11 +40,11 @@
     cfuxi_data_duplication          = 16
     atm_group = 0
     atm_group_num = 0
-    atm_stride = 16
+    atm_stride = 2880
     atm_root = 0
-    da_group = 16
+    da_group = 2880
     da_group_num = 1
-    da_stride = 16
+    da_stride = 2880
     da_px = 0 ! 经度
     da_py = 0 ! 纬度
     da_proc_partition = 'lon_contiguous' ! lat_contiguous
@@ -71,6 +67,14 @@
     da_obs_comm_ngroup = 1
     da_write_obs = .false.
     da_write_obs_duplication = 4
+/
+
+&namelist_checkpoint
+    checkpoint_enabled = .false.
+    checkpoint_freq = 0
+    checkpoint_path = ''
+    double_checkpoint = 0
+    restart_ts = 0
 /
 
 &namelist_atm

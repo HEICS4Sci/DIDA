@@ -603,13 +603,22 @@ contains
         call GPTLstop("letkf_init_members")
       end if
 
+      if (restart_ts > 0) then
+         call log_print_root("checkpoint restart: will resume from ts="//to_str(restart_ts) &
+            //", skipping ts 1.."//to_str(restart_ts - 1))
+      end if
+
       do ts = 1, da_time
+         ! (1) ts < restart_ts: fully completed steps, skip entirely (DA + NN both cycle)
+         !     但第一步 (ts==1) 必须完整执行一次，避免首次时间步分配/初始化被跳过导致异常
+         if (ts < restart_ts .and. ts /= 1) cycle
+
          call GPTLstart("letkf_cycles")
          call log_print_root("GOGOGO letkf_cycles: ts = "//to_str(ts))
          call begin_log_and_timing(TID_LETKF_CYCLE, to_str(ts))
 
-         ! TODO: ts - 1 == 0 for the first step after loading checkpoint
-         if (da_run_enabled) then
+         ! (2) ts > restart_ts (or restart_ts==0): normal DA computation
+         if (ts /= restart_ts .and. da_run_enabled) then
             call GPTLstart("extract_da_vars_and_fill_halo")
             call begin_log_and_timing(TID_EXTRACT_AND_FILL_HALO, to_str(ts))
             call extract_da_vars_and_fill_halo()
@@ -628,6 +637,8 @@ contains
             call end_log_and_timing(TID_LETKF_FILL_TO_SVR, to_str(ts))
             call GPTLstop("letkf_fill_to_svr")
          end if
+         ! (3) ts == restart_ts: skip DA computation, load checkpoint below
+
 
          ! if (GPTLpr_enabled .and. myid < 512) call GPTLpr(myglobalrank)
          ! if (GPTLpr_summary_enabled) call GPTLpr_summary_file(MPI_DA_GROUP, "letkf_cycle"//to_str(ts)//".summary")
@@ -650,6 +661,15 @@ contains
             call GPTLstop("letkf_gbar_before_send_to_nn")
          end if
 
+         ! Load checkpoint: restore data_to_svr for the restart step
+         if (ts == restart_ts) then
+            call GPTLstart("letkf_load_checkpoint")
+            call begin_log_and_timing(TID_LOAD_CHECKPOINT, to_str(ts))
+            call letkf_load_checkpoint()
+            call end_log_and_timing(TID_LOAD_CHECKPOINT, to_str(ts))
+            call GPTLstop("letkf_load_checkpoint")
+         end if
+
          if (.not. decouple_enabled) then
             call GPTLstart("letkf_send_to_nn")
             call begin_log_and_timing(TID_LETKF_SEND_TO_NN, to_str(ts))
@@ -659,7 +679,7 @@ contains
             call GPTLstop("letkf_send_to_nn")
          end if
 
-         ! LETKF checkpoint (overlap with nn predict, then receive from nn)
+         ! Save checkpoint (overlap with NN predict)
          if (checkpoint_enabled .and. mod(ts, checkpoint_freq) == 0) then
             call GPTLstart("letkf_save_checkpoint")
             call begin_log_and_timing(TID_SAVE_CHECKPOINT, to_str(ts))
@@ -668,7 +688,8 @@ contains
             call GPTLstop("letkf_save_checkpoint")
          end if
 
-         if (da_output_enabled) then
+         ! Output: skip on restart step (da_data/result_data not computed)
+         if (da_output_enabled .and. ts /= restart_ts) then
             call GPTLstart("letkf_output")
             call begin_log_and_timing(TID_LETKF_OUTPUT, to_str(ts))
             call letkf_output_nc_or_bin()
@@ -987,99 +1008,109 @@ contains
          end if
       end subroutine letkf_output_nc_or_bin
 
+      subroutine ckpt_get_hier_path(fpath, rank, np)
+         character(len=*), intent(out) :: fpath
+         integer, intent(in) :: rank, np
+         integer, parameter :: MAX_CHILDREN = 300
+         integer :: depth, level, idx_v, d
+         integer(kind=8) :: cap
+         character(len=16) :: idx_str
+
+         depth = 1
+         cap = int(MAX_CHILDREN, kind=8)
+         do while (cap < int(np, kind=8))
+            depth = depth + 1
+            cap = cap * int(MAX_CHILDREN, kind=8)
+         end do
+         fpath = ''
+         d = 1
+         do level = 1, depth - 1
+            d = d * MAX_CHILDREN
+         end do
+         do level = 1, depth
+            idx_v = mod(rank/d, MAX_CHILDREN)
+            write (idx_str, '(i3.3)') idx_v
+            if (len_trim(fpath) > 0) then
+               fpath = trim(fpath)//'/d_'//trim(idx_str)
+            else
+               fpath = 'd_'//trim(idx_str)
+            end if
+            if (d > 1) d = d/MAX_CHILDREN
+         end do
+      end subroutine ckpt_get_hier_path
+
+      subroutine ckpt_mkdir_p(dir_path)
+         character(len=*), intent(in) :: dir_path
+         character(len=1024) :: cmd
+         integer :: istat
+         cmd = 'mkdir -p "'//trim(dir_path)//'"'
+         call execute_command_line(trim(cmd), exitstat=istat)
+      end subroutine ckpt_mkdir_p
+
       subroutine letkf_save_checkpoint()
+         character(len=512) :: hier_path, ckpt_dir, ckpt_file
+         integer :: funit, ckpt_recl
+
          curr_time = da_start_time + create_timedelta(seconds=ts*da_in_seconds)
          curr_time_str = curr_time%format('%Y%m%d%H%M')
 
-         !   do mem_i = 1, mem_num
-         !     do iy = 1, local_nlat
-         !       do ix = 1, local_nlon
-         !         do iz = 1, dnn_max
-         !           nn_data(debug_int + 1) = data_from_svr(mem_i, iz, iy, ix)
-         !           debug_int = debug_int + 1
-         !         end do
-         !       end do
-         !     end do
-         !   end do
-         !   call AttrVect_importRAttr(DA_AV_NN, "val", nn_data)
-         !   call Rearranger_rearrange(DA_AV_NN, NC_AV, R_DA2NC)
+         call ckpt_get_hier_path(hier_path, myid, lsize_da)
 
-         !   call AttrVect_exportRAttr(NC_AV, "val", recv_ncdata, nc_size)
+         ckpt_dir = trim(checkpoint_path)//'/'//trim(to_str(checkpoint_fid))//'/'//trim(hier_path)
+         call ckpt_mkdir_p(ckpt_dir)
 
-         !   do mem_i = 1, nc_mem
-         !     do iy = 1, num_lat
-         !       do ix = 1, num_lon
-         !         do iz = 1, dnn_max
-         !           nc_data(ix, iy, iz, mem_i) = recv_ncdata(debug_int + 1)
-         !           debug_int = debug_int + 1
-         !         end do
-         !       end do
-         !     end do
-         !   end do
+         write(ckpt_file, '(A,A,I0,A)') trim(ckpt_dir), '/ts_', ts, '.bin'
 
-         !   if (nc_mem > 0) then
-         !     ens_id = 0 + (nc_memst - 1)*ens_step
-         !     lth = len_trim(checkpoint_path)
-         !     do i = 1, nc_mem
-         !       chk_data_paths(i) = checkpoint_path
-         !       chk_data_paths(i) (lth + 1:lth + 1) = to_str(checkpoint_fid)
+         ckpt_recl = 4 * mem_num * dnn_max * local_nlat * local_nlon
+         open(newunit=funit, file=trim(ckpt_file), access='direct', &
+              form='unformatted', status='replace', recl=ckpt_recl)
+         write(funit, rec=1) data_to_svr(:, :, 1:local_nlat, 1:local_nlon)
+         close(funit)
 
-         !       write (s_id, "(i0)") ens_id
-         !       lens = len_trim(s_id)
+         if (myid == 0) then
+            open(newunit=funit, file=trim(checkpoint_path)//'/latest_checkpoint.txt', &
+                 status='replace', action='write')
+            write(funit, '(A,I0)') 'Latest_FID: ', checkpoint_fid
+            write(funit, '(A,I0)') 'Restart_TS: ', ts
+            write(funit, '(A)')    'Time_Str:   '//curr_time_str
+            close(funit)
+         end if
 
-         !       chk_data_paths(i) (lth + 2:lth + 2) = '_'
-         !       chk_data_paths(i) (lth + 3:lth + 3 + lens - 1) = s_id
-         !       chk_data_paths(i) (lth + 3 + lens:lth + 3 + lens + 3) = '.bin'
-         !       ens_id = ens_id + ens_step
-         !       call log_notice("chk_path "//chk_data_paths(i))
-         !     end do
-
-         !     do i = 1, nc_mem
-
-         !       if (double_checkpoint == 0) then
-         !         da_size = 4*num_grids
-         !         open (10, file=chk_data_paths(i), access='direct', form='unformatted', status='replace', recl=da_size)
-         !         temp_data(:, :, :) = nc_data(:, :, :, i)
-         !         write (10, rec=1) temp_data
-         !         close (10)
-         !       else
-         !         da_size = 8*num_grids
-         !         open (10, file=chk_data_paths(i), access='direct', form='unformatted', status='replace', recl=da_size)
-         !         write (10, rec=1) nc_data(:, :, :, i)
-         !         close (10)
-         !       end if
-
-         !       !call fiona_start_input('i0', file_idx=i)
-
-         !       !is = 1; ie = num_lon
-         !       !js = 1; je = num_lat
-         !       !ks = 1; ke = num_lev
-         !       !nc_start = [is,js,ks]
-         !       !nc_count = [ie,je,ke]
-
-         !       !call fiona_input('i0', 'phs', nc_data(is:ie,js:je,1,i), start=nc_start, count=nc_count)
-         !       !call fiona_input('i0', 'pt' , nc_data(is:ie,js:je,65+ks:65+ke,i), start=nc_start, count=nc_count)
-         !       !call fiona_input('i0', 'u_Agrid', nc_data(is:ie,js:je,1+ks:1+ke,i), start=nc_start, count=nc_count)
-         !       !call fiona_input('i0', 'v_Agrid', nc_data(is:ie,js:je,33+ks:33+ke,i), start=nc_start, count=nc_count)
-         !       !call fiona_end_input('i0')
-
-         !     end do
-
-         !     print *, "nc_write_data", myrank, nc_data(1, 10, 1, 1), nc_data(1, 11, 1, 1), nc_data(1, 12, 1, 1), nc_data(1, 13, 1, 1)
-
-         ! ! --- 新增：记录当前最新的 Checkpoint 状态到文本文件 ---
-         ! open (20, file=trim(checkpoint_path)//'latest_checkpoint.txt', &
-         !       status='replace', action='write')
-         ! write (20, '(A, I0)') "Latest_FID: ", checkpoint_fid
-         ! write (20, '(A, I0)') "Cycle_TS:   ", ts
-         ! write (20, '(A)') "Time_Str:   "//curr_time_str
-         ! close (20)
-         ! ! --------------------------------------------------
-         ! call log_notice("success write checkpoint "//to_str(checkpoint_fid)//" "//curr_time_str)
-
-         ! Flip checkpoint_fid
+         call log_notice("ckpt saved: "//trim(ckpt_file))
          checkpoint_fid = 1 - checkpoint_fid
       end subroutine letkf_save_checkpoint
+
+      subroutine letkf_load_checkpoint()
+         character(len=512) :: hier_path, ckpt_dir, ckpt_file
+         integer :: funit, ckpt_recl, load_fid, io_stat
+
+         load_fid = 0
+         if (myid == 0) then
+            open(newunit=funit, file=trim(checkpoint_path)//'/latest_checkpoint.txt', &
+                 status='old', action='read', iostat=io_stat)
+            if (io_stat == 0) then
+               read(funit, '(12X,I10)') load_fid
+               close(funit)
+            end if
+         end if
+         call MPI_Bcast(load_fid, 1, MPI_INTEGER, 0, MPI_DA_GROUP, ierr)
+
+         call ckpt_get_hier_path(hier_path, myid, lsize_da)
+         ckpt_dir = trim(checkpoint_path)//'/'//trim(to_str(load_fid))//'/'//trim(hier_path)
+         write(ckpt_file, '(A,A,I0,A)') trim(ckpt_dir), '/ts_', restart_ts, '.bin'
+
+         ckpt_recl = 4 * mem_num * dnn_max * local_nlat * local_nlon
+         open(newunit=funit, file=trim(ckpt_file), access='direct', &
+              form='unformatted', status='old', recl=ckpt_recl, iostat=io_stat)
+         if (io_stat /= 0) then
+            call log_error("ckpt load FAILED: "//trim(ckpt_file))
+            call MPI_Abort(MPI_COMM_WORLD, 1, ierr)
+         end if
+         read(funit, rec=1) data_to_svr(:, :, 1:local_nlat, 1:local_nlon)
+         close(funit)
+
+         call log_notice("ckpt loaded: "//trim(ckpt_file))
+      end subroutine letkf_load_checkpoint
 
       subroutine extract_da_vars_and_fill_halo()
          integer :: n_start, i, ix, iy, iz, debug_int

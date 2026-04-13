@@ -260,7 +260,7 @@ if __name__ == "__main__":
     # cases = ["L1-25km-cfengwu-gt-x86", "L1-25km-python-mct-x86", "L1-25km-cfengwu-gtc-x86"]
     # cases = ["L1-25km-gtc"]
     cases = ["lw-5280.9"]
-    cases = ["fuxi-sci"]
+    cases = ["ckpt"]
 
     # 检测平台
     platform = get_platform()
