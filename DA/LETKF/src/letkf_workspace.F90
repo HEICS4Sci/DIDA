@@ -21,7 +21,9 @@ module letkf_workspace_mod
   public :: letkf_ws_hxens, letkf_ws_work1, letkf_ws_work2, letkf_ws_eivec, letkf_ws_pa
   public :: letkf_ws_rrloc, letkf_ws_eival
   public :: letkf_ws_work, letkf_ws_iwork
+  public :: letkf_use_pbj_syevd
   logical, save :: letkf_workspace_inited = .false.
+  logical, save :: letkf_use_pbj_syevd = .false.
   integer, save :: letkf_bench_comm = MPI_COMM_WORLD
 
   ! ── 公共工作区（所有平台） ──
@@ -51,9 +53,10 @@ module letkf_workspace_mod
 
 contains
 
-  subroutine letkf_core_workspace_init(nanals, comm_in)
+  subroutine letkf_core_workspace_init(nanals, comm_in, use_pbj_in)
     integer, intent(in) :: nanals
     integer, intent(in) :: comm_in
+    logical, intent(in) :: use_pbj_in
     integer :: lwork, liwork
     integer :: ierr
     character(len=512) :: msg
@@ -63,7 +66,20 @@ contains
     external :: get_dsytrd_2stage_lwork
 #elif defined(DIDA_KP)
     external :: dsyevd, ssyevd
+    interface
+      function pbj_query_compute_lwork(n, bs) bind(C, name='pbj_query_compute_lwork')
+        import c_int
+        integer(c_int), value :: n, bs
+        integer(c_int) :: pbj_query_compute_lwork
+      end function pbj_query_compute_lwork
+      function pbj_query_compute_liwork(n, bs) bind(C, name='pbj_query_compute_liwork')
+        import c_int
+        integer(c_int), value :: n, bs
+        integer(c_int) :: pbj_query_compute_liwork
+      end function pbj_query_compute_liwork
+    end interface
     integer :: ierrq
+    integer(c_int) :: pbj_bs_c
 #if (yb_size == 8)
     real(8), allocatable :: tmpA_q(:, :)
     real(8), allocatable :: dume_q(:)
@@ -104,6 +120,7 @@ contains
     end if
 
     letkf_bench_comm = comm_in
+    letkf_use_pbj_syevd = use_pbj_in
 
     ! ================================================================
     ! 1. 查询 syevd workspace 大小
@@ -118,12 +135,36 @@ contains
       liwork = 80*nanals
       call get_dsytrd_2stage_lwork('V', nanals, lwork)
     end if
-#else /* DIDA_KP / DIDA_X86 */
+#elif defined(DIDA_KP)
+    if (use_pbj_in) then
+      pbj_bs_c = get_env_int_c('PBJ_BS', 256_c_int)
+      lwork = int(pbj_query_compute_lwork(int(nanals, c_int), pbj_bs_c))
+      liwork = int(pbj_query_compute_liwork(int(nanals, c_int), pbj_bs_c))
+      write (msg, '(A,I0)') '[letkf_workspace] PBJ workspace query uses PBJ_BS=', int(pbj_bs_c)
+      call log_notice_root(trim(msg))
+    else
+#if (yb_size == 8)
+      allocate(tmpA_q(nanals, nanals), dume_q(nanals))
+      tmpA_q = 0.d0
+      lwork = -1; liwork = -1
+      ! LWORK=-1 查询：第 7、9 参传 WORK(1)、IWORK(1)，避免与 MKL 对 dummy 整段数组的解释不一致
+      call dsyevd('V', 'L', nanals, tmpA_q, nanals, dume_q, qwk(1), lwork, iwkopt(1), liwork, ierrq)
+      lwork = int(qwk(1)); liwork = iwkopt(1)
+      deallocate(tmpA_q, dume_q)
+#else
+      allocate(tmpA_q(nanals, nanals), dume_q(nanals))
+      tmpA_q = 0.e0
+      lwork = -1; liwork = -1
+      call ssyevd('V', 'L', nanals, tmpA_q, nanals, dume_q, qwk(1), lwork, iwkopt(1), liwork, ierrq)
+      lwork = int(qwk(1)); liwork = iwkopt(1)
+      deallocate(tmpA_q, dume_q)
+#endif
+    end if
+#else /* DIDA_X86 */
 #if (yb_size == 8)
     allocate(tmpA_q(nanals, nanals), dume_q(nanals))
     tmpA_q = 0.d0
     lwork = -1; liwork = -1
-    ! LWORK=-1 查询：第 7、9 参传 WORK(1)、IWORK(1)，避免与 MKL 对 dummy 整段数组的解释不一致
     call dsyevd('V', 'L', nanals, tmpA_q, nanals, dume_q, qwk(1), lwork, iwkopt(1), liwork, ierrq)
     lwork = int(qwk(1)); liwork = iwkopt(1)
     deallocate(tmpA_q, dume_q)
@@ -136,7 +177,7 @@ contains
     deallocate(tmpA_q, dume_q)
 #endif
 #endif
-    write (msg, '(A,I0,A,I0)') '[letkf_workspace] syevd workspace query: lwork=', lwork, ' liwork=', liwork
+    write (msg, '(A,I0,A,I0)') '[letkf_workspace] evd workspace query: lwork=', lwork, ' liwork=', liwork
     call log_notice_root(trim(msg))
 
     ! ================================================================
@@ -267,6 +308,22 @@ contains
     ! call MPI_Barrier(letkf_bench_comm, ierr)
     ! call MPI_Abort(letkf_bench_comm, -1, ierr)
   end subroutine letkf_core_workspace_init
+
+  function get_env_int_c(name, default_value) result(value)
+    character(*), intent(in) :: name
+    integer(c_int), intent(in) :: default_value
+    integer(c_int) :: value
+    character(len=64) :: env_buf
+    integer :: env_len, env_stat, ios, tmp
+
+    value = default_value
+    env_buf = ''
+    call get_environment_variable(name, env_buf, length=env_len, status=env_stat)
+    if (env_stat /= 0 .or. env_len <= 0) return
+
+    read (env_buf(1:env_len), *, iostat=ios) tmp
+    if (ios == 0) value = int(tmp, c_int)
+  end function get_env_int_c
 
 #ifdef DIDA_KP
   subroutine log_pool_status(tag, pool_handle)

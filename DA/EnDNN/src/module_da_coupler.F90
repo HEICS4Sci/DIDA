@@ -680,7 +680,7 @@ contains
          end if
 
          ! Save checkpoint (overlap with NN predict)
-         if (checkpoint_enabled .and. mod(ts, checkpoint_freq) == 0) then
+         if (checkpoint_enabled .and. mod(ts, checkpoint_freq) == 0 .and. ts > restart_ts) then
             call GPTLstart("letkf_save_checkpoint")
             call begin_log_and_timing(TID_SAVE_CHECKPOINT, to_str(ts))
             call letkf_save_checkpoint()
@@ -705,7 +705,10 @@ contains
             call GPTLstop("letkf_gbar_before_recv_from_nn")
             if (ts == da_time) exit
          end if
-
+         
+         if (GPTLpr_enabled .and. myid < 512) call GPTLpr(myglobalrank)
+         ! if (GPTLpr_summary_enabled) call GPTLpr_summary_file(MPI_DA_GROUP, "letkf_cycle"//to_str(ts)//".summary")
+         
          if (.not. decouple_enabled) then
             call GPTLstart("letkf_recv_from_nn")
             call begin_log_and_timing(TID_LETKF_RECV_FROM_NN, to_str(ts))

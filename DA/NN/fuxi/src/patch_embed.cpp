@@ -16,25 +16,34 @@ PatchEmbed::PatchEmbed(std::string name, DataController *dc, MemoryManager *mm, 
         int H = output_dims[1];
         int W = output_dims[2];
         int C = output_dims[3];
+        auto conv_dtype = (dtype_ == dnnl::memory::data_type::bf16)
+            ? dnnl::memory::data_type::bf16
+            : dnnl::memory::data_type::f32;
         middle_md_ = dnnl::memory::desc({N, C, H, W},
-        dtype_, dnnl::memory::format_tag::nchw);
-        input_proj_ = new Conv2d(name_ + ".proj", dc_, mm_, dtype_,
+        conv_dtype, dnnl::memory::format_tag::nchw);
+        input_proj_ = new Conv2d(name_ + ".proj", dc_, mm_, conv_dtype,
         input_md, middle_md_, patch_size, 0);
 
         // Step3: n c h w -> n h w c
         // middle_ = dnnl::memory(middle_md, dc_->get_engine());
         mm_->notice(103, middle_md_);
         middle_out_md_ = memory::desc(
-            {N, H, W, C}, dtype_, memory::format_tag::adbc
+            {N, H, W, C}, conv_dtype, memory::format_tag::adbc
+        );
+        norm_out_md_ = memory::desc(
+            output_md.get_dims(), dnnl::memory::data_type::f32, output_md.get_strides()
         );
         // middle_out_ = memory(middle_out_md, dc_->get_engine(), middle_.get_data_handle());
         reorder_middle_ = dnnl::reorder({
-            dc_->get_engine(), middle_out_md_, dc_->get_engine(), output_md
+            dc_->get_engine(), middle_out_md_, dc_->get_engine(), norm_out_md_
         });
 
         // Step4: norm: LayerNorm
-        norm_ = new LayerNorm(name_ + ".norm", dc_, mm_, dtype_,
-        output_md, output_md, 1e-6, true);
+        norm_ = new LayerNorm(name_ + ".norm", dc_, mm_, dnnl::memory::data_type::f32,
+        norm_out_md_, norm_out_md_, 1e-6, true);
+        if (dtype_ == dnnl::memory::data_type::bf16) {
+            mm_->notice(105, norm_out_md_);
+        }
         #ifdef FUXI_VERBOSE
         std::cout << "Finished initializing module " << name_ << std::endl;
         #endif
@@ -50,11 +59,20 @@ void PatchEmbed::forward(dnnl::memory& input, dnnl::memory& output, dnnl::stream
         #endif
         memory middle = mm_->get_memory(103, middle_md_);
         memory middle_out = memory(middle_out_md_, dc_->get_engine(), middle.get_data_handle());
+        memory norm_out = output;
+        if (dtype_ == dnnl::memory::data_type::bf16) {
+            norm_out = mm_->get_memory(105, norm_out_md_);
+        }
+
         input_proj_->forward(input, middle, stream);
         reorder_middle_.execute(stream, {
-            {DNNL_ARG_SRC, middle_out}, {DNNL_ARG_DST, output}
+            {DNNL_ARG_SRC, middle_out}, {DNNL_ARG_DST, norm_out}
         });
-        norm_->forward(output, output, stream);
+        norm_->forward(norm_out, norm_out, stream);
+        if (dtype_ == dnnl::memory::data_type::bf16) {
+            reorder({dc_->get_engine(), norm_out.get_desc(), dc_->get_engine(), output.get_desc()})
+                .execute(stream, norm_out, output);
+        }
         stream.wait();
         #ifdef FUXI_VERBOSE
         std::cout << "Finished forwarding module " << name_ << std::endl;

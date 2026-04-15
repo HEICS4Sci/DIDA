@@ -18,7 +18,7 @@ RMSNorm::RMSNorm(std::string name, DataController *dc, MemoryManager *mm, dnnl::
         memory::desc weights_md(
             {1, 1, 1, inout_f32_md_.get_dims()[3]}, dtype_, memory::format_tag::abcd
         );
-        weights_ = memory(weights_md, dc_->get_engine(), dc_->get_memory(name_ + ".weight").get_data_handle());
+        weights_ = memory(weights_md, dc_->get_engine(), dc_->get_memory(name_ + ".weight", dtype_).get_data_handle());
         // } else if (dtype_ == memory::data_type::f32) {
         //     weights_drp_ = dc_->get_reorder_pack_f32(name_ + ".weight");
         //     memory::desc weights_md(
@@ -64,8 +64,7 @@ void RMSNorm::forward(dnnl::memory& input, dnnl::memory& output, dnnl::stream& s
         float eps = 1e-6f;
 
         if (dtype_ == dnnl::memory::data_type::bf16) {
-            // 使用 uint16_t 接管 bf16 内存
-            uint16_t* w_ptr = static_cast<uint16_t*>(w_raw_ptr);
+            __bf16* w_ptr = static_cast<__bf16*>(w_raw_ptr);
             
             #pragma omp parallel for schedule(static)
             for (size_t i = 0; i < batch_spatial; ++i) {
@@ -86,6 +85,7 @@ void RMSNorm::forward(dnnl::memory& input, dnnl::memory& output, dnnl::stream& s
                     row_out[j] = (row_in[j] * inv_rms) * w_val;
                 }
             }
+            reorder_output_.execute(stream, output_f32, output);
         } else {
             // ... FP32 分支保持不变 ...
             float* w_ptr = static_cast<float*>(w_raw_ptr);

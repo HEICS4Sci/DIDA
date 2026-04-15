@@ -1,4 +1,9 @@
 #include "models.h"
+#include <cstring>
+
+static inline __bf16 to_bf16_scalar(float x) {
+    return f32_to_bf16_fast(x);
+}
 
 void gemm_based_deconv(
     void *gemm_out_ptr,
@@ -51,10 +56,10 @@ void gemm_based_deconv(
             }
         }
     } else if (dt == memory::data_type::bf16) {
-        // 获取原始指针
-        uint16_t* g_ptr = (uint16_t*)gemm_out_ptr; // BF16
-        uint16_t* b_ptr = (uint16_t*)bias_ptr; // BF16
-        float* d_ptr = (float*)dst_ptr; // BF16
+        // bf16 matmul 输出，随后在 FP32 空间做 bias + col2im 聚合，最后再回写 bf16
+        __bf16* g_ptr = (__bf16*)gemm_out_ptr;
+        __bf16* b_ptr = (__bf16*)bias_ptr;
+        float* d_ptr = (float*)dst_ptr;
 
         // 3. 在 FP32 空间初始化 Bias
         #pragma omp parallel for
@@ -71,7 +76,7 @@ void gemm_based_deconv(
             for (int kh = 0; kh < KH; ++kh) {
                 for (int kw = 0; kw < KW; ++kw) {
                     int row = (oc * KH + kh) * KW + kw;
-                    const uint16_t* g_row = g_ptr + (size_t)row * (IH * IW);
+                    const __bf16* g_row = g_ptr + (size_t)row * (IH * IW);
                     float* ws_plane = d_ptr + (size_t)oc * OH * OW;
                     
                     for (int ih = 0; ih < IH; ++ih) {
@@ -111,7 +116,7 @@ int stride, bool bias) : ModuleBase(name, dc, mm, dtype) {
         // mm_->notice(103, output_raw_md_);
 
         // if (dtype_ == memory::data_type::bf16) {
-        auto weights_raw = dc_->get_memory(name_ + ".deconv.weight");
+        auto weights_raw = dc_->get_memory(name_ + ".deconv.weight", dtype_);
         auto weights_dim = weights_raw.get_desc().get_dims();
 
         memory::desc weights_md(
@@ -123,7 +128,7 @@ int stride, bool bias) : ModuleBase(name, dc, mm, dtype) {
         );
         weights_matmul_md_ = memory::desc({weights_dim[1] * weights_dim[2] * weights_dim[3], weights_dim[0]}, dtype_, memory::format_tag::ab);
         weights_matmul_ = memory(weights_matmul_md_, dc_->get_engine(), weights_.get_data_handle());
-        bias_ = dc_->get_memory(name_ + ".deconv.bias");
+        bias_ = dc_->get_memory(name_ + ".deconv.bias", dtype_);
 
         auto input_dim = input_md.get_dims();
         input_reorder_md_ = memory::desc(input_dim, dtype_, memory::format_tag::abcd);
@@ -133,7 +138,6 @@ int stride, bool bias) : ModuleBase(name, dc, mm, dtype) {
 
         matmul_output_md_ = memory::desc({weights_matmul_md_.get_dims()[0], input_matmul_md_.get_dims()[1]}, dtype_, memory::format_tag::ab);
         mm_->notice(101, matmul_output_md_); // 预先分配 matmul 输出的内存
-        matmul_ = matmul({dc_->get_engine(), weights_matmul_md_, input_matmul_md_, matmul_output_md_});
 
         if (dtype_ == memory::data_type::bf16) {
             workspace_md_ = memory::desc(output_md.get_dims(), memory::data_type::f32, output_md.get_strides());
@@ -160,9 +164,33 @@ void SmoothDeconv::forward(dnnl::memory& input, dnnl::memory& output, dnnl::stre
         memory matmul_output = mm_->get_memory(101, matmul_output_md_);
         reorder_input_.execute(stream, input, input_reorder);
         memory input_matmul(input_matmul_md_, dc_->get_engine(), input_reorder.get_data_handle());
-        matmul_.execute(stream, {
-            {DNNL_ARG_SRC, weights_matmul_}, {DNNL_ARG_WEIGHTS, input_matmul}, {DNNL_ARG_DST, matmul_output}
-        });
+        stream.wait();
+        int M = static_cast<int>(weights_matmul_md_.get_dims()[0]);
+        int K = static_cast<int>(weights_matmul_md_.get_dims()[1]);
+        int N = static_cast<int>(input_matmul_md_.get_dims()[1]);
+        if (dtype_ == memory::data_type::bf16) {
+            const __bf16 alpha = vcvth_bf16_f32(1.0f);
+            const __bf16 beta = vcvth_bf16_f32(0.0f);
+            cblas_bgemm(
+                CblasRowMajor, CblasNoTrans, CblasNoTrans,
+                M, N, K,
+                alpha,
+                reinterpret_cast<const __bf16*>(weights_matmul_.get_data_handle()), K,
+                reinterpret_cast<const __bf16*>(input_matmul.get_data_handle()), N,
+                beta,
+                reinterpret_cast<__bf16*>(matmul_output.get_data_handle()), N
+            );
+        } else {
+            cblas_sgemm(
+                CblasRowMajor, CblasNoTrans, CblasNoTrans,
+                M, N, K,
+                1.0f,
+                reinterpret_cast<const float*>(weights_matmul_.get_data_handle()), K,
+                reinterpret_cast<const float*>(input_matmul.get_data_handle()), N,
+                0.0f,
+                reinterpret_cast<float*>(matmul_output.get_data_handle()), N
+            );
+        }
         stream.wait();
         auto out_dims = output.get_desc().get_dims();
         if (dtype_ == memory::data_type::f32) {
@@ -171,7 +199,7 @@ void SmoothDeconv::forward(dnnl::memory& input, dnnl::memory& output, dnnl::stre
             memory workspace = mm_->get_memory(102, workspace_md_);
             gemm_based_deconv(matmul_output.get_data_handle(), workspace.get_data_handle(), bias_.get_data_handle(), output.get_desc().get_dims()[1], dtype_);
             size_t total_elements = out_dims[0] * out_dims[1] * out_dims[2] * out_dims[3];
-            uint16_t *d_final_ptr = reinterpret_cast<uint16_t*>(output.get_data_handle());
+            __bf16 *d_final_ptr = reinterpret_cast<__bf16*>(output.get_data_handle());
             float *workspace_handle = reinterpret_cast<float*>(workspace.get_data_handle());
             #pragma omp parallel for
             for (size_t i = 0; i < total_elements; ++i) {

@@ -99,6 +99,7 @@ contains
     integer*8, allocatable, dimension(:) :: start_t
     integer*8 :: nn_gsize
     character(256) :: nml_path
+    character(16) :: fuxi_prec
     integer :: ierr
 
     call GPTLstart("nn_comm_init")
@@ -320,8 +321,22 @@ contains
           fx_root = fx_root(:l)
           if (ncopy_eff > 1) fx_root = trim(fx_root)//'/'//to_str(iseg)
 
-          call log_notice_root("BEGIN: fuxi_init, root="//trim(fx_root))
-          nn_ierr = fuxi_init_opt(trim(fx_root), "fp32")
+          fuxi_prec = 'fp32'
+          call get_environment_variable("DIDA_FUXI_PREC", fuxi_prec, status=ierr)
+          if (ierr == 0) then
+            fuxi_prec = adjustl(trim(fuxi_prec))
+            select case (trim(fuxi_prec))
+            case ("fp32", "FP32", "bf16", "BF16")
+            case default
+              call log_error_root("DIDA_FUXI_PREC must be fp32 or bf16, got "//trim(fuxi_prec))
+              call MPI_Abort(MPI_COMM_WORLD, 1, nn_ierr)
+            end select
+          else
+            fuxi_prec = 'fp32'
+          end if
+
+          call log_notice_root("BEGIN: fuxi_init, root="//trim(fx_root)//", prec="//trim(fuxi_prec))
+          nn_ierr = fuxi_init_opt(trim(fx_root), trim(fuxi_prec))
         end block
         if (nn_ierr /= fuxi_ok) then
           call log_error_root("fuxi_init failed with code "//to_str(nn_ierr)// &

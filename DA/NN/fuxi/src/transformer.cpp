@@ -1,6 +1,40 @@
 #include "models.h"
 // #include "utils.hpp"
 
+template <typename T>
+inline float tr_to_f32(T v);
+
+template <>
+inline float tr_to_f32<float>(float v) { return v; }
+
+template <>
+inline float tr_to_f32<__bf16>(__bf16 v) { return bf16_to_f32_fast(v); }
+
+template <typename T>
+inline T tr_from_f32(float v);
+
+template <>
+inline float tr_from_f32<float>(float v) { return v; }
+
+template <>
+inline __bf16 tr_from_f32<__bf16>(float v) { return f32_to_bf16_fast(v); }
+
+template <typename T>
+void add_out_kernel(const T* a, const T* b, T* out, size_t n) {
+    #pragma omp parallel for schedule(static)
+    for (size_t i = 0; i < n; ++i) {
+        out[i] = tr_from_f32<T>(tr_to_f32<T>(a[i]) + tr_to_f32<T>(b[i]));
+    }
+}
+
+template <typename T>
+void add_inplace_kernel(T* dst, const T* src, size_t n) {
+    #pragma omp parallel for schedule(static)
+    for (size_t i = 0; i < n; ++i) {
+        dst[i] = tr_from_f32<T>(tr_to_f32<T>(dst[i]) + tr_to_f32<T>(src[i]));
+    }
+}
+
 Transformer::Transformer(std::string name, DataController *dc, MemoryManager *mm, memory::data_type dtype,
     memory::desc input_md, memory::desc output_md, std::unordered_map<std::string, memory::desc> conds_mds,
     int in_frames, int out_frames,
@@ -145,21 +179,60 @@ void Transformer::forward(memory &input, memory &output, stream &stream,
         std::cout << "Starts forwarding module " << name_ << std::endl;
         output_memory_to_file(input, "input.bin");
         #endif
+        #ifdef FUXI_PERFTEST
+        auto start2 = std::chrono::high_resolution_clock::now();
+        #endif
         memory h = mm_->get_memory(10, h_md_);
         memory h0 = mm_->get_memory(11, h_md_);
         patch_embed_->forward(input, h0, stream);
+        #ifdef FUXI_STD_DEBUG
+        stream.wait();
+        print_mean_std(h0, name_ + ".after_patch_embed");
+        #endif
+        #ifdef FUXI_PERFTEST
+        auto end2 = std::chrono::high_resolution_clock::now();
+        // std::cout << "Time taken for pred_layer: " << std::chrono::duration<double, std::milli>(end - start).count() << " ms" << std::endl;
+        record_time("Patch Embed", std::chrono::duration_cast<std::chrono::milliseconds>(end2 - start2).count());
+        #endif
         #ifdef FUXI_VERBOSE
         output_memory_to_file(h0, "after_patch_embed.bin");
         #endif
-
+        #ifdef FUXI_PERFTEST
+        auto start3 = std::chrono::high_resolution_clock::now();
+        #endif
         memory const_embed_out = mm_->get_memory(107, const_out_md_);
         if (has_const_) {
             const_embed_->forward(conds["const"], const_embed_out, stream);
         }
-        const_add_.execute(stream, {
-            {DNNL_ARG_SRC_0, h0}, {DNNL_ARG_SRC_1, const_embed_out}, {DNNL_ARG_DST, h}
-        });
+        size_t h_elem = static_cast<size_t>(h_md_.get_dims()[0]) * h_md_.get_dims()[1] * h_md_.get_dims()[2] * h_md_.get_dims()[3];
+        if (dtype_ == memory::data_type::bf16) {
+            add_out_kernel<__bf16>(
+                reinterpret_cast<const __bf16*>(h0.get_data_handle()),
+                reinterpret_cast<const __bf16*>(const_embed_out.get_data_handle()),
+                reinterpret_cast<__bf16*>(h.get_data_handle()),
+                h_elem
+            );
+        } else {
+            add_out_kernel<float>(
+                reinterpret_cast<const float*>(h0.get_data_handle()),
+                reinterpret_cast<const float*>(const_embed_out.get_data_handle()),
+                reinterpret_cast<float*>(h.get_data_handle()),
+                h_elem
+            );
+        }
+        #ifdef FUXI_STD_DEBUG
+        stream.wait();
+        if (has_const_) {
+            print_mean_std(const_embed_out, name_ + ".const_embed_out");
+        }
+        print_mean_std(h, name_ + ".after_const_add");
+        #endif
 
+        #ifdef FUXI_PERFTEST
+        auto end3 = std::chrono::high_resolution_clock::now();
+        // std::cout << "Time taken for pred_layer: " << std::chrono::duration<double, std::milli>(end - start).count() << " ms" << std::endl;
+        record_time("Const Embed", std::chrono::duration_cast<std::chrono::milliseconds>(end3 - start3).count());
+        #endif
         // stream.wait();
         // std::cout << "Got h." << std::endl;
         // print_stats(h_, dc_->get_engine(), stream);
@@ -168,22 +241,44 @@ void Transformer::forward(memory &input, memory &output, stream &stream,
         output_memory_to_file(h, "h_start.bin");
         output_memory_to_file(const_embed_out, "const_embed_out.bin");
         #endif
-        
+        #ifdef FUXI_PERFTEST
+        auto start4 = std::chrono::high_resolution_clock::now();
+        #endif
         memory embed_tmp = mm_->get_memory(107, embed_out_md_);
         memory embed = mm_->get_memory(12, embed_out_md_);
         memset(embed.get_data_handle(), 0, embed.get_desc().get_size());
         for (auto it = embed_types_.begin(); it != embed_types_.end(); it++) {
             embeds_[*it]->forward(conds[*it], embed_tmp, stream);
-            embed_add_.execute(stream, {
-                {DNNL_ARG_SRC_0, embed}, {DNNL_ARG_SRC_1, embed_tmp}, {DNNL_ARG_DST, embed}
-            });
+            size_t embed_elem = static_cast<size_t>(embed_out_md_.get_dims()[0]) * embed_out_md_.get_dims()[1];
+            if (dtype_ == memory::data_type::bf16) {
+                add_inplace_kernel<__bf16>(
+                    reinterpret_cast<__bf16*>(embed.get_data_handle()),
+                    reinterpret_cast<const __bf16*>(embed_tmp.get_data_handle()),
+                    embed_elem
+                );
+            } else {
+                add_inplace_kernel<float>(
+                    reinterpret_cast<float*>(embed.get_data_handle()),
+                    reinterpret_cast<const float*>(embed_tmp.get_data_handle()),
+                    embed_elem
+                );
+            }
             
             // stream.wait();
             // std::cout << "Got embed after embed_type: " << *it << "." << std::endl;
             // print_stats(embed_, dc_->get_engine(), stream);
 
         }
-
+        #ifdef FUXI_STD_DEBUG
+        stream.wait();
+        print_mean_std(embed, name_ + ".embed_sum");
+        #endif
+        #ifdef FUXI_PERFTEST
+        auto end4 = std::chrono::high_resolution_clock::now();
+        // std::cout << "Time taken for pred_layer: " << std::chrono::duration<double, std::milli>(end - start).count() << " ms" << std::endl;
+        record_time("Acquire Embed", std::chrono::duration_cast<std::chrono::milliseconds>(end4 - start4).count());
+        record_memory_usage("Acquire Embed");
+        #endif
         #ifdef FUXI_VERBOSE
         stream.wait();
         // std::cout << "Got embed." << std::endl;
@@ -197,6 +292,10 @@ void Transformer::forward(memory &input, memory &output, stream &stream,
             auto start = std::chrono::high_resolution_clock::now();
             #endif
             layers_[i]->forward(h, h, stream, embed_4D, freqs_cos_, freqs_sin_);
+            #ifdef FUXI_STD_DEBUG
+            stream.wait();
+            print_mean_std(h, name_ + ".after_block_" + std::to_string(i));
+            #endif
 
             #ifdef FUXI_VERBOSE
             std::cout << "Got h after block " << i << "." << std::endl;
@@ -208,20 +307,47 @@ void Transformer::forward(memory &input, memory &output, stream &stream,
             auto end = std::chrono::high_resolution_clock::now();
             std::cout << "Time taken for block " << i << ": " << std::chrono::duration_cast<std::chrono::milliseconds>(end - start).count() << " ms" << std::endl;
             record_time("Swin Block", std::chrono::duration_cast<std::chrono::milliseconds>(end - start).count());
+            record_memory_usage("Swin Block");
             #endif
         
         }
+        #ifdef FUXI_PERFTEST
+        auto start5 = std::chrono::high_resolution_clock::now();
+        #endif
         norm_layer_->forward(h, h, embed_4D, stream);
-        
+        #ifdef FUXI_STD_DEBUG
+        stream.wait();
+        print_mean_std(h, name_ + ".after_norm_layer");
+        #endif
+        #ifdef FUXI_PERFTEST
+        auto end5 = std::chrono::high_resolution_clock::now();
+        // std::cout << "Time taken for pred_layer: " << std::chrono::duration<double, std::milli>(end - start).count() << " ms" << std::endl;
+        record_time("Norm Layer", std::chrono::duration_cast<std::chrono::milliseconds>(end5 - start5).count());
+        record_memory_usage("Norm Layer");
+        #endif
         #ifdef FUXI_VERBOSE
         std::cout << "Got h after norm." << std::endl;
         print_stats(h, dc_->get_engine(), stream);
         output_memory_to_file(h, "h_after_norm.bin");
         #endif
 
-        h_add_.execute(stream, {
-            {DNNL_ARG_SRC_0, h}, {DNNL_ARG_SRC_1, h0}, {DNNL_ARG_DST, h}
-        });
+        if (dtype_ == memory::data_type::bf16) {
+            add_inplace_kernel<__bf16>(
+                reinterpret_cast<__bf16*>(h.get_data_handle()),
+                reinterpret_cast<const __bf16*>(h0.get_data_handle()),
+                h_elem
+            );
+        } else {
+            add_inplace_kernel<float>(
+                reinterpret_cast<float*>(h.get_data_handle()),
+                reinterpret_cast<const float*>(h0.get_data_handle()),
+                h_elem
+            );
+        }
+        #ifdef FUXI_STD_DEBUG
+        stream.wait();
+        print_mean_std(h, name_ + ".after_final_residual");
+        #endif
 
         #ifdef FUXI_VERBOSE
         stream.wait();
@@ -235,10 +361,15 @@ void Transformer::forward(memory &input, memory &output, stream &stream,
         #endif
         memory h_nchw = memory(h_nchw_md_, dc_->get_engine(), h.get_data_handle());
         pred_layer_->forward(h_nchw, output, stream);
+        #ifdef FUXI_STD_DEBUG
+        stream.wait();
+        print_mean_std(output, name_ + ".after_pred_layer");
+        #endif
         #ifdef FUXI_PERFTEST
         auto end = std::chrono::high_resolution_clock::now();
         std::cout << "Time taken for pred_layer: " << std::chrono::duration<double, std::milli>(end - start).count() << " ms" << std::endl;
         record_time("Pred Layer", std::chrono::duration_cast<std::chrono::milliseconds>(end - start).count());
+        record_memory_usage("Pred Layer");
         #endif
         // reorder_output_.execute(stream, {
         //     {DNNL_ARG_SRC, output_nhwc_}, {DNNL_ARG_DST, output}

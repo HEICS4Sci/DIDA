@@ -4,6 +4,7 @@
 #include <kblas.h>
 #include <kdnn.hpp>
 #include <dnnl.hpp>
+#include <arm_bf16.h>
 #include "consts.h"
 #include "data_controller.h"
 #include "memory_manager.h"

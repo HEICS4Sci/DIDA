@@ -13,8 +13,10 @@ MemoryManager::MemoryManager(dnnl::engine eng) : eng_(eng) {
     int cpu = sched_getcpu();
     int node = numa_node_of_cpu(cpu);
 
-    // std::cout << "Thread is running on CPU " << cpu 
-    //           << " which belongs to NUMA node " << node << std::endl;
+    #ifdef FUXI_PERFTEST
+    std::cout << "Thread is running on CPU " << cpu 
+              << " which belongs to NUMA node " << node << std::endl;
+    #endif
 
     hbm_node_id_ = node + 16;
     ddr_node_id_ = node;

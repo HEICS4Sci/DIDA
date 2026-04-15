@@ -53,21 +53,24 @@ public:
 
     void forward(dnnl::memory& input, dnnl::memory& output, dnnl::stream& stream) override;
 private:
+    int stride_;
+    int padding_;
+
     dnnl::memory weights_;
     dnnl::memory bias_;
 
-    memory::desc conv_input_md_;
-    memory::desc conv_output_md_;
-    memory::desc conv_weights_md_;
     reorder *reorder_input_ = nullptr;
     reorder *reorder_weights_ = nullptr;
     reorder *reorder_output_ = nullptr;
     
-    DataReorderPack weights_drp_;
-    DataReorderPack bias_drp_;
+    memory::desc weights_matmul_md_;
+    memory weights_matmul_;
 
-    dnnl::convolution_forward conv2d_;
+    memory::desc im2col_md_;
+    memory::desc matmul_output_md_;
+    memory::desc workspace_md_;
 };
+
 
 // This is implemented for both PatchEmbed and CubeEmbed
 // The only difference of PatchEmbed and CubeEmbed is, the latter uses in_frames
@@ -87,6 +90,7 @@ private:
 
     memory::desc middle_md_;
     memory::desc middle_out_md_;
+    memory::desc norm_out_md_;
 
     dnnl::reorder reorder_middle_;
 
@@ -109,6 +113,7 @@ private:
     memory::desc middle_md_;
     memory::desc middle_out_md_;
     memory::desc input_md_4D_;
+    memory::desc norm_out_md_;
 
     dnnl::reorder reorder_middle_;
 
@@ -127,6 +132,12 @@ public:
 
 private:
     bool use_bias_;
+    int row_count_;
+    int in_dim_;
+    int out_dim_;
+    memory::desc input_plain_md_;
+    memory::desc output_plain_md_;
+    memory::desc weights_plain_md_;
     memory weights_;
     memory bias_;
     memory weights_reshaped_;
@@ -152,15 +163,16 @@ public:
     void forward(dnnl::memory& input, dnnl::memory& output, dnnl::stream& stream) override;    
 
 private:
-    Linear *w1_;
-    Linear *w2_;
-    Linear *w3_;
 
-    eltwise_forward silu_;
-    binary mul_;
-
+    memory w1_;
+    memory w2_;
+    memory w3_;
     memory::desc w1_out_md_;
+    int row_count_;
+    int dim_;
+    int hidden_dim_;
 };
+
 
 // Memory use: 100-106
 class TimestepEmbed : public ModuleBase {
@@ -309,6 +321,10 @@ private:
 
     // Step #6: get output
     Linear *wo_;
+    memory weight_wq_;
+    memory weight_wk_;
+    memory weight_wv_;
+    memory weight_wo_;
 
     // View #0: bsz, seq_len, n_heads * head_dim
     memory::desc q_md_;
@@ -357,7 +373,7 @@ private:
     reorder reorder_o_attn_;
 
 
-    std::vector<KDNN::SoftmaxLayerFWD> softmax_;
+    // std::vector<KDNN::SoftmaxLayerFWD> softmax_;
 
     // View #3: view for attention calculating
     // memory::desc q3_md_;

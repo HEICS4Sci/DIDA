@@ -1,5 +1,27 @@
 #include "models.h"
 
+namespace {
+inline void swish_inplace(memory &mem, memory::data_type dtype) {
+    size_t elem_count = mem.get_desc().get_size() / (dtype == memory::data_type::f32 ? sizeof(float) : sizeof(__bf16));
+    if (dtype == memory::data_type::f32) {
+        float *ptr = reinterpret_cast<float *>(mem.get_data_handle());
+        #pragma omp parallel for schedule(static)
+        for (size_t i = 0; i < elem_count; ++i) {
+            float x = ptr[i];
+            ptr[i] = x / (1.0f + std::exp(-x));
+        }
+    } else {
+        __bf16 *ptr = reinterpret_cast<__bf16 *>(mem.get_data_handle());
+        #pragma omp parallel for schedule(static)
+        for (size_t i = 0; i < elem_count; ++i) {
+            float x = bf16_to_f32_fast(ptr[i]);
+            float y = x / (1.0f + std::exp(-x));
+            ptr[i] = f32_to_bf16_fast(y);
+        }
+    }
+}
+}
+
 TimestepEmbed::TimestepEmbed(std::string name, DataController *dc, MemoryManager *mm, dnnl::memory::data_type dtype,
 dnnl::memory::desc input_md, memory::desc output_md, int frequency, bool periodic) : ModuleBase(name, dc, mm, dtype) {
     try {
@@ -16,12 +38,6 @@ dnnl::memory::desc input_md, memory::desc output_md, int frequency, bool periodi
 
         mlp1_ = new Linear(name_ + ".mlp.0", dc_, mm_, dtype_, middle_md_, output_md, true);
         mlp2_ = new Linear(name_ + ".mlp.2", dc_, mm_, dtype_, output_md, output_md, true);
-        // const float alpha = 1.0f, beta = 0.0f;
-        auto mlp_silu_pd = eltwise_forward::primitive_desc(
-            dc_->get_engine(), prop_kind::forward_inference, algorithm::eltwise_swish, output_md, output_md, 1.0f, 0.0f
-        );
-        mlp_silu_ = eltwise_forward(mlp_silu_pd);
-
         auto input_dims = input_md.get_dims();
         int embed_dim = frequency / input_dims[1];
         
@@ -121,10 +137,23 @@ void TimestepEmbed::forward(dnnl::memory& input, dnnl::memory& output, dnnl::str
         if (dtype_ == memory::data_type::bf16) {
             reorder_middle_.execute(stream, middle_f32, middle);
         }
+        
+        #ifdef FUXI_STD_DEBUG
+        stream.wait();
+        print_mean_std(middle, name_ + ".middle");
+        #endif
+
         mlp1_->forward(middle, middle_2, stream);
-        mlp_silu_.execute(stream, {
-            {DNNL_ARG_SRC, middle_2}, {DNNL_ARG_DST, middle_2}
-        });
+        #ifdef FUXI_STD_DEBUG
+        stream.wait();
+        print_mean_std(middle_2, name_ + ".middle_2");
+        #endif
+        stream.wait();
+        swish_inplace(middle_2, dtype_);
+        #ifdef FUXI_STD_DEBUG
+        stream.wait();
+        print_mean_std(middle_2, name_ + ".middle_2_after_silu");
+        #endif
         mlp2_->forward(middle_2, output, stream);
         stream.wait();
         #ifdef FUXI_VERBOSE

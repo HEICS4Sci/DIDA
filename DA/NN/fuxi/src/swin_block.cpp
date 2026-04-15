@@ -2,6 +2,69 @@
 
 memory *SwinBlock::mask_ = nullptr;
 
+namespace {
+inline void swish_copy_kernel(memory &src, memory &dst, memory::data_type dtype) {
+    size_t elem_count = src.get_desc().get_size() / (dtype == memory::data_type::f32 ? sizeof(float) : sizeof(__bf16));
+    if (dtype == memory::data_type::f32) {
+        const float *src_ptr = reinterpret_cast<const float *>(src.get_data_handle());
+        float *dst_ptr = reinterpret_cast<float *>(dst.get_data_handle());
+        #pragma omp parallel for schedule(static)
+        for (size_t i = 0; i < elem_count; ++i) {
+            float x = src_ptr[i];
+            dst_ptr[i] = x / (1.0f + std::exp(-x));
+        }
+    } else {
+        const __bf16 *src_ptr = reinterpret_cast<const __bf16 *>(src.get_data_handle());
+        __bf16 *dst_ptr = reinterpret_cast<__bf16 *>(dst.get_data_handle());
+        #pragma omp parallel for schedule(static)
+        for (size_t i = 0; i < elem_count; ++i) {
+            float x = bf16_to_f32_fast(src_ptr[i]);
+            float y = x / (1.0f + std::exp(-x));
+            dst_ptr[i] = f32_to_bf16_fast(y);
+        }
+    }
+}
+}
+
+template <typename T>
+inline float scalar_to_f32(T v);
+
+template <>
+inline float scalar_to_f32<float>(float v) { return v; }
+
+template <>
+inline float scalar_to_f32<__bf16>(__bf16 v) { return bf16_to_f32_fast(v); }
+
+template <typename T>
+inline T f32_to_scalar(float v);
+
+template <>
+inline float f32_to_scalar<float>(float v) { return v; }
+
+template <>
+inline __bf16 f32_to_scalar<__bf16>(float v) { return f32_to_bf16_fast(v); }
+
+template <typename T>
+void fused_scale_xmod_inplace(T* x_mod, const T* scale, size_t n, int c_dim) {
+    #pragma omp parallel for schedule(static)
+    for (size_t i = 0; i < n; ++i) {
+        float xv = scalar_to_f32<T>(x_mod[i]);
+        float sv = scalar_to_f32<T>(scale[i % (size_t)c_dim]);
+        x_mod[i] = f32_to_scalar<T>(xv * (sv + 1.0f));
+    }
+}
+
+template <typename T>
+void fused_gated_residual(const T* residual, const T* x_mod, const T* gate, T* out, size_t n, int c_dim) {
+    #pragma omp parallel for schedule(static)
+    for (size_t i = 0; i < n; ++i) {
+        float rv = scalar_to_f32<T>(residual[i]);
+        float xv = scalar_to_f32<T>(x_mod[i]);
+        float gv = scalar_to_f32<T>(gate[i % (size_t)c_dim]);
+        out[i] = f32_to_scalar<T>(rv + xv * gv);
+    }
+}
+
 
 
 
@@ -34,6 +97,7 @@ void fill_mask_packed_tiled(T* base, int split, int seq_len, int B, bool is_edge
         }
     }
 }
+
 
 SwinBlock::SwinBlock(std::string name, DataController *dc, MemoryManager *mm, memory::data_type dtype,
         memory::desc input_md, memory::desc output_md, memory::desc embed_md,
@@ -80,11 +144,6 @@ SwinBlock::SwinBlock(std::string name, DataController *dc, MemoryManager *mm, me
         
         // embed_tmp_ = memory(embed_md, dc_->get_engine());
         mm_->notice(103, embed_md);
-        embed_cpy_ = reorder({dc_->get_engine(), embed_md, dc_->get_engine(), embed_md});
-        adaln_silu_ = eltwise_forward(eltwise_forward::primitive_desc(
-            dc_->get_engine(), prop_kind::forward_inference, algorithm::eltwise_swish,
-            embed_md, embed_md, 1.0f, 0.0f
-        ));
         adaln_linear_ = new Linear(name_ + ".adaln.1", dc_, mm_, dtype_, embed_md, adaln_out_md_, true);
     
 
@@ -100,7 +159,7 @@ SwinBlock::SwinBlock(std::string name, DataController *dc, MemoryManager *mm, me
         // mask needed: n_windows * seq_len * seq_len
         if (sliding_ && cyclic_shift_ && mask_ == nullptr) {
             // 物理内存严格等于实际大小，不加任何 Padding
-            memory::desc mask_md({n_windows, seq_len, seq_len}, dtype_, memory::format_tag::abc);
+            memory::desc mask_md({n_windows, seq_len, seq_len}, memory::data_type::f32, memory::format_tag::abc);
             mask_ = new memory(mask_md, dc_->get_engine());
             
             void *mask_handle = mask_->get_data_handle();
@@ -110,13 +169,8 @@ SwinBlock::SwinBlock(std::string name, DataController *dc, MemoryManager *mm, me
                 bool is_edge_window = (w >= (n_windows_h - 1) * n_windows_w);
                 size_t window_offset = (size_t)w * seq_len * seq_len;
 
-                if (dtype_ == memory::data_type::f32) {
-                    float *w_base = static_cast<float*>(mask_handle) + window_offset;
-                    fill_mask_packed_tiled<float>(w_base, split, seq_len, BS, is_edge_window, -100.0f);
-                } else {
-                    uint16_t *w_base = static_cast<uint16_t*>(mask_handle) + window_offset;
-                    fill_mask_packed_tiled<uint16_t>(w_base, split, seq_len, BS, is_edge_window, 0xc2c8);
-                }
+                float *w_base = static_cast<float*>(mask_handle) + window_offset;
+                fill_mask_packed_tiled<float>(w_base, split, seq_len, BS, is_edge_window, -100.0f);
             }
         }
 
@@ -276,14 +330,13 @@ void SwinBlock::forward(memory &input, memory &output, stream &stream, memory &e
 
         memory embed_tmp = mm_->get_memory(103, embed.get_desc());
         memory adaln_out = mm_->get_memory(107, adaln_out_md_);
-        embed_cpy_.execute(stream, embed, embed_tmp);
-        adaln_silu_.execute(stream, {
-            {DNNL_ARG_SRC, embed_tmp}, {DNNL_ARG_DST, embed_tmp}
-        });
+        stream.wait();
+        swish_copy_kernel(embed, embed_tmp, dtype_);
         adaln_linear_->forward(embed_tmp, adaln_out, stream);
         // stream.wait();
     
         memory x_mod = mm_->get_memory(105, input.get_desc());
+        int B = input.get_desc().get_dims()[0];
         int H = input.get_desc().get_dims()[1];
         int W = input.get_desc().get_dims()[2];
         int C = input.get_desc().get_dims()[3];
@@ -293,7 +346,13 @@ void SwinBlock::forward(memory &input, memory &output, stream &stream, memory &e
         memory gate1 = memory(adaln_chunked_md_, dc_->get_engine(), adaln_out_handle + C * size);
         memory scale2 = memory(adaln_chunked_md_, dc_->get_engine(), adaln_out_handle + C * size * 2);
         memory gate2 = memory(adaln_chunked_md_, dc_->get_engine(), adaln_out_handle + C * size * 3);
-        
+        #ifdef FUXI_STD_DEBUG
+        stream.wait();
+        print_mean_std(scale1, name_ + ".scale1");
+        print_mean_std(gate1, name_ + ".gate1");
+        print_mean_std(scale2, name_ + ".scale2");
+        print_mean_std(gate2, name_ + ".gate2");
+        #endif
         // std::cout << "Got adaln_out." << std::endl;
         // print_stats(scale1, dc_->get_engine(), stream);
         // print_stats(gate1, dc_->get_engine(), stream);
@@ -303,12 +362,31 @@ void SwinBlock::forward(memory &input, memory &output, stream &stream, memory &e
         // Step #1
         stream.wait();
         norm1_->forward(input, x_mod, stream);
-        scale_add_one_.execute(stream, {
-            {DNNL_ARG_SRC_0, scale1}, {DNNL_ARG_SRC_1, one_}, {DNNL_ARG_DST, scale1}
-        });
-        scaling_.execute(stream, {
-            {DNNL_ARG_SRC_0, x_mod}, {DNNL_ARG_SRC_1, scale1}, {DNNL_ARG_DST, x_mod}
-        });
+
+        #ifdef FUXI_STD_DEBUG
+        stream.wait();
+        print_mean_std(x_mod, name_ + ".after_norm1");
+        #endif
+        // std::cout << "1: " << *reinterpret_cast<uint16_t*>(x_mod.get_data_handle()) << std::endl;
+        size_t elem_count = (size_t)B * H * W * C;
+        if (dtype_ == memory::data_type::bf16) {
+            fused_scale_xmod_inplace<__bf16>(
+                reinterpret_cast<__bf16*>(x_mod.get_data_handle()),
+                reinterpret_cast<const __bf16*>(scale1.get_data_handle()),
+                elem_count, C
+            );
+        } else {
+            fused_scale_xmod_inplace<float>(
+                reinterpret_cast<float*>(x_mod.get_data_handle()),
+                reinterpret_cast<const float*>(scale1.get_data_handle()),
+                elem_count, C
+            );
+        }
+        #ifdef FUXI_STD_DEBUG
+        stream.wait();
+        print_mean_std(x_mod, name_ + ".after_norm1_scale");
+        #endif
+        // std::cout << "2: " << *reinterpret_cast<uint16_t*>(x_mod.get_data_handle()) << std::endl;
         
         // stream.wait();
         // std::cout << "Got x_mod after step 1." << std::endl;
@@ -339,6 +417,8 @@ void SwinBlock::forward(memory &input, memory &output, stream &stream, memory &e
         window_partition_.execute(stream, x_mod_rolled_6D, x_mod_windowed_6D);
         memory x_mod_windowed(x_mod_windowed_md_, dc_->get_engine(), x_mod_windowed_6D.get_data_handle());
          
+        stream.wait();
+        // std::cout << "3: " << *reinterpret_cast<uint16_t*>(x_mod_windowed.get_data_handle()) << std::endl;
         // stream.wait();
         // std::cout << "Got x_mod_windowed after step 1." << std::endl;
         // print_stats(x_mod_windowed, dc_->get_engine(), stream);
@@ -355,13 +435,17 @@ void SwinBlock::forward(memory &input, memory &output, stream &stream, memory &e
         } else {
             attn_->forward(x_mod_windowed, x_mod_windowed, stream, freqs_cos, freqs_sin, nullptr);
         }
+        #ifdef FUXI_STD_DEBUG
+        stream.wait();
+        print_mean_std(x_mod_windowed, name_ + ".after_attn_windowed");
+        #endif
         #ifdef FUXI_PERFTEST
         auto end = std::chrono::high_resolution_clock::now();
         std::cout << "Time taken for attention: " << std::chrono::duration_cast<std::chrono::milliseconds>(end - start).count() << " ms" << std::endl;
 
         record_time("Attention", std::chrono::duration_cast<std::chrono::milliseconds>(end - start).count());
         #endif
-        
+        // std::cout << "4: " << *reinterpret_cast<uint16_t*>(x_mod_windowed.get_data_handle()) << std::endl;
         // Step #4
         window_reverse_.execute(stream, x_mod_windowed_6D, x_mod_rolled_6D);
         if (cyclic_shift_) {
@@ -388,13 +472,28 @@ void SwinBlock::forward(memory &input, memory &output, stream &stream, memory &e
         // output_memory_to_file(x_mod, name_.substr(name_.find_last_of('.') + 1) + ".middle.3.bin");
 
         // Step #5
-        gating_.execute(stream, {
-            {DNNL_ARG_SRC_0, x_mod}, {DNNL_ARG_SRC_1, gate1}, {DNNL_ARG_DST, x_mod}
-        });
-        remcon_.execute(stream, {
-            {DNNL_ARG_SRC_0, input}, {DNNL_ARG_SRC_1, x_mod}, {DNNL_ARG_DST, output}    
-        });
-
+        if (dtype_ == memory::data_type::bf16) {
+            fused_gated_residual<__bf16>(
+                reinterpret_cast<const __bf16*>(input.get_data_handle()),
+                reinterpret_cast<const __bf16*>(x_mod.get_data_handle()),
+                reinterpret_cast<const __bf16*>(gate1.get_data_handle()),
+                reinterpret_cast<__bf16*>(output.get_data_handle()),
+                elem_count, C
+            );
+        } else {
+            fused_gated_residual<float>(
+                reinterpret_cast<const float*>(input.get_data_handle()),
+                reinterpret_cast<const float*>(x_mod.get_data_handle()),
+                reinterpret_cast<const float*>(gate1.get_data_handle()),
+                reinterpret_cast<float*>(output.get_data_handle()),
+                elem_count, C
+            );
+        }
+        #ifdef FUXI_STD_DEBUG
+        stream.wait();
+        print_mean_std(output, name_ + ".after_residual1");
+        #endif
+        // std::cout << "5: " << *reinterpret_cast<uint16_t*>(x_mod.get_data_handle()) << std::endl;
         // stream.wait();
         // std::cout << "Got x after step 1." << std::endl;
         // std::cout << "Input / x_mod / output: " << std::endl;
@@ -406,13 +505,24 @@ void SwinBlock::forward(memory &input, memory &output, stream &stream, memory &e
         // Step #1
         stream.wait();
         norm2_->forward(output, x_mod, stream);
-        scale_add_one_.execute(stream, {
-            {DNNL_ARG_SRC_0, scale2}, {DNNL_ARG_SRC_1, one_}, {DNNL_ARG_DST, scale2}
-        });
-        scaling_.execute(stream, {
-            {DNNL_ARG_SRC_0, x_mod}, {DNNL_ARG_SRC_1, scale2}, {DNNL_ARG_DST, x_mod}
-        });
-
+        if (dtype_ == memory::data_type::bf16) {
+            fused_scale_xmod_inplace<__bf16>(
+                reinterpret_cast<__bf16*>(x_mod.get_data_handle()),
+                reinterpret_cast<const __bf16*>(scale2.get_data_handle()),
+                elem_count, C
+            );
+        } else {
+            fused_scale_xmod_inplace<float>(
+                reinterpret_cast<float*>(x_mod.get_data_handle()),
+                reinterpret_cast<const float*>(scale2.get_data_handle()),
+                elem_count, C
+            );
+        }
+        #ifdef FUXI_STD_DEBUG
+        stream.wait();
+        print_mean_std(x_mod, name_ + ".after_norm2_scale");
+        #endif
+        // std::cout << "6: " << *reinterpret_cast<uint16_t*>(x_mod.get_data_handle()) << std::endl;
         // stream.wait();
         // std::cout << "Got x_mod after step 2." << std::endl;
         // print_stats(x_mod, dc_->get_engine(), stream);
@@ -423,25 +533,45 @@ void SwinBlock::forward(memory &input, memory &output, stream &stream, memory &e
         start = std::chrono::high_resolution_clock::now();
         #endif
         mlp_->forward(x_mod, x_mod, stream);
+        #ifdef FUXI_STD_DEBUG
+        stream.wait();
+        print_mean_std(x_mod, name_ + ".after_mlp");
+        #endif
         #ifdef FUXI_PERFTEST
         end = std::chrono::high_resolution_clock::now();
         std::cout << "Time taken for MLP: " << std::chrono::duration_cast<std::chrono::milliseconds>(end - start).count() << " ms" << std::endl;
         
         record_time("MLP", std::chrono::duration_cast<std::chrono::milliseconds>(end - start).count());
         #endif
-
+        // std::cout << "7: " << *reinterpret_cast<uint16_t*>(x_mod.get_data_handle()) << std::endl;
         // stream.wait();
         // std::cout << "Got x_mlp after step 2." << std::endl;
         // print_stats(x_mod, dc_->get_engine(), stream);
         // output_memory_to_file(x_mod, name_.substr(name_.find_last_of('.') + 1) + ".middle.6.bin");
 
         // Step #5
-        gating_.execute(stream, {
-            {DNNL_ARG_SRC_0, x_mod}, {DNNL_ARG_SRC_1, gate2}, {DNNL_ARG_DST, x_mod}
-        });
-        remcon_.execute(stream, {
-            {DNNL_ARG_SRC_0, output}, {DNNL_ARG_SRC_1, x_mod}, {DNNL_ARG_DST, output}    
-        });
+        if (dtype_ == memory::data_type::bf16) {
+            fused_gated_residual<__bf16>(
+                reinterpret_cast<const __bf16*>(output.get_data_handle()),
+                reinterpret_cast<const __bf16*>(x_mod.get_data_handle()),
+                reinterpret_cast<const __bf16*>(gate2.get_data_handle()),
+                reinterpret_cast<__bf16*>(output.get_data_handle()),
+                elem_count, C
+            );
+        } else {
+            fused_gated_residual<float>(
+                reinterpret_cast<const float*>(output.get_data_handle()),
+                reinterpret_cast<const float*>(x_mod.get_data_handle()),
+                reinterpret_cast<const float*>(gate2.get_data_handle()),
+                reinterpret_cast<float*>(output.get_data_handle()),
+                elem_count, C
+            );
+        }
+        #ifdef FUXI_STD_DEBUG
+        stream.wait();
+        print_mean_std(output, name_ + ".after_residual2");
+        #endif
+        // std::cout << "8: " << *reinterpret_cast<uint16_t*>(x_mod.get_data_handle()) << std::endl;
         stream.wait();
         #ifdef FUXI_VERBOSE
         std::cout << "Finished forwarding module " << name_ << std::endl;

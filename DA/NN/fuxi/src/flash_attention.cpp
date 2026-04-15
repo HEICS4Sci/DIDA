@@ -1,7 +1,10 @@
 #include "models.h"
 #include <omp.h>
+#include <cstring>
 
-#define QKT_ROW_BLOCK 210
+static inline __bf16 to_bf16_scalar(float x) {
+    return f32_to_bf16_fast(x);
+}
 
 // 手写RoPE，不使用oneDNN
 // 假设 shape: batch=1, seq_len=80000, num_heads=24, head_dim=64
@@ -52,63 +55,58 @@ void apply_rope_custom(
     }
 }
 
-/**
- * @brief 处理单个连续块的 Scale 和 Mask
- * @param count 块内的元素总数 (例如 B*B 或残块的实际元素数)
- */
-template<typename T>
-void apply_block_scale_mask_impl(
-    T* __restrict__ dst,
-    const T* __restrict__ mask,
+static inline void apply_mask_fp32_to_fp32(
+    float* __restrict__ dst,
+    const float* __restrict__ mask,
     size_t count,
-    float scale) 
-{
+    int dim) {
+    const float scale = 1.0f / std::sqrt(static_cast<float>(dim));
+    if (mask == nullptr) {
+        #pragma omp simd
+        for (size_t i = 0; i < count; ++i) dst[i] *= scale;
+    } else {
+        #pragma omp simd
+        for (size_t i = 0; i < count; ++i) dst[i] = dst[i] * scale + mask[i];
+    }
+}
+
+// 你要求的路径：dst 为 bf16，mask 为 fp32
+static inline void apply_mask_fp32_to_bf16(
+    __bf16* __restrict__ dst,
+    const float* __restrict__ mask,
+    size_t count,
+    int dim) {
+    const float scale = 1.0f / std::sqrt(static_cast<float>(dim));
     if (mask == nullptr) {
         #pragma omp simd
         for (size_t i = 0; i < count; ++i) {
-            if constexpr (std::is_same<T, uint16_t>::value) { // BF16 路径
-                float res = bf16_to_f32_fast(dst[i]) * scale;
-                dst[i] = f32_to_bf16_fast(res);
-            } else { // F32 路径
-                dst[i] *= scale;
-            }
+            dst[i] = f32_to_bf16_fast(bf16_to_f32_fast(dst[i]) * scale);
         }
     } else {
         #pragma omp simd
         for (size_t i = 0; i < count; ++i) {
-            if constexpr (std::is_same<T, uint16_t>::value) {
-                float res = (bf16_to_f32_fast(dst[i]) * scale) + bf16_to_f32_fast(mask[i]);
-                dst[i] = f32_to_bf16_fast(res);
-            } else {
-                dst[i] = (dst[i] * scale) + mask[i];
-            }
+            dst[i] = f32_to_bf16_fast(bf16_to_f32_fast(dst[i]) * scale + mask[i]);
         }
     }
 }
 
-/**
- * @param dst 已指向当前块起始位置
- * @param mask 已指向当前块对应的 Mask 起始位置
- */
-void apply_mask_fast_tiled(
-    void* dst,
-    const void* mask,
+static inline void apply_mask_fp32_to_bf16_with_factor(
+    __bf16* __restrict__ dst,
+    const float* __restrict__ mask,
     size_t count,
     int dim,
-    dnnl::memory::data_type dt)
-{
+    float pre_factor) {
     const float scale = 1.0f / std::sqrt(static_cast<float>(dim));
-
-    if (dt == dnnl::memory::data_type::f32) {
-        apply_block_scale_mask_impl<float>(
-            static_cast<float*>(dst), 
-            static_cast<const float*>(mask), 
-            count, scale);
-    } else if (dt == dnnl::memory::data_type::bf16) {
-        apply_block_scale_mask_impl<uint16_t>(
-            static_cast<uint16_t*>(dst), 
-            static_cast<const uint16_t*>(mask), 
-            count, scale);
+    if (mask == nullptr) {
+        #pragma omp simd
+        for (size_t i = 0; i < count; ++i) {
+            dst[i] = f32_to_bf16_fast(bf16_to_f32_fast(dst[i]) * pre_factor * scale);
+        }
+    } else {
+        #pragma omp simd
+        for (size_t i = 0; i < count; ++i) {
+            dst[i] = f32_to_bf16_fast(bf16_to_f32_fast(dst[i]) * pre_factor * scale + mask[i]);
+        }
     }
 }
 
@@ -255,15 +253,6 @@ int n_kv_heads, int max_seq_len, int n_windows) : ModuleBase(name, dc, mm, dtype
         qkt_md_ = memory::desc({max_threads, ATTENTION_BLK_SIZE, ATTENTION_BLK_SIZE}, dtype_, memory::format_tag::abc);
         mm_->notice(104, qkt_md_);
 
-        auto kdnn_dt = dtype_ == memory::data_type::f32 ? KDNN::Element::TypeT::F32 : KDNN::Element::TypeT::BF16;
-        auto qkt_info = KDNN::TensorInfo({(unsigned long)QKT_ROW_BLOCK, (unsigned long)seq_len}, KDNN::Element::Type(kdnn_dt), KDNN::Layout::AB);
-        
-        for (int i = 0; i < max_threads; i++) {
-            softmax_.push_back(KDNN::SoftmaxLayerFWD(
-                qkt_info, qkt_info, 1, KDNN::SoftmaxAlgorithmKind::SOFTMAX
-            ));
-        }
-
         #ifdef FUXI_VERBOSE
         std::cout << "Finished initializing module " << name_ << std::endl;
         #endif
@@ -287,6 +276,12 @@ void FlashAttention::forward(memory &input, memory &output, stream &stream, memo
         wq_->forward(input, q, stream);
         wk_->forward(input, k, stream);
         wv_->forward(input, v, stream);
+        #ifdef FUXI_STD_DEBUG
+        stream.wait();
+        print_mean_std(q, name_ + ".q_after_linear");
+        print_mean_std(k, name_ + ".k_after_linear");
+        print_mean_std(v, name_ + ".v_after_linear");
+        #endif
         #ifdef FUXI_PERFTEST
         auto end1 = std::chrono::high_resolution_clock::now();
         record_time("Acquire QKV", std::chrono::duration_cast<std::chrono::milliseconds>(end1 - start1).count());
@@ -314,12 +309,21 @@ void FlashAttention::forward(memory &input, memory &output, stream &stream, memo
             reinterpret_cast<const float*>(freqs_sin.get_data_handle()),
             q_md_.get_dims()[0] * q_md_.get_dims()[1], n_heads_, head_dim_
         );
+        #ifdef FUXI_STD_DEBUG
+        print_mean_std(q_f32, name_ + ".q_after_rope_fp32");
+        print_mean_std(k_f32, name_ + ".k_after_rope_fp32");
+        #endif
 
         // Step #4 reorder back to dtype
         if (dtype_ == memory::data_type::bf16) {
             reorder_q2_.execute(stream, q_f32, q);
             reorder_k2_.execute(stream, k_f32, k);
         }
+        #ifdef FUXI_STD_DEBUG
+        stream.wait();
+        print_mean_std(q, name_ + ".q_after_rope_cast");
+        print_mean_std(k, name_ + ".k_after_rope_cast");
+        #endif
 
         // qkv转置到128x24x...
         memory q_view(qvo_divided_md_, dc_->get_engine(), q.get_data_handle());
@@ -332,6 +336,11 @@ void FlashAttention::forward(memory &input, memory &output, stream &stream, memo
         reorder_qv_attn_.execute(stream, q_view, q_attn);
 
         reorder_qv_attn_.execute(stream, v_view, v_attn);
+        #ifdef FUXI_STD_DEBUG
+        stream.wait();
+        print_mean_std(q_attn, name_ + ".q_attn");
+        print_mean_std(v_attn, name_ + ".v_attn");
+        #endif
 
         // qkt buffer
         memory qkt = mm_->get_memory(104, qkt_md_);
@@ -353,7 +362,7 @@ void FlashAttention::forward(memory &input, memory &output, stream &stream, memo
         if (dtype_ == memory::data_type::f32) {
             pack_k_tiled_fast<float>(reinterpret_cast<const float*>(k.get_data_handle()), reinterpret_cast<float*>(k_base), dims[0], seq_len, dims[1], dim, ATTENTION_BLK_SIZE);
         } else {
-            pack_k_tiled_fast<uint16_t>(reinterpret_cast<const uint16_t*>(k.get_data_handle()), reinterpret_cast<uint16_t*>(k_base), dims[0], seq_len, dims[1], dim, ATTENTION_BLK_SIZE);
+            pack_k_tiled_fast<__bf16>(reinterpret_cast<const __bf16*>(k.get_data_handle()), reinterpret_cast<__bf16*>(k_base), dims[0], seq_len, dims[1], dim, ATTENTION_BLK_SIZE);
         }
 
         void *mask_ptr = mask == nullptr ? nullptr : mask->get_data_handle();
@@ -443,7 +452,7 @@ void FlashAttention::forward(memory &input, memory &output, stream &stream, memo
 
                             // 2. 缩放与 Mask 融合
                             // m_blk_ptr 已指向对应的块，因为我们在 ib 和 jb 循环中是严格顺序推进的
-                            apply_mask_fast_tiled(s_ij_buf, m_blk_ptr, (size_t)cur_Br * cur_Bc, dim, dtype_);
+                            apply_mask_fp32_to_fp32(s_ij_buf, m_blk_ptr, (size_t)cur_Br * cur_Bc, dim);
                             if (m_blk_ptr)
                                 m_blk_ptr += cur_Br * cur_Bc; // 步进 Mask 指针
 
@@ -510,20 +519,121 @@ void FlashAttention::forward(memory &input, memory &output, stream &stream, memo
                     }
                 }
             } else if (dtype_ == memory::data_type::bf16) {
-                throw std::runtime_error("Attention in bf16 not implemented!");
+                alignas(64) __bf16 s_ij_buf[B * B];
+                alignas(64) __bf16 o_i_buf[B * dim];
+                alignas(64) float m_i[B];
+                alignas(64) float l_i[B];
+                const __bf16 alpha = vcvth_bf16_f32(1.0f);
+                const __bf16 beta0 = vcvth_bf16_f32(0.0f);
+                for (int t = task_start; t < task_end; t++) {
+                    int w_idx = t / dims[1];
+                    const __bf16 *q_task = reinterpret_cast<const __bf16 *>(q_base + size * qkvo_task_stride * t);
+                    const __bf16 *v_task = reinterpret_cast<const __bf16 *>(v_base + size * qkvo_task_stride * t);
+                    __bf16 *o_task = reinterpret_cast<__bf16 *>(o_base + size * qkvo_task_stride * t);
+                    const __bf16 *k_task = reinterpret_cast<const __bf16 *>(k_base + size * qkvo_task_stride * t);
+                    const float *mask_task = mask_ptr == nullptr ? nullptr : reinterpret_cast<const float*>(mask_ptr) + w_idx * seq_len * seq_len;
+                    const float *m_blk_ptr = mask_task;
+
+                    for (int ib = 0; ib < n_blks; ib++) {
+                        int q_start = ib * B;
+                        int cur_Br = std::min(B, (int)seq_len - q_start);
+                        const __bf16* q_blk = q_task + q_start * dim;
+
+                        for (int r = 0; r < cur_Br; ++r) {
+                            m_i[r] = -1e20f;
+                            l_i[r] = 0.0f;
+                            for (int d = 0; d < dim; ++d) o_i_buf[r * dim + d] = f32_to_bf16_fast(0.0f);
+                        }
+
+                        const __bf16 *k_blk_ptr = k_task;
+                        for (int jb = 0; jb < n_blks; jb++) {
+                            int kv_start = jb * B;
+                            int cur_Bc = std::min(B, (int)seq_len - kv_start);
+                            const __bf16* v_blk = v_task + kv_start * dim;
+
+                            // qkt 结果保持 bf16
+                            cblas_bgemm(
+                                CblasRowMajor, CblasNoTrans, CblasNoTrans,
+                                cur_Br, cur_Bc, dim,
+                                alpha, reinterpret_cast<const __bf16 *>(q_blk), dim,
+                                reinterpret_cast<const __bf16 *>(k_blk_ptr), cur_Bc,
+                                beta0, reinterpret_cast<__bf16 *>(s_ij_buf), cur_Bc
+                            );
+                            k_blk_ptr += dim * cur_Bc;
+
+                            // 仅 mask 是 fp32，直接融合到 bf16 qkt
+                            apply_mask_fp32_to_bf16(s_ij_buf, m_blk_ptr, (size_t)cur_Br * cur_Bc, dim);
+                            if (m_blk_ptr) m_blk_ptr += cur_Br * cur_Bc;
+
+                            // online softmax: 统计在 fp32，qkt/o 累积缓冲保持 bf16 存储
+                            for (int r = 0; r < cur_Br; ++r) {
+                                float m_old = m_i[r];
+                                float m_block = -1e20f;
+                                __bf16* s_row = s_ij_buf + r * cur_Bc;
+                                for (int c = 0; c < cur_Bc; ++c) {
+                                    m_block = std::max(m_block, bf16_to_f32_fast(s_row[c]));
+                                }
+                                float m_new = std::max(m_old, m_block);
+                                float alpha_row = std::exp(m_old - m_new);
+                                float l_block = 0.0f;
+                                for (int c = 0; c < cur_Bc; ++c) {
+                                    float p = std::exp(bf16_to_f32_fast(s_row[c]) - m_new);
+                                    s_row[c] = f32_to_bf16_fast(p);
+                                    l_block += p;
+                                }
+                                __bf16* o_row = o_i_buf + r * dim;
+                                for (int d = 0; d < dim; ++d) {
+                                    o_row[d] = f32_to_bf16_fast(bf16_to_f32_fast(o_row[d]) * alpha_row);
+                                }
+                                l_i[r] = l_i[r] * alpha_row + l_block;
+                                m_i[r] = m_new;
+                            }
+
+                            cblas_bgemm(
+                                CblasRowMajor, CblasNoTrans, CblasNoTrans,
+                                cur_Br, dim, cur_Bc,
+                                alpha, reinterpret_cast<const __bf16 *>(s_ij_buf), cur_Bc,
+                                reinterpret_cast<const __bf16 *>(v_blk), dim,
+                                alpha, reinterpret_cast<__bf16 *>(o_i_buf), dim
+                            );
+                        }
+
+                        __bf16* o_out_blk = o_task + q_start * dim;
+                        for (int r = 0; r < cur_Br; ++r) {
+                            float inv_l = 1.0f / l_i[r];
+                            __bf16* o_row = o_i_buf + r * dim;
+                            __bf16* o_out_row = o_out_blk + r * dim;
+                            for (int d = 0; d < dim; ++d) {
+                                o_out_row[d] = f32_to_bf16_fast(bf16_to_f32_fast(o_row[d]) * inv_l);
+                            }
+                        }
+                    }
+                }
             }
         }
         #ifdef FUXI_PERFTEST
         auto end = std::chrono::high_resolution_clock::now();
         record_time("Attention Core", std::chrono::duration_cast<std::chrono::milliseconds>(end - start).count());
         #endif
+        #ifdef FUXI_STD_DEBUG
+        stream.wait();
+        print_mean_std(o_attn, name_ + ".o_attn_after_core");
+        #endif
 
         // 转置o
         memory o = mm_->get_memory(106, q_md_);
         memory o_view(qvo_divided_md_, dc_->get_engine(), o.get_data_handle());
         reorder_o_attn_.execute(stream, o_attn, o_view);
+        #ifdef FUXI_STD_DEBUG
+        stream.wait();
+        print_mean_std(o, name_ + ".o_after_reorder");
+        #endif
         // Step #6: get_output
         wo_->forward(o, output, stream);
+        #ifdef FUXI_STD_DEBUG
+        stream.wait();
+        print_mean_std(output, name_ + ".after_wo");
+        #endif
         stream.wait();
         #ifdef FUXI_VERBOSE
         std::cout << "Finished forwarding module " << name_ << std::endl;

@@ -40,11 +40,11 @@
     cfuxi_data_duplication          = 16
     atm_group = 0
     atm_group_num = 0
-    atm_stride = 2880
+    atm_stride = 512
     atm_root = 0
-    da_group = 2880
+    da_group = 512
     da_group_num = 1
-    da_stride = 2880
+    da_stride = 512
     da_px = 0 ! 经度
     da_py = 0 ! 纬度
     da_proc_partition = 'lon_contiguous' ! lat_contiguous
@@ -114,6 +114,8 @@
     da_gc_enable_vertical = .true.
     da_obs_order = .true.
     da_block_interval = 1
+    da_lon_block = 1
+    da_lat_block = 1
     da_vertical_interval = 1
     da_block_overlap = 0
     da_halo = 1

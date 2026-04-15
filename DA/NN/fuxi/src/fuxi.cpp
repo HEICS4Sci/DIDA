@@ -26,41 +26,18 @@ FUXI::FUXI(DataController *dc, MemoryManager *mm, memory::data_type dtype, memor
     const_ = buffers["const"];
     channel_mask_ = buffers["channel_mask"];
 
+    inout_fp32_md_ = memory::desc(inout_md.get_dims(), memory::data_type::f32, inout_md.get_strides());
+    inout_bf16_md_ = memory::desc(inout_md.get_dims(), memory::data_type::bf16, inout_md.get_strides());
+    if (dtype_ == memory::data_type::bf16) {
+        // bf16 链路仅保留 decoder 内部的 bf16 staging；
+        // decoder 前后的 fp32 工作区直接复用 predict() 传入的 input buffer。
+        mm_->notice(121, inout_bf16_md_, MemoryTier::HBM);
+    }
+
     // Prepare for normalize
     auto dims = inout_md.get_dims();
     one_channel_md_ = memory::desc({dims[0], 1, dims[2], dims[3]}, dtype_, memory::format_tag::abcd);
-    clamp_1_ = eltwise_forward(eltwise_forward::primitive_desc(
-        dc_->get_engine(), prop_kind::forward_inference, algorithm::eltwise_clip, one_channel_md_, one_channel_md_, 0.0f, __FLT_MAX__
-    ));
-    add_1_ = eltwise_forward(eltwise_forward::primitive_desc(
-        dc_->get_engine(), prop_kind::forward_inference, algorithm::eltwise_linear, one_channel_md_, one_channel_md_, 1.0f, 1.0f
-    ));
-    log_ = eltwise_forward(eltwise_forward::primitive_desc(
-        dc_->get_engine(), prop_kind::forward_inference, algorithm::eltwise_log, one_channel_md_, one_channel_md_
-    ));
-    clamp_2_ = eltwise_forward(eltwise_forward::primitive_desc(
-        dc_->get_engine(), prop_kind::forward_inference, algorithm::eltwise_clip, one_channel_md_, one_channel_md_, 0.0f, 7.0f
-    ));
-    minus_mean_ = binary(binary::primitive_desc(
-        dc_->get_engine(), algorithm::binary_sub, inout_md, mean_->get_desc(), inout_md
-    ));
-    div_std_ = binary(binary::primitive_desc(
-        dc_->get_engine(), algorithm::binary_div, inout_md, std_->get_desc(), inout_md
-    ));
-
-    // Prepare for unnormalize
-    mul_std_ = binary(binary::primitive_desc(
-        dc_->get_engine(), algorithm::binary_mul, inout_md, std_->get_desc(), inout_md
-    ));
-    add_mean_ = binary(binary::primitive_desc(
-        dc_->get_engine(), algorithm::binary_add, inout_md, mean_->get_desc(), inout_md
-    ));
-    min_1_ = eltwise_forward(eltwise_forward::primitive_desc(
-        dc_->get_engine(), prop_kind::forward_inference, algorithm::eltwise_linear, one_channel_md_, one_channel_md_, 1.0f, -1.0f
-    ));
-    exp_ = eltwise_forward(eltwise_forward::primitive_desc(
-        dc_->get_engine(), prop_kind::forward_inference, algorithm::eltwise_exp, one_channel_md_, one_channel_md_
-    ));
+    
 
     // Get max of forecast_steps
     max_forcast_steps_ = 0;
@@ -90,7 +67,8 @@ void FUXI::reset_input(memory &input, stream &stream) {
     auto zeroids = indices_["zeroid"];
     void *input_handle = input.get_data_handle();
     size_t input_channel_stride = input.get_desc().get_strides()[1];
-    size_t size = dtype_ == memory::data_type::f32 ? 4 : 2;
+    auto dt = input.get_desc().get_data_type();
+    size_t size = dt == memory::data_type::f32 ? 4 : 2;
     for (auto it = zeroids.begin(); it != zeroids.end(); it++) {
         size_t i = *it;
         memory one_channel(one_channel_md_, dc_->get_engine(), input_handle + i * input_channel_stride * size);
@@ -121,9 +99,8 @@ void FUXI::get_conds(std::vector<std::string> times, int step) {
         hour_v.push_back(float(res_t->tm_hour) / 24.0f);
         doy_v.push_back(res_t->tm_yday == 365 ? 1.0f : float(res_t->tm_yday + 1) / 365.0f);
 
-        // TODO to be restored
-        // step_v.push_back(step / decoder_->get_out_frames());
-        step_v.push_back(0.0f);
+        step_v.push_back(step / decoder_->get_out_frames());
+        // step_v.push_back(0.0f);
     }
     memory::desc cond_md({ntimes, 1}, dtype_, memory::format_tag::ab);
     conds_["hour"] = memory(cond_md, dc_->get_engine());
@@ -135,7 +112,7 @@ void FUXI::get_conds(std::vector<std::string> times, int step) {
         write_to_dnnl_memory(doy_v.data(), conds_["doy"]);
         write_to_dnnl_memory(step_v.data(), conds_["step"]);
     } else {
-        std::vector<uint16_t> hour_bv, doy_bv, step_bv;
+        std::vector<__bf16> hour_bv, doy_bv, step_bv;
         for (int i = 0; i < ntimes; i++) {
             hour_bv.push_back(f32_to_bf16(hour_v[i]));
             doy_bv.push_back(f32_to_bf16(doy_v[i]));
@@ -157,7 +134,7 @@ void FUXI::get_conds(std::vector<std::string> times, int step) {
 
 /**
  * @brief 高性能标准化核
- * @tparam T 输入输出的数据类型 (float 或 uint16_t)
+ * @tparam T 输入输出的数据类型 (float 或 __bf16)
  * @param logid_set 标记哪些通道需要进行 log1p 变换 (通常用 std::vector<bool>(C) 或 std::unordered_set)
  */
 template <typename T>
@@ -187,7 +164,7 @@ void normalize_kernel_impl(
             for (size_t i = 0; i < HW; ++i) {
                 // 1. 读取并转为 float 进行计算
                 float val;
-                if constexpr (std::is_same<T, uint16_t>::value) {
+                if constexpr (std::is_same<T, __bf16>::value) {
                     val = bf16_to_f32_fast(channel_data[i]);
                 } else {
                     val = channel_data[i];
@@ -207,7 +184,7 @@ void normalize_kernel_impl(
                 float y = (val - m) * s_inv;
 
                 // 4. 写回
-                if constexpr (std::is_same<T, uint16_t>::value) {
+                if constexpr (std::is_same<T, __bf16>::value) {
                     channel_data[i] = f32_to_bf16_fast(y);
                 } else {
                     channel_data[i] = y;
@@ -233,7 +210,7 @@ void normalize_fast(
     if (dt == dnnl::memory::data_type::f32) {
         normalize_kernel_impl<float>(raw, mean, std_dev, is_log_channel, N, C, H, W);
     } else if (dt == dnnl::memory::data_type::bf16) {
-        normalize_kernel_impl<uint16_t>(raw, mean, std_dev, is_log_channel, N, C, H, W);
+        normalize_kernel_impl<__bf16>(raw, mean, std_dev, is_log_channel, N, C, H, W);
     }
 }
 
@@ -245,7 +222,8 @@ void FUXI::normalize(memory &input, stream &stream) {
 
     auto dims = input.get_desc().get_dims();
     stream.wait();
-    normalize_fast(input_handle, reinterpret_cast<const float*>(mean_->get_data_handle()), reinterpret_cast<const float*>(std_->get_data_handle()), logids, dims[0], dims[1], dims[2], dims[3], dtype_);
+    auto dt = input.get_desc().get_data_type();
+    normalize_fast(input_handle, reinterpret_cast<const float*>(mean_->get_data_handle()), reinterpret_cast<const float*>(std_->get_data_handle()), logids, dims[0], dims[1], dims[2], dims[3], dt);
     // std::cout << 3 << std::endl;
     // size_t input_channel_stride = input.get_desc().get_strides()[1];
     // // std::cout << 4 << std::endl;
@@ -311,7 +289,7 @@ void unnormalize_kernel_impl(
             for (size_t i = 0; i < HW; ++i) {
                 // 1. 读取并提升到 float
                 float val;
-                if constexpr (std::is_same<T, uint16_t>::value) {
+                if constexpr (std::is_same<T, __bf16>::value) {
                     val = bf16_to_f32_fast(channel_data[i]);
                 } else {
                     val = (float)channel_data[i];
@@ -329,7 +307,7 @@ void unnormalize_kernel_impl(
                 }
 
                 // 4. 写回
-                if constexpr (std::is_same<T, uint16_t>::value) {
+                if constexpr (std::is_same<T, __bf16>::value) {
                     channel_data[i] = f32_to_bf16_fast(x);
                 } else {
                     channel_data[i] = (T)x;
@@ -351,11 +329,11 @@ void unnormalize_fast(
     std::vector<bool> is_log_channel(C, false);
     for (int id : logid) if (id < C) is_log_channel[id] = true;
 
-    if (dt == dnnl::memory::data_type::f32) {
+    // if (dt == dnnl::memory::data_type::f32) {
         unnormalize_kernel_impl<float>(data, mean, std_dev, is_log_channel, N, C, H, W);
-    } else if (dt == dnnl::memory::data_type::bf16) {
-        unnormalize_kernel_impl<uint16_t>(data, mean, std_dev, is_log_channel, N, C, H, W);
-    }
+    // } else if (dt == dnnl::memory::data_type::bf16) {
+    //     unnormalize_kernel_impl<uint16_t>(data, mean, std_dev, is_log_channel, N, C, H, W);
+    // }
 }
 
 void FUXI::unnormalize(memory &input, stream &stream) {
@@ -366,43 +344,51 @@ void FUXI::unnormalize(memory &input, stream &stream) {
 
     auto dims = input.get_desc().get_dims();
     stream.wait();
-    unnormalize_fast(input_handle, reinterpret_cast<const float*>(mean_->get_data_handle()), reinterpret_cast<const float*>(std_->get_data_handle()), logids, dims[0], dims[1], dims[2], dims[3], dtype_);
+    auto dt = input.get_desc().get_data_type();
+    unnormalize_fast(input_handle, reinterpret_cast<const float*>(mean_->get_data_handle()), reinterpret_cast<const float*>(std_->get_data_handle()), logids, dims[0], dims[1], dims[2], dims[3], dt);
 
-
-    // mul_std_.execute(stream, {
-    //     {DNNL_ARG_SRC_0, input}, {DNNL_ARG_SRC_1, *std_}, {DNNL_ARG_DST, output}        
-    // });
-    // add_mean_.execute(stream, {
-    //     {DNNL_ARG_SRC_0, output}, {DNNL_ARG_SRC_1, *mean_}, {DNNL_ARG_DST, output}
-    // });
-    // auto logids = indices_["logid"];
-    // void *input_handle = output.get_data_handle();
-    // size_t input_channel_stride = inout_md_.get_strides()[1];
-    // size_t size = dtype_ == memory::data_type::f32 ? 4 : 2;
-    // for (auto it = logids.begin(); it != logids.end(); it++) {
-    //     size_t i = *it;
-    //     memory one_channel(one_channel_md_, dc_->get_engine(), input_handle + i * input_channel_stride * size);
-    //     clamp_2_.execute(stream, {
-    //         {DNNL_ARG_SRC, one_channel}, {DNNL_ARG_DST, one_channel}
-    //     });
-    //     exp_.execute(stream, {
-    //         {DNNL_ARG_SRC, one_channel}, {DNNL_ARG_DST, one_channel}
-    //     });
-    //     min_1_.execute(stream, {
-    //         {DNNL_ARG_SRC, one_channel}, {DNNL_ARG_DST, one_channel}
-    //     });
-    //     stream.wait();
-    // }
-    // stream.wait();
 }
 
 void FUXI::predict(memory &input, stream &stream, std::vector<std::string> times, int step) {
-    // std::cout << "Starting normalize..." << std::endl;
+    #ifdef FUXI_PERFTEST
+    std::cout << "Starting normalize..." << std::endl;
+    #endif
     #ifdef FUXI_VERBOSE
     // print_stats(input, dc_->get_engine(), stream);
     #endif
+    if (dtype_ == memory::data_type::bf16) {
+        // 关闭 tag 120 后，bf16 推理路径要求外部 IO 维持 fp32，
+        // 直接复用 input 作为 normalize/unnormalize 的工作区。
+        if (input.get_desc().get_data_type() != memory::data_type::f32) {
+            throw std::runtime_error("BF16 predict expects FP32 input/output staging when tag 120 is disabled");
+        }
+        memory input_fp32 = input;
+
+        // normalize 之前及 normalize 本身均使用 fp32
+        normalize(input_fp32, stream);
+        memory model_input = mm_->get_memory(121, inout_bf16_md_);
+        reorder({dc_->get_engine(), input_fp32.get_desc(), dc_->get_engine(), inout_bf16_md_}).execute(stream, input_fp32, model_input);
+
+        get_conds(times, step);
+        reset_input(model_input, stream);
+        stream.wait();
+
+        // normalize 输出到 unnormalize 输入：bf16
+        memory model_output = mm_->get_memory(121, inout_bf16_md_);
+        decoder_->forward(model_input, model_output, stream, conds_, nullptr);
+        stream.wait();
+
+        // decoder 输出直接回写到 input 这块 fp32 buffer，再原地反归一化。
+        reorder({dc_->get_engine(), model_output.get_desc(), dc_->get_engine(), inout_fp32_md_}).execute(stream, model_output, input_fp32);
+        unnormalize(input_fp32, stream);
+        stream.wait();
+        return;
+    }
+
     normalize(input, stream);
-    // std::cout << "Normalize finished. Getting conds..." << std::endl;
+    #ifdef FUXI_PERFTEST
+    std::cout << "Normalize finished. Getting conds..." << std::endl;
+    #endif
     #ifdef FUXI_VERBOSE
     print_stats(input, dc_->get_engine(), stream);
     output_memory_to_file(input, "input_normalized.bin" + std::to_string(step) + ".bin");
@@ -413,9 +399,13 @@ void FUXI::predict(memory &input, stream &stream, std::vector<std::string> times
     );
     memory result(result_md, dc_->get_engine(), input.get_data_handle());
     get_conds(times, step);
-    // std::cout << "Conds got. Resetting input..." << std::endl;
+    #ifdef FUXI_PERFTEST
+    std::cout << "Conds got. Resetting input..." << std::endl;
+    #endif
     reset_input(input, stream);
-    // std::cout << "Input reset. Storing sst..." << std::endl;
+    #ifdef FUXI_PERFTEST
+    std::cout << "Input reset. Storing sst..." << std::endl;
+    #endif
     #ifdef FUXI_VERBOSE
     output_memory_to_file(input, "input_after_reset.bin" + std::to_string(step) + ".bin");
     #endif
@@ -427,9 +417,13 @@ void FUXI::predict(memory &input, stream &stream, std::vector<std::string> times
     // memory sst_in_input(one_channel_md_, dc_->get_engine(), input_handle + size_t(68) * size * input_channel_stride);
     // one_channel_copy_.execute(stream, sst_in_input, sst);
     stream.wait();
-    // std::cout << "Starting Transformer forward..." << std::endl;
+    #ifdef FUXI_PERFTEST
+    std::cout << "Starting Transformer forward..." << std::endl;
+    #endif
     decoder_->forward(input, result, stream, conds_, nullptr);
-    // std::cout << "End Transformer forward." << std::endl;
+    #ifdef FUXI_PERFTEST
+    std::cout << "End Transformer forward." << std::endl;
+    #endif
     // #ifdef FUXI_VERBOSE
     // output_memory_to_file(result, "output_before_fix.bin" + std::to_string(step) + ".bin");
     // #endif
@@ -478,7 +472,84 @@ const std::vector<std::string> DIDA_CHANNEL = {
     "t50", "t100", "t150", "t200", "t250", "t300", "t400", "t500", "t600", "t700", "t850", "t925", "t1000"
 };
 
-void generate_input(engine &eng, stream &stream, memory &input, memory &inpt_gen, Forcing &forcing, memory::data_type dt, int num_lat, int num_lon) {
+/**
+ * @brief 通用 Hypot (勾股定理) 实现
+ * * 性能优化点：
+ * 1. 使用 template 处理 f32 和 uint16_t (BF16) 逻辑。
+ * 2. BF16 转换采用位移操作，避免昂贵的库函数调用。
+ * 3. 使用 OpenMP static schedule 确保负载均衡。
+ */
+
+// BF16 -> F32: 补 16 个 0 恢复指数位和尾数
+inline float bf16_to_f32_raw(__bf16 b) {
+    return vcvtah_f32_bf16(b);
+}
+
+// F32 -> BF16: 直接截断低 16 位
+inline __bf16 f32_to_bf16_raw(float f) {
+    return vcvth_bf16_f32(f);
+}
+
+template <typename T>
+void compute_hypot_generic_impl(const T* src0, const T* src1, T* dst, int count) {
+    
+    #pragma omp parallel for schedule(static)
+    for (int i = 0; i < count; ++i) {
+        float val0, val1;
+
+        if constexpr (std::is_same_v<T, __bf16>) {
+            // BF16 路径
+            val0 = bf16_to_f32_raw(src0[i]);
+            val1 = bf16_to_f32_raw(src1[i]);
+        } else {
+            // F32 路径
+            val0 = static_cast<float>(src0[i]);
+            val1 = static_cast<float>(src1[i]);
+        }
+
+        // 计算 sqrt(a^2 + b^2)
+        // 注意：在追求极致速度的推理场景，通常直接用 sqrtf(v0*v0 + v1*v1)
+        // std::hypot 会慢一些，但它更安全（处理溢出）
+        float res = std::sqrt(val0 * val0 + val1 * val1);
+
+        if constexpr (std::is_same_v<T, __bf16>) {
+            dst[i] = f32_to_bf16_raw(res);
+        } else {
+            dst[i] = static_cast<T>(res);
+        }
+    }
+}
+
+/**
+ * @brief 动态分发接口
+ * @param dt_str "f32" 或 "bf16"
+ */
+void compute_elementwise_hypot(
+    const void* src0_ptr,
+    const void* src1_ptr,
+    void* dst_ptr,
+    int count,
+    memory::data_type dt) 
+{
+    if (dt == memory::data_type::f32) {
+        compute_hypot_generic_impl<float>(
+            static_cast<const float*>(src0_ptr),
+            static_cast<const float*>(src1_ptr),
+            static_cast<float*>(dst_ptr),
+            count
+        );
+    } 
+    else if (dt == memory::data_type::bf16) {
+        compute_hypot_generic_impl<__bf16>(
+            static_cast<const __bf16*>(src0_ptr),
+            static_cast<const __bf16*>(src1_ptr),
+            static_cast<__bf16*>(dst_ptr),
+            count
+        );
+    }
+}
+
+void generate_input(engine &eng, stream &stream, memory &input, memory &inpt_gen, Forcing *forcing, memory::data_type dt, int num_lat, int num_lon) {
     memory::desc inpt_gen_md({1, (long)FUXI_CHANNEL.size(), num_lat, num_lon}, dt, memory::format_tag::abcd);
     if (inpt_gen_md != inpt_gen.get_desc()) {
         throw std::runtime_error("Wrong desc!");
@@ -525,45 +596,26 @@ void generate_input(engine &eng, stream &stream, memory &input, memory &inpt_gen
         }
     }
 
-    void *forcing_data_handle = forcing.forcing_data.get_data_handle();
-    size_t forcing_data_channel_stride = forcing.forcing_data.get_desc().get_strides()[0];
-    for (int i = 0; i < forcing.forcing_var.size(); i++) {
-        auto &var = forcing.forcing_var[i];
+    void *forcing_data_handle = forcing->forcing_data.get_data_handle();
+    size_t forcing_data_channel_stride = forcing->forcing_data.get_desc().get_strides()[0];
+    for (int i = 0; i < forcing->forcing_var.size(); i++) {
+        auto &var = forcing->forcing_var[i];
         memory dst(one_channel_md, eng, inpt_gen_handle + size * inpt_gen_channel_stride * fuxi_to_idx[var]);
         memory src(one_channel_md, eng, forcing_data_handle + size * forcing_data_channel_stride * i);
         channel_copy.execute(stream, src, dst);
         stream.wait();
     }
 
-    memory scratch(one_channel_md, eng);
-    memory src0(one_channel_md, eng, inpt_gen_handle + size * inpt_gen_channel_stride * fuxi_to_idx["u10m"]);
-    memory src1(one_channel_md, eng, inpt_gen_handle + size * inpt_gen_channel_stride * fuxi_to_idx["v10m"]);
-    memory dst(one_channel_md, eng, inpt_gen_handle + size * inpt_gen_channel_stride * fuxi_to_idx["ws10m"]);
-    eltwise_forward square(eltwise_forward::primitive_desc(
-        eng, prop_kind::forward_inference, algorithm::eltwise_square, one_channel_md, one_channel_md
-    ));
-    eltwise_forward sqrt(eltwise_forward::primitive_desc(
-        eng, prop_kind::forward_inference, algorithm::eltwise_sqrt, one_channel_md, one_channel_md
-    ));
-    binary add(binary::primitive_desc(
-        eng, algorithm::binary_add, one_channel_md, one_channel_md, one_channel_md
-    ));
-    square.execute(stream, {
-        {DNNL_ARG_SRC, src0}, {DNNL_ARG_DST, dst}
-    });
-    square.execute(stream, {
-        {DNNL_ARG_SRC, src1}, {DNNL_ARG_DST, scratch}
-    });
-    add.execute(stream, {
-        {DNNL_ARG_SRC_0, dst}, {DNNL_ARG_SRC_1, scratch}, {DNNL_ARG_DST, dst}
-    });
-    sqrt.execute(stream, {
-        {DNNL_ARG_SRC, dst}, {DNNL_ARG_DST, dst}
-    });
     stream.wait();
+    compute_elementwise_hypot(
+        inpt_gen_handle + size * inpt_gen_channel_stride * fuxi_to_idx["u10m"],
+        inpt_gen_handle + size * inpt_gen_channel_stride * fuxi_to_idx["v10m"],
+        inpt_gen_handle + size * inpt_gen_channel_stride * fuxi_to_idx["ws10m"],
+        num_lat * num_lon, dt
+    );
 }
 
-void degenerate_output(engine &eng, stream &stream, memory &output, memory &opt_gen, Forcing &forcing, memory::data_type dt, int num_lat, int num_lon) {
+void degenerate_output(engine &eng, stream &stream, memory &output, memory &opt_gen, Forcing *forcing, memory::data_type dt, int num_lat, int num_lon) {
     memory::desc opt_gen_md({1, (long)DIDA_CHANNEL.size(), num_lat, num_lon}, dt, memory::format_tag::abcd);
     if (opt_gen_md != opt_gen.get_desc()) {
         throw std::runtime_error("Wrong desc!");
@@ -610,11 +662,11 @@ void degenerate_output(engine &eng, stream &stream, memory &output, memory &opt_
         }
     }
 
-    void *forcing_data_handle = forcing.forcing_data.get_data_handle();
-    size_t forcing_data_channel_stride = forcing.forcing_data.get_desc().get_strides()[0];
-    for (int i = 0; i < forcing.forcing_var.size(); i++) {
-        if (forcing.rollout[i]) {
-            auto &var = forcing.forcing_var[i];
+    void *forcing_data_handle = forcing->forcing_data.get_data_handle();
+    size_t forcing_data_channel_stride = forcing->forcing_data.get_desc().get_strides()[0];
+    for (int i = 0; i < forcing->forcing_var.size(); i++) {
+        if (forcing->rollout[i]) {
+            auto &var = forcing->forcing_var[i];
             memory dst(one_channel_md, eng, forcing_data_handle + size * forcing_data_channel_stride * i);
             memory src(one_channel_md, eng, output_handle + size * output_channel_stride * fuxi_to_idx[var]);
             channel_copy.execute(stream, src, dst);

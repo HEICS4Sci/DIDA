@@ -8,6 +8,7 @@ sh run.sh f3328-n3958 namelists/perf-test/f/f3328-n3958.input
 sh run.sh f4032-n5252 namelists/perf-test/f/f4032-n5252.input
 sh run.sh f6912-n11682 namelists/perf-test/f/f6912-n11682.input
 sh run.sh f8832-n16752 namelists/perf-test/f/f8832-n16752.input
+sh run.sh 3-4-10240-n16840 namelists/perf-test/f/3-4-10240-n16840.input
 sh run.sh f10240-n20890 namelists/perf-test/f/f10240-n20890.input
 sh run.sh imbalance3328-n19333 namelists/perf-test/f/imbalance3328-n19333.input
 sh run.sh imbalance6912-n19557 namelists/perf-test/f/imbalance6912-n19557.input
@@ -19,6 +20,7 @@ sh run.sh f3328-n3958-wobs namelists/perf-test/f-wobs/f3328-n3958.input
 sh run.sh f4032-n5252-wobs namelists/perf-test/f-wobs/f4032-n5252.input
 sh run.sh f6912-n11682-wobs namelists/perf-test/f-wobs/f6912-n11682.input
 sh run.sh f8832-n16752-wobs namelists/perf-test/f-wobs/f8832-n16752.input
+sh run.sh 3-4-10240-n16840-wobs namelists/perf-test/f-wobs/3-4-10240-n16840.input
 sh run.sh f10240-n20890-wobs namelists/perf-test/f-wobs/f10240-n20890.input
 sh run.sh imbalance3328-n19333-wobs namelists/perf-test/f-wobs/imbalance3328-n19333.input
 sh run.sh imbalance6912-n19557-wobs namelists/perf-test/f-wobs/imbalance6912-n19557.input
@@ -30,6 +32,7 @@ sh run.sh f3328-n3958-wobs-out namelists/perf-test/f-wobs-out/f3328-n3958.input
 sh run.sh f4032-n5252-wobs-out namelists/perf-test/f-wobs-out/f4032-n5252.input
 sh run.sh f6912-n11682-wobs-out namelists/perf-test/f-wobs-out/f6912-n11682.input
 sh run.sh f8832-n16752-wobs-out namelists/perf-test/f-wobs-out/f8832-n16752.input
+sh run.sh 3-4-10240-n16840-wobs-out namelists/perf-test/f-wobs-out/3-4-10240-n16840.input
 sh run.sh f10240-n20890-wobs-out namelists/perf-test/f-wobs-out/f10240-n20890.input
 sh run.sh imbalance3328-n19333-wobs-out namelists/perf-test/f-wobs-out/imbalance3328-n19333.input
 sh run.sh imbalance6912-n19557-wobs-out namelists/perf-test/f-wobs-out/imbalance6912-n19557.input
@@ -41,6 +44,7 @@ sh run.sh f3328-n3958-wobs-collect namelists/perf-test/f-wobs-collect/f3328-n395
 sh run.sh f4032-n5252-wobs-collect namelists/perf-test/f-wobs-collect/f4032-n5252.input
 sh run.sh f6912-n11682-wobs-collect namelists/perf-test/f-wobs-collect/f6912-n11682.input
 sh run.sh f8832-n16752-wobs-collect namelists/perf-test/f-wobs-collect/f8832-n16752.input
+sh run.sh 3-4-10240-n16840-wobs-collect namelists/perf-test/f-wobs-collect/3-4-10240-n16840.input
 sh run.sh f10240-n20890-wobs-collect namelists/perf-test/f-wobs-collect/f10240-n20890.input
 sh run.sh imbalance3328-n19333-wobs-collect namelists/perf-test/f-wobs-collect/imbalance3328-n19333.input
 sh run.sh imbalance6912-n19557-wobs-collect namelists/perf-test/f-wobs-collect/imbalance6912-n19557.input
@@ -52,6 +56,7 @@ sh run.sh f3328-n3958-wobs-collect-output namelists/perf-test/f-wobs-collect-out
 sh run.sh f4032-n5252-wobs-collect-output namelists/perf-test/f-wobs-collect-output/f4032-n5252.input
 sh run.sh f6912-n11682-wobs-collect-output namelists/perf-test/f-wobs-collect-output/f6912-n11682.input
 sh run.sh f8832-n16752-wobs-collect-output namelists/perf-test/f-wobs-collect-output/f8832-n16752.input
+sh run.sh 3-4-10240-n16840-wobs-collect-output namelists/perf-test/f-wobs-collect-output/3-4-10240-n16840.input
 sh run.sh f10240-n20890-wobs-collect-output namelists/perf-test/f-wobs-collect-output/f10240-n20890.input
 sh run.sh imbalance3328-n19333-wobs-collect-output namelists/perf-test/f-wobs-collect-output/imbalance3328-n19333.input
 sh run.sh imbalance6912-n19557-wobs-collect-output namelists/perf-test/f-wobs-collect-output/imbalance6912-n19557.input

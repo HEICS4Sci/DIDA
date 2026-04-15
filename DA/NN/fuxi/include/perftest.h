@@ -45,4 +45,18 @@ void record_time(string tag, double time);
 
 void print_perf_stats();
 
+void record_memory_usage(string tag);
+
+#include <mpi.h>
+#include <numeric>
+#include <vector>
+#include <string>
+#include <unordered_map>
+#include <iostream>
+#include <iomanip>
+#include <cmath>
+#include <algorithm>
+
+void print_global_perf_stats();
+
 #endif

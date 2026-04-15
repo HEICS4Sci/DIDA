@@ -31,12 +31,38 @@ export FENGWU_HBM_PAGE_SIZE=2m
 # my_mempool 容量（单位 GiB；设为 0 表示禁用该池）
 export DIDA_HBMPOOL_4K=2.2
 export DIDA_HBMPOOL_2M=0.0
-export DIDA_DDRPOOL_4K=1.0
+export DIDA_DDRPOOL_4K=0.0
 export DIDA_DDRPOOL_2M=0.0
 # 可选：4k | 2m（决定 EVD 优先使用哪个 HBM 池）
 export DIDA_EVD_USE_HBM=4k
 # 可选：error(0) | info(1) | debug(2)
 export MY_MEMPOOL_LOG_LEVEL=error
+export DIDA_FUXI_PREC=bf16 # fp32,bf16
+
+if [[ "${num_proc_ai:-0}" =~ ^[0-9]+$ ]]; then
+  if (( num_proc_ai < 2000 )); then
+    export DIDA_USE_PBJ=0
+  else
+    export DIDA_USE_PBJ=1
+    export PBJ_CANDIDATE=qr_lq_ltl # mat | qr_rrt | qr_rtr | qr_piv_rrt | qr_piv_rtr | qr_lq_llt | qr_lq_ltl
+    export PBJ_QRT=false # PBJ_QRT=false: geqrf/orgqr/ormqr；PBJ_QRT=true: geqrt/gemqrt
+    export PBJ_IMPLICIT_Q=false
+    export PBJ_MAX_ITER=1000
+    export PBJ_ERR=1e-9
+
+    if (( num_proc_ai <= 3000 )); then
+      export PBJ_BS=256
+    elif (( num_proc_ai <= 6000 )); then
+      export PBJ_BS=512
+    else
+      export PBJ_BS=1024
+    fi
+  fi
+else
+  export DIDA_USE_PBJ=0
+fi
+
+echo "[INFO] DIDA_USE_PBJ = ${DIDA_USE_PBJ} (num_proc_ai=${num_proc_ai:-unknown}, PBJ_BS=${PBJ_BS:-disabled})"
 
 ulimit -s unlimited
 ulimit -c unlimited
@@ -73,15 +99,15 @@ COMMON_ARGS="--mca rmaps_rank_file_physical true \
     -x DIDA_TEST_MXN=0 \
     -x PATH -x LD_LIBRARY_PATH \
     -x UCX_WARN_UNUSED_ENV_VARS=n \
-    -x UCX_TLS=sm,rc \
+    -x UCX_TLS=rc \
     -x UCX_NET_DEVICES=roceroh0:1 \
     -x UCX_RC_VERBS_ROCE_LOCAL_SUBNET=y \
     -x UCX_UD_VERBS_ROCE_LOCAL_SUBNET=y \
     -x UCX_RNDV_THRESH=512K \
     -x UCX_UD_VERBS_TX_QUEUE_LEN=1024 \
     -x UCX_UD_VERBS_RX_QUEUE_LEN=32768 \
-    -x UCX_UD_VERBS_TIMEOUT=2400s \
-    -x UCX_RC_TIMEOUT=2400s \
+    -x UCX_UD_VERBS_TIMEOUT=720s \
+    -x UCX_RC_TIMEOUT=720s \
     -x UCX_RC_RETRY_COUNT=6 \
     -x OMP_NUM_THREADS -x OMP_PROC_BIND -x OMP_PLACES \
     -x OMP_MAX_ACTIVE_LEVELS -x OMP_DYNAMIC -x OMP_SCHEDULE \
@@ -89,8 +115,10 @@ COMMON_ARGS="--mca rmaps_rank_file_physical true \
     -x FENGWU_HBM_SIZE_GB -x FENGWU_MEM_SIZE_GB -x FENGWU_HBM_PAGE_SIZE \
     -x DIDA_HBMPOOL_4K -x DIDA_HBMPOOL_2M -x DIDA_DDRPOOL_4K -x DIDA_DDRPOOL_2M -x DIDA_EVD_USE_HBM \
     -x MY_MEMPOOL_LOG_LEVEL \
+    -x DIDA_FUXI_PREC \
     -x DIDA_ROOT -x NUMA_PER_NODE -x ENABLE_NUMA_DUPLICATION \
     -x ntasks_per_node_da -x ntasks_per_node_ai -x num_proc_da -x num_proc_ai \
+    -x DIDA_USE_PBJ -x PBJ_CANDIDATE -x PBJ_QRT -x PBJ_IMPLICIT_Q -x PBJ_BS -x PBJ_MAX_ITER -x PBJ_ERR \
     -x BINDPROCNIC_NOSHOW=1"
 
 if [[ "${ai_use_python}" == "true" ]]; then

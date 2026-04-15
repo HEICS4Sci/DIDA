@@ -95,21 +95,21 @@ program dida
     t1 = MPI_Wtime()
     elapsed = t1 - t0
 
-    tpn0 = MPI_Wtime()
-    call MPI_Barrier(MPI_COMM_WORLD, ierr)
-    tpn1 = MPI_Wtime()
-    elapsedpn = tpn1 - tpn0
-    if (myglobalrank == 0) then
-      write (*, '(a,f14.6,a)') ' [DIDA] second MPI_Barrier elapsed: ', elapsedpn, ' s'
-    end if
+    ! tpn0 = MPI_Wtime()
+    ! call MPI_Barrier(MPI_COMM_WORLD, ierr)
+    ! tpn1 = MPI_Wtime()
+    ! elapsedpn = tpn1 - tpn0
+    ! if (myglobalrank == 0) then
+    !   write (*, '(a,f14.6,a)') ' [DIDA] second MPI_Barrier elapsed: ', elapsedpn, ' s'
+    ! end if
 
-    tpn0 = MPI_Wtime()
-    call MPI_Barrier(MPI_COMM_WORLD, ierr)
-    tpn1 = MPI_Wtime()
-    elapsedpn = tpn1 - tpn0
-    if (myglobalrank == 0) then
-      write (*, '(a,f14.6,a)') ' [DIDA] third MPI_Barrier elapsed: ', elapsedpn, ' s'
-    end if
+    ! tpn0 = MPI_Wtime()
+    ! call MPI_Barrier(MPI_COMM_WORLD, ierr)
+    ! tpn1 = MPI_Wtime()
+    ! elapsedpn = tpn1 - tpn0
+    ! if (myglobalrank == 0) then
+    !   write (*, '(a,f14.6,a)') ' [DIDA] third MPI_Barrier elapsed: ', elapsedpn, ' s'
+    ! end if
 
     if (myglobalrank == 0) then
       call date_and_time(date=mpi_init_date, time=mpi_init_time)

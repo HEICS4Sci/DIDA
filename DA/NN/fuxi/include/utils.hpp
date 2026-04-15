@@ -8,6 +8,8 @@
 #include <regex>
 #include <string>
 #include <cstring>
+#include <kdnn.hpp>
+#include <arm_bf16.h>
 using namespace dnnl;
 
 // Read from memory, write to handle
@@ -132,31 +134,27 @@ inline void write_to_dnnl_memory(void *handle, dnnl::memory &mem) {
 
 void print_stats(dnnl::memory &mem, dnnl::engine eng, dnnl::stream &stream);
 
+void print_mean_std(dnnl::memory &mem, const std::string &name);
+
 void print_element(dnnl::memory &mem, std::vector<int> idx);
 
 void output_memory_to_file(dnnl::memory &mem, std::string filename);
 
-inline uint16_t f32_to_bf16(float x) {
-    uint32_t u;
-    std::memcpy(&u, &x, sizeof(u));
-    u += 0x7FFF + ((u >> 16) & 1);
-    return static_cast<uint16_t>(u >> 16);
+inline __bf16 f32_to_bf16(float x) {
+    return vcvth_bf16_f32(x);
 }
 
-inline float bf16_to_f32(uint16_t b) {
-    uint32_t f = static_cast<uint32_t>(b) << 16;
-    return *reinterpret_cast<float*>(&f);
+inline float bf16_to_f32(__bf16 b) {
+    return vcvtah_f32_bf16(b);
 }
 
 // --- BF16 编解码辅助 ---
-inline float bf16_to_f32_fast(uint16_t b) {
-    uint32_t f = static_cast<uint32_t>(b) << 16;
-    return *reinterpret_cast<float*>(&f);
+inline float bf16_to_f32_fast(__bf16 b) {
+    return vcvtah_f32_bf16(b);
 }
 
-inline uint16_t f32_to_bf16_fast(float f) {
-    uint32_t bits = *reinterpret_cast<uint32_t*>(&f);
-    return static_cast<uint16_t>(bits >> 16);
+inline __bf16 f32_to_bf16_fast(float f) {
+    return vcvth_bf16_f32(f);
 }
 
 // 函数：将字符串（如 "6h", "30m", "2d"）转换为 chrono 偏移量
@@ -186,5 +184,9 @@ inline std::chrono::seconds parse_duration(const std::string& duration_str) {
 void load_file_to_memory(dnnl::memory mem, std::string filename);
 
 void print_scratchpad_memory(primitive_desc &pd, std::string str);
+
+inline KDNN::Element::TypeT dt_convert_onednn2kdnn(dnnl::memory::data_type dt) {
+    return dt == memory::data_type::f32 ? KDNN::Element::TypeT::F32 : KDNN::Element::TypeT::BF16;
+}
 
 #endif

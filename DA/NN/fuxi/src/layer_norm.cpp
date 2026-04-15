@@ -12,7 +12,7 @@ LayerNorm::LayerNorm(std::string name, DataController *dc, MemoryManager *mm, dn
 
         // Step1
         if (elementwise_affine_) {
-            weights_ = dc->get_memory(name_ + ".weight");
+            weights_ = dc->get_memory(name_ + ".weight", memory::data_type::f32);
         }
 
         if (dtype_ == dnnl::memory::data_type::bf16) {

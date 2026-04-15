@@ -1,5 +1,7 @@
 #include "utils.hpp"
 #include <fstream>
+#include <cmath>
+#include <algorithm>
 
 void print_stats(dnnl::memory &mem, dnnl::engine eng, dnnl::stream &stream) {
     // memory::desc stat_md;
@@ -56,6 +58,50 @@ void print_stats(dnnl::memory &mem, dnnl::engine eng, dnnl::stream &stream) {
     // });
     // stream.wait();
     // std::cout << "Min of memory: " << *reinterpret_cast<float*>(stat.get_data_handle()) << std::endl;
+}
+
+void print_mean_std(dnnl::memory &mem, const std::string &name) {
+    auto dt = mem.get_desc().get_data_type();
+    size_t bytes = mem.get_desc().get_size();
+
+    double sum = 0.0;
+    double sumsq = 0.0;
+    size_t count = 0;
+
+    if (dt == memory::data_type::f32) {
+        const float *ptr = static_cast<const float *>(mem.get_data_handle());
+        count = bytes / sizeof(float);
+        for (size_t i = 0; i < count; ++i) {
+            double x = ptr[i];
+            sum += x;
+            sumsq += x * x;
+        }
+    } else if (dt == memory::data_type::bf16) {
+        const __bf16 *ptr = static_cast<const __bf16 *>(mem.get_data_handle());
+        count = bytes / sizeof(__bf16);
+        for (size_t i = 0; i < count; ++i) {
+            double x = bf16_to_f32_fast(ptr[i]);
+            sum += x;
+            sumsq += x * x;
+        }
+    } else {
+        std::cout << "[mean/std] " << name << " unsupported dtype=" << static_cast<int>(dt) << std::endl;
+        return;
+    }
+
+    if (count == 0) {
+        std::cout << "[mean/std] " << name << " empty tensor" << std::endl;
+        return;
+    }
+
+    double mean = sum / static_cast<double>(count);
+    double var = sumsq / static_cast<double>(count) - mean * mean;
+    double std = std::sqrt(std::max(0.0, var));
+    std::cout << "[mean/std] " << name
+              << " count=" << count
+              << " mean=" << mean
+              << " std=" << std
+              << std::endl;
 }
 
 void print_element(dnnl::memory &mem, std::vector<int> idx) {

@@ -39,6 +39,8 @@ private:
     memory *channel_mask_;
 
     memory::desc inout_md_;
+    memory::desc inout_fp32_md_;
+    memory::desc inout_bf16_md_;
 
     // Time format: 20240606T00
     void get_conds(std::vector<std::string> times, int step);
@@ -85,9 +87,9 @@ struct Forcing {
     Forcing(engine &eng, std::string forcing_path, memory::data_type dtype, std::vector<std::string> var = {"sst", "tcw"}, std::vector<bool> rout = {false, true}, int nlat = 1801, int nlon = 3600);
 };
 
-void generate_input(engine &eng, stream &stream, memory &input, memory &inpt_gen, Forcing &forcing, memory::data_type dt, int num_lat = 1801, int num_lon = 3600);
+void generate_input(engine &eng, stream &stream, memory &input, memory &inpt_gen, Forcing *forcing, memory::data_type dt, int num_lat = 1801, int num_lon = 3600);
 
 // Overwrite the forcing argument
-void degenerate_output(engine &eng, stream &stream, memory &output, memory &opt_gen, Forcing &forcing, memory::data_type dt, int num_lat = 1801, int num_lon = 3600);
+void degenerate_output(engine &eng, stream &stream, memory &output, memory &opt_gen, Forcing *forcing, memory::data_type dt, int num_lat = 1801, int num_lon = 3600);
 
 #endif

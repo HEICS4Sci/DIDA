@@ -108,6 +108,11 @@ else()
     #../LETKF/src/letkf_core_batch.F90
     #../LETKF/src/letkf_core_mpal.F90
   )
+  if(DIDA_PLATFORM STREQUAL "kp")
+    list(APPEND letkf_core_file
+      ../LETKF/src/my_pjb.c
+    )
+  endif()
   set(letkf_files
     ../LETKF/src/check_nan_mod.F90
     ../LETKF/src/letkf.F90
