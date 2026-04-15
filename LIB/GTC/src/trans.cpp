@@ -1,4 +1,5 @@
 #include "trans.h"
+#include <cassert>
 
 gtc_trans *gtc_trans_create(gtc_grid *grid, const char *mode,
                                   int sender_color, int recv_color) {
@@ -25,6 +26,14 @@ void gtc_trans_setup(gtc_trans *t) {
     } else if (t->mode == GTC_MODE_MSTAGE) {
         gtc_trans_mstage_setup(t);
     }
+    t->setup_done = 1;
+}
+
+void gtc_trans_setup_revert(gtc_trans *t, gtc_trans *t_src) {
+    if (t->setup_done) return;
+    assert(t_src->setup_done && "source trans must be set up before revert");
+    assert(t->mode == GTC_MODE_MSTAGE && "revert only supports mstage mode");
+    gtc_trans_mstage_setup_from_revert(t, t_src);
     t->setup_done = 1;
 }
 

@@ -329,14 +329,20 @@ contains
           call gtc_trans_mstage_set_style(c_nn2da_ptr, 99)
           t1 = MPI_Wtime()
           call log_notice_root("GTC: set_style(97,98,99)      "//to_str(t1-t0, 2)//"s")
-          t0 = t1
-          call gtc_trans_setup(c_da2nn_ptr)
-          t1 = MPI_Wtime()
-          call log_notice_root("GTC: gtc_trans_setup(da2nn)   "//to_str(t1-t0, 2)//"s")
+         
           t0 = t1
           call gtc_trans_setup(c_nn2da_ptr)
+         !  call gtc_trans_setup_revert(c_nn2da_ptr, c_da2nn_ptr)
           t1 = MPI_Wtime()
           call log_notice_root("GTC: gtc_trans_setup(nn2da)   "//to_str(t1-t0, 2)//"s")
+
+          t0 = t1
+         !  call gtc_trans_setup(c_da2nn_ptr)
+          call gtc_trans_setup_revert(c_da2nn_ptr, c_nn2da_ptr)
+          t1 = MPI_Wtime()
+          call log_notice_root("GTC: gtc_trans_setup(da2nn)   "//to_str(t1-t0, 2)//"s")
+
+
           t0 = t1
           call gtc_trans_setup(c_da2nn_io_ptr)
           t1 = MPI_Wtime()
@@ -640,7 +646,10 @@ contains
          ! (3) ts == restart_ts: skip DA computation, load checkpoint below
 
 
-         ! if (GPTLpr_enabled .and. myid < 512) call GPTLpr(myglobalrank)
+         if (GPTLpr_enabled .and. myid < 1024) call GPTLpr(myglobalrank)
+         ! if (GPTLpr_summary_enabled) call GPTLpr_summary_file(MPI_DA_GROUP, "letkf_cycle"//to_str(ts)//".summary")
+         
+         ! if (GPTLpr_enabled .and. myid < 1024) call GPTLpr(myglobalrank)
          ! if (GPTLpr_summary_enabled) call GPTLpr_summary_file(MPI_DA_GROUP, "letkf_cycle"//to_str(ts)//".summary")
          ! call MPI_Barrier(MPI_DA_GROUP, ierr)
          ! call MPI_Abort(MPI_DA_GROUP, 1, ierr)
@@ -670,6 +679,9 @@ contains
             call GPTLstop("letkf_load_checkpoint")
          end if
 
+         if (GPTLpr_enabled .and. myid < 1024) call GPTLpr(myglobalrank)
+         ! if (GPTLpr_summary_enabled) call GPTLpr_summary_file(MPI_DA_GROUP, "letkf_cycle"//to_str(ts)//".summary")
+         
          if (.not. decouple_enabled) then
             call GPTLstart("letkf_send_to_nn")
             call begin_log_and_timing(TID_LETKF_SEND_TO_NN, to_str(ts))
@@ -703,13 +715,10 @@ contains
             call MPI_Barrier(MPI_COMM_WORLD, ierr)
             call end_log_and_timing(TID_GBAR_BEFORE_RECV, to_str(ts))
             call GPTLstop("letkf_gbar_before_recv_from_nn")
-            if (ts == da_time) exit
          end if
          
-         if (GPTLpr_enabled .and. myid < 512) call GPTLpr(myglobalrank)
-         ! if (GPTLpr_summary_enabled) call GPTLpr_summary_file(MPI_DA_GROUP, "letkf_cycle"//to_str(ts)//".summary")
-         
-         if (.not. decouple_enabled) then
+
+         if (ts /= da_time .and. .not. decouple_enabled) then
             call GPTLstart("letkf_recv_from_nn")
             call begin_log_and_timing(TID_LETKF_RECV_FROM_NN, to_str(ts))
             call letkf_recv_from_nn(8001 + ts)
@@ -722,7 +731,7 @@ contains
          call GPTLstop("letkf_cycles")
          
          call dida_timing_print_summary()
-         if (GPTLpr_enabled .and. myid < 512) call GPTLpr(myglobalrank)
+         if (GPTLpr_enabled .and. myid < 1024) call GPTLpr(myglobalrank)
          ! if (GPTLpr_summary_enabled) call GPTLpr_summary_file(MPI_DA_GROUP, "letkf_cycle"//to_str(ts)//".summary")
       end do
 

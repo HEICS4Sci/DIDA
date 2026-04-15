@@ -11,19 +11,23 @@ module letkf_workspace_mod
     my_mempool_destroy_c, my_mempool_is_active, my_mempool_alloc_real64_1d, my_mempool_alloc_real32_1d, &
     my_mempool_alloc_real64_2d, my_mempool_alloc_real32_2d, my_mempool_alloc_int32_1d, &
     MY_MEMPOOL_DDR, MY_MEMPOOL_HBM, MY_MEMPOOL_PAGE_4K, MY_MEMPOOL_PAGE_2M
-  use iso_c_binding, only: c_int64_t, c_size_t, c_double, c_float, c_ptr, c_loc, c_null_ptr, c_associated
+  use iso_c_binding, only: c_int64_t, c_size_t, c_double, c_float, c_char, c_ptr, c_loc, c_null_ptr, c_associated
 #endif
   implicit none
   private
 
   public :: letkf_core_workspace_init
   public :: letkf_workspace_syevd_bench_tmp
+  public :: LETKF_EVD_BACKEND_SYEVD, LETKF_EVD_BACKEND_PBJ, LETKF_EVD_BACKEND_CHEVD
+  public :: letkf_evd_backend, letkf_evd_backend_name
   public :: letkf_ws_hxens, letkf_ws_work1, letkf_ws_work2, letkf_ws_eivec, letkf_ws_pa
   public :: letkf_ws_rrloc, letkf_ws_eival
   public :: letkf_ws_work, letkf_ws_iwork
-  public :: letkf_use_pbj_syevd
+  integer, parameter :: LETKF_EVD_BACKEND_SYEVD = 0
+  integer, parameter :: LETKF_EVD_BACKEND_PBJ = 1
+  integer, parameter :: LETKF_EVD_BACKEND_CHEVD = 2
   logical, save :: letkf_workspace_inited = .false.
-  logical, save :: letkf_use_pbj_syevd = .false.
+  integer, save :: letkf_evd_backend = LETKF_EVD_BACKEND_SYEVD
   integer, save :: letkf_bench_comm = MPI_COMM_WORLD
 
   ! ── 公共工作区（所有平台） ──
@@ -53,11 +57,11 @@ module letkf_workspace_mod
 
 contains
 
-  subroutine letkf_core_workspace_init(nanals, comm_in, use_pbj_in)
+  subroutine letkf_core_workspace_init(nanals, comm_in, evd_backend_in)
     integer, intent(in) :: nanals
     integer, intent(in) :: comm_in
-    logical, intent(in) :: use_pbj_in
-    integer :: lwork, liwork
+    integer, intent(in) :: evd_backend_in
+    integer :: lwork, liwork, raw_lwork, raw_liwork
     integer :: ierr
     character(len=512) :: msg
 
@@ -77,9 +81,41 @@ contains
         integer(c_int), value :: n, bs
         integer(c_int) :: pbj_query_compute_liwork
       end function pbj_query_compute_liwork
+#if (yb_size == 8)
+      subroutine chevd(jobz, uplo, n, a, lda, w, work, lwork, iwork, liwork, info) bind(C, name='chevd')
+        import c_char, c_int, c_double
+        character(kind=c_char), intent(in) :: jobz
+        character(kind=c_char), intent(in) :: uplo
+        integer(c_int), intent(in) :: n
+        real(c_double), intent(inout) :: a(*)
+        integer(c_int), intent(in) :: lda
+        real(c_double), intent(inout) :: w(*)
+        real(c_double), intent(inout) :: work(*)
+        integer(c_int), intent(in) :: lwork
+        integer(c_int), intent(inout) :: iwork(*)
+        integer(c_int), intent(in) :: liwork
+        integer(c_int), intent(out) :: info
+      end subroutine chevd
+#else
+      subroutine chevd(jobz, uplo, n, a, lda, w, work, lwork, iwork, liwork, info) bind(C, name='chevd')
+        import c_char, c_int, c_float
+        character(kind=c_char), intent(in) :: jobz
+        character(kind=c_char), intent(in) :: uplo
+        integer(c_int), intent(in) :: n
+        real(c_float), intent(inout) :: a(*)
+        integer(c_int), intent(in) :: lda
+        real(c_float), intent(inout) :: w(*)
+        real(c_float), intent(inout) :: work(*)
+        integer(c_int), intent(in) :: lwork
+        integer(c_int), intent(inout) :: iwork(*)
+        integer(c_int), intent(in) :: liwork
+        integer(c_int), intent(out) :: info
+      end subroutine chevd
+#endif
     end interface
     integer :: ierrq
-    integer(c_int) :: pbj_bs_c
+    integer(c_int) :: pbj_bs_c, chevd_info_c, chevd_n_c, chevd_lda_c, chevd_lwork_c, chevd_liwork_c
+    character(kind=c_char, len=1) :: chevd_jobz_c, chevd_uplo_c
 #if (yb_size == 8)
     real(8), allocatable :: tmpA_q(:, :)
     real(8), allocatable :: dume_q(:)
@@ -120,7 +156,7 @@ contains
     end if
 
     letkf_bench_comm = comm_in
-    letkf_use_pbj_syevd = use_pbj_in
+    letkf_evd_backend = evd_backend_in
 
     ! ================================================================
     ! 1. 查询 syevd workspace 大小
@@ -129,34 +165,60 @@ contains
     if ((nanals .EQ. 32) .OR. (nanals .EQ. 48) .OR. (nanals .EQ. 64) .OR. (nanals .EQ. 96) .OR. &
         (nanals .EQ. 128) .OR. (nanals .EQ. 192) .OR. (nanals .EQ. 256) .OR. (nanals .EQ. 384) .OR. &
         (nanals .EQ. 512)) then
-      liwork = 5*nanals + 3
-      lwork = 2*nanals*nanals + 6*nanals + 1
+      raw_liwork = 5*nanals + 3
+      raw_lwork = 2*nanals*nanals + 6*nanals + 1
     else
-      liwork = 80*nanals
-      call get_dsytrd_2stage_lwork('V', nanals, lwork)
+      raw_liwork = 80*nanals
+      call get_dsytrd_2stage_lwork('V', nanals, raw_lwork)
     end if
 #elif defined(DIDA_KP)
-    if (use_pbj_in) then
+    if (evd_backend_in == LETKF_EVD_BACKEND_PBJ) then
       pbj_bs_c = get_env_int_c('PBJ_BS', 256_c_int)
-      lwork = int(pbj_query_compute_lwork(int(nanals, c_int), pbj_bs_c))
-      liwork = int(pbj_query_compute_liwork(int(nanals, c_int), pbj_bs_c))
+      raw_lwork = int(pbj_query_compute_lwork(int(nanals, c_int), pbj_bs_c))
+      raw_liwork = int(pbj_query_compute_liwork(int(nanals, c_int), pbj_bs_c))
       write (msg, '(A,I0)') '[letkf_workspace] PBJ workspace query uses PBJ_BS=', int(pbj_bs_c)
       call log_notice_root(trim(msg))
-    else
+    else if (evd_backend_in == LETKF_EVD_BACKEND_CHEVD) then
 #if (yb_size == 8)
       allocate(tmpA_q(nanals, nanals), dume_q(nanals))
       tmpA_q = 0.d0
-      lwork = -1; liwork = -1
-      ! LWORK=-1 查询：第 7、9 参传 WORK(1)、IWORK(1)，避免与 MKL 对 dummy 整段数组的解释不一致
-      call dsyevd('V', 'L', nanals, tmpA_q, nanals, dume_q, qwk(1), lwork, iwkopt(1), liwork, ierrq)
-      lwork = int(qwk(1)); liwork = iwkopt(1)
+      chevd_n_c = int(nanals, c_int)
+      chevd_lda_c = int(nanals, c_int)
+      chevd_lwork_c = -1_c_int
+      chevd_liwork_c = -1_c_int
+      chevd_jobz_c = 'N'
+      chevd_uplo_c = 'L'
+      call chevd(chevd_jobz_c, chevd_uplo_c, chevd_n_c, tmpA_q, chevd_lda_c, dume_q, qwk(1), chevd_lwork_c, iwkopt(1), chevd_liwork_c, chevd_info_c)
+      raw_lwork = int(qwk(1)); raw_liwork = iwkopt(1)
       deallocate(tmpA_q, dume_q)
 #else
       allocate(tmpA_q(nanals, nanals), dume_q(nanals))
       tmpA_q = 0.e0
-      lwork = -1; liwork = -1
-      call ssyevd('V', 'L', nanals, tmpA_q, nanals, dume_q, qwk(1), lwork, iwkopt(1), liwork, ierrq)
-      lwork = int(qwk(1)); liwork = iwkopt(1)
+      chevd_n_c = int(nanals, c_int)
+      chevd_lda_c = int(nanals, c_int)
+      chevd_lwork_c = -1_c_int
+      chevd_liwork_c = -1_c_int
+      chevd_jobz_c = 'N'
+      chevd_uplo_c = 'L'
+      call chevd(chevd_jobz_c, chevd_uplo_c, chevd_n_c, tmpA_q, chevd_lda_c, dume_q, qwk(1), chevd_lwork_c, iwkopt(1), chevd_liwork_c, chevd_info_c)
+      raw_lwork = int(qwk(1)); raw_liwork = iwkopt(1)
+      deallocate(tmpA_q, dume_q)
+#endif
+    else
+#if (yb_size == 8)
+      allocate(tmpA_q(nanals, nanals), dume_q(nanals))
+      tmpA_q = 0.d0
+      raw_lwork = -1; raw_liwork = -1
+      ! LWORK=-1 查询：第 7、9 参传 WORK(1)、IWORK(1)，避免与 MKL 对 dummy 整段数组的解释不一致
+      call dsyevd('V', 'L', nanals, tmpA_q, nanals, dume_q, qwk(1), raw_lwork, iwkopt(1), raw_liwork, ierrq)
+      raw_lwork = int(qwk(1)); raw_liwork = iwkopt(1)
+      deallocate(tmpA_q, dume_q)
+#else
+      allocate(tmpA_q(nanals, nanals), dume_q(nanals))
+      tmpA_q = 0.e0
+      raw_lwork = -1; raw_liwork = -1
+      call ssyevd('V', 'L', nanals, tmpA_q, nanals, dume_q, qwk(1), raw_lwork, iwkopt(1), raw_liwork, ierrq)
+      raw_lwork = int(qwk(1)); raw_liwork = iwkopt(1)
       deallocate(tmpA_q, dume_q)
 #endif
     end if
@@ -164,20 +226,23 @@ contains
 #if (yb_size == 8)
     allocate(tmpA_q(nanals, nanals), dume_q(nanals))
     tmpA_q = 0.d0
-    lwork = -1; liwork = -1
-    call dsyevd('V', 'L', nanals, tmpA_q, nanals, dume_q, qwk(1), lwork, iwkopt(1), liwork, ierrq)
-    lwork = int(qwk(1)); liwork = iwkopt(1)
+    raw_lwork = -1; raw_liwork = -1
+    call dsyevd('V', 'L', nanals, tmpA_q, nanals, dume_q, qwk(1), raw_lwork, iwkopt(1), raw_liwork, ierrq)
+    raw_lwork = int(qwk(1)); raw_liwork = iwkopt(1)
     deallocate(tmpA_q, dume_q)
 #else
     allocate(tmpA_q(nanals, nanals), dume_q(nanals))
     tmpA_q = 0.e0
-    lwork = -1; liwork = -1
-    call ssyevd('V', 'L', nanals, tmpA_q, nanals, dume_q, qwk(1), lwork, iwkopt(1), liwork, ierrq)
-    lwork = int(qwk(1)); liwork = iwkopt(1)
+    raw_lwork = -1; raw_liwork = -1
+    call ssyevd('V', 'L', nanals, tmpA_q, nanals, dume_q, qwk(1), raw_lwork, iwkopt(1), raw_liwork, ierrq)
+    raw_lwork = int(qwk(1)); raw_liwork = iwkopt(1)
     deallocate(tmpA_q, dume_q)
 #endif
 #endif
-    write (msg, '(A,I0,A,I0)') '[letkf_workspace] evd workspace query: lwork=', lwork, ' liwork=', liwork
+    lwork = raw_lwork + 4096
+    liwork = raw_liwork + 4096
+    write (msg, '(A,A,A,I0,A,I0,A,I0,A,I0)') '[letkf_workspace] backend=', trim(letkf_evd_backend_name(letkf_evd_backend)), &
+      ' raw_lwork=', raw_lwork, ' raw_liwork=', raw_liwork, ' lwork=', lwork, ' liwork=', liwork
     call log_notice_root(trim(msg))
 
     ! ================================================================
@@ -308,6 +373,20 @@ contains
     ! call MPI_Barrier(letkf_bench_comm, ierr)
     ! call MPI_Abort(letkf_bench_comm, -1, ierr)
   end subroutine letkf_core_workspace_init
+
+  function letkf_evd_backend_name(backend) result(name)
+    integer, intent(in) :: backend
+    character(len=16) :: name
+
+    select case (backend)
+    case (LETKF_EVD_BACKEND_PBJ)
+      name = 'pbj'
+    case (LETKF_EVD_BACKEND_CHEVD)
+      name = 'chevd'
+    case default
+      name = 'syevd'
+    end select
+  end function letkf_evd_backend_name
 
   function get_env_int_c(name, default_value) result(value)
     character(*), intent(in) :: name

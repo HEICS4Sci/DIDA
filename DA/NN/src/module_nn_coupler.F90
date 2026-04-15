@@ -187,8 +187,12 @@ contains
       call gtc_trans_mstage_set_style(c_da2nn_io_ptr, 97)
       call gtc_trans_mstage_set_style(c_da2nn_ptr, 98)
       call gtc_trans_mstage_set_style(c_nn2da_ptr, 99)
-      call gtc_trans_setup(c_da2nn_ptr)
+
       call gtc_trans_setup(c_nn2da_ptr)
+      ! call gtc_trans_setup_revert(c_nn2da_ptr, c_da2nn_ptr)
+      ! call gtc_trans_setup(c_da2nn_ptr)
+      call gtc_trans_setup_revert(c_da2nn_ptr, c_nn2da_ptr)
+
       call gtc_trans_setup(c_da2nn_io_ptr)
       allocate(c_send_buf(local_nlon, local_nlat, dnn_max, local_nmem))
       call log_notice("GTC: NN grid and transfers initialized")
@@ -586,6 +590,8 @@ contains
         call GPTLstop("nn_gbar_before_recv_from_letkf")
       end if
 
+      if (GPTLpr_enabled .and. nn_comm_rk < 1024) call GPTLpr(nn_global_rk)
+
       if (.not. decouple_enabled) then
         call GPTLstart("nn_recv_from_letkf")
         call begin_log_and_timing(TID_NN_RECV_FROM_LETKF, to_str(ts))
@@ -610,10 +616,9 @@ contains
         call MPI_Barrier(MPI_COMM_WORLD, ierr)
         call end_log_and_timing(TID_GBAR_BEFORE_SEND, to_str(ts))
         call GPTLstop("nn_gbar_before_send_to_letkf")
-        if (ts == da_time) exit
       end if
 
-      if (.not. decouple_enabled) then
+      if (ts /= da_time .and. .not. decouple_enabled) then
         call GPTLstart("nn_send_to_letkf")
         call begin_log_and_timing(TID_NN_SEND_TO_LETKF, to_str(ts))
         call nn_send_to_letkf(8001 + ts, .false.)
@@ -622,7 +627,7 @@ contains
       end if
 
       call dida_timing_print_summary()
-      if (GPTLpr_enabled .and. nn_comm_rk < 512) call GPTLpr(nn_global_rk)
+      if (GPTLpr_enabled .and. nn_comm_rk < 1024) call GPTLpr(nn_global_rk)
       ! if (GPTLpr_summary_enabled) call GPTLpr_summary_file(MPI_NN_GROUP, "nn_cycle"//to_str(ts)//".summary")
     end do
   end subroutine nn_run

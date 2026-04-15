@@ -134,7 +134,7 @@ subroutine letkf_init(nlat_in, nlon_in, n_in, pid_in, &
 !    ! end do
 ! #endif
 
-   call letkf_core_workspace_init(ens, comm_letkf, use_pbj_syevd)
+   call letkf_core_workspace_init(ens, comm_letkf, selected_evd_backend)
 
 end subroutine
 

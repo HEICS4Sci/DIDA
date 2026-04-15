@@ -111,6 +111,7 @@ else()
   if(DIDA_PLATFORM STREQUAL "kp")
     list(APPEND letkf_core_file
       ../LETKF/src/my_pjb.c
+      ../LETKF/src/chevd.c
     )
   endif()
   set(letkf_files

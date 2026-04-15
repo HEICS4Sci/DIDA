@@ -22,6 +22,7 @@ sh run.sh f6912-n11682-wobs namelists/perf-test/f-wobs/f6912-n11682.input
 sh run.sh f8832-n16752-wobs namelists/perf-test/f-wobs/f8832-n16752.input
 sh run.sh 3-4-10240-n16840-wobs namelists/perf-test/f-wobs/3-4-10240-n16840.input
 sh run.sh f10240-n20890-wobs namelists/perf-test/f-wobs/f10240-n20890.input
+
 sh run.sh imbalance3328-n19333-wobs namelists/perf-test/f-wobs/imbalance3328-n19333.input
 sh run.sh imbalance6912-n19557-wobs namelists/perf-test/f-wobs/imbalance6912-n19557.input
 sh run.sh imbalance10240-n19765-wobs namelists/perf-test/f-wobs/imbalance10240-n19765.input
@@ -61,3 +62,38 @@ sh run.sh f10240-n20890-wobs-collect-output namelists/perf-test/f-wobs-collect-o
 sh run.sh imbalance3328-n19333-wobs-collect-output namelists/perf-test/f-wobs-collect-output/imbalance3328-n19333.input
 sh run.sh imbalance6912-n19557-wobs-collect-output namelists/perf-test/f-wobs-collect-output/imbalance6912-n19557.input
 sh run.sh imbalance10240-n19765-wobs-collect-output namelists/perf-test/f-wobs-collect-output/imbalance10240-n19765.input
+
+sh run.sh strong-8832-n2802-wobs namelists/perf-test/strong-8832/strong-8832-n2802.input
+sh run.sh strong-8832-n4302-wobs namelists/perf-test/strong-8832/strong-8832-n4302.input
+sh run.sh strong-8832-n5552-wobs namelists/perf-test/strong-8832/strong-8832-n5552.input
+sh run.sh strong-8832-n11802-wobs namelists/perf-test/strong-8832/strong-8832-n11802.input
+sh run.sh strong-8832-n16752-wobs namelists/perf-test/strong-8832/strong-8832-n16752.input
+
+sh run.sh strong-10240-n2890-wobs namelists/perf-test/strong-10240/strong-10240-n2890.input
+sh run.sh strong-10240-n4390-wobs namelists/perf-test/strong-10240/strong-10240-n4390.input
+sh run.sh strong-10240-n5640-wobs namelists/perf-test/strong-10240/strong-10240-n5640.input
+sh run.sh strong-10240-n11890-wobs namelists/perf-test/strong-10240/strong-10240-n11890.input
+sh run.sh strong-10240-n16840-wobs namelists/perf-test/strong-10240/strong-10240-n16840.input
+sh run.sh strong-10240-n19765-wobs namelists/perf-test/strong-10240/strong-10240-n19765.input
+
+
+# step1 
+# sh run.sh f4032-n5252-wobs-collect namelists/perf-test/f-wobs-collect/f4032-n5252.input
+# sh run.sh f6912-n11682-wobs-collect namelists/perf-test/f-wobs-collect/f6912-n11682.input
+sh run.sh strong-10240-n2890-wobs namelists/perf-test/strong-10240/strong-10240-n2890.input
+
+# step2
+# sh run.sh f8832-n16752-wobs-collect namelists/perf-test/f-wobs-collect/f8832-n16752.input
+
+# step3
+sh run.sh strong-10240-n5640-wobs namelists/perf-test/strong-10240/strong-10240-n5640.input
+sh run.sh strong-10240-n11890-wobs namelists/perf-test/strong-10240/strong-10240-n11890.input
+
+# step4
+sh run.sh strong-10240-n19765-wobs namelists/perf-test/strong-10240/strong-10240-n19765.input
+
+# misc
+# sh run.sh f2368-n2398-wobs namelists/perf-test/f-wobs/f2368-n2398.input
+sh run.sh f3328-n3958-wobs namelists/perf-test/f-wobs/f3328-n3958.input
+
+sh run.sh strong-10240-n16840-wobs namelists/perf-test/strong-10240/strong-10240-n16840.input

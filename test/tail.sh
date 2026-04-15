@@ -9,5 +9,5 @@ echo \"===== \$QUEUE_NAME   JOBS     =====\";
 djob -q \$QUEUE_NAME -u zhouyongxiao -w;
 
 echo \"===== \$QUEUE_NAME  JOB TAIL  =====\";
-djob -q \$QUEUE_NAME -o name | tail -n +2 | xargs -I{} sh -c 'echo ===== {} =====; tail -n $LINE {}/log.out';
+djob -q \$QUEUE_NAME -o name | tail -n +2 | xargs -I{} sh -c 'echo; echo ===== {} =====; tail -n $LINE {}/log.out';
 "

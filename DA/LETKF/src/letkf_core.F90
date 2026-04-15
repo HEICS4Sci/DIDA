@@ -48,6 +48,20 @@ subroutine letkf_core(nanals, nobsl, hxens_in, rdiaginv, dep, rloc, trans, overl
       integer(c_int), intent(in) :: liwork
       integer(c_int), intent(out) :: info
     end subroutine pbj_syevd
+    subroutine chevd(jobz, uplo, n, a, lda, w, work, lwork, iwork, liwork, info) bind(C, name='chevd')
+      import c_char, c_int, c_double
+      character(kind=c_char), intent(in) :: jobz
+      character(kind=c_char), intent(in) :: uplo
+      integer(c_int), intent(in) :: n
+      real(c_double), intent(inout) :: a(*)
+      integer(c_int), intent(in) :: lda
+      real(c_double), intent(inout) :: w(*)
+      real(c_double), intent(inout) :: work(*)
+      integer(c_int), intent(in) :: lwork
+      integer(c_int), intent(inout) :: iwork(*)
+      integer(c_int), intent(in) :: liwork
+      integer(c_int), intent(out) :: info
+    end subroutine chevd
 #else
     subroutine pbj_syevd(jobz, uplo, n, a, lda, w, work, lwork, iwork, liwork, info) bind(C, name='pbj_syevd')
       import c_char, c_int, c_float
@@ -63,10 +77,24 @@ subroutine letkf_core(nanals, nobsl, hxens_in, rdiaginv, dep, rloc, trans, overl
       integer(c_int), intent(in) :: liwork
       integer(c_int), intent(out) :: info
     end subroutine pbj_syevd
+    subroutine chevd(jobz, uplo, n, a, lda, w, work, lwork, iwork, liwork, info) bind(C, name='chevd')
+      import c_char, c_int, c_float
+      character(kind=c_char), intent(in) :: jobz
+      character(kind=c_char), intent(in) :: uplo
+      integer(c_int), intent(in) :: n
+      real(c_float), intent(inout) :: a(*)
+      integer(c_int), intent(in) :: lda
+      real(c_float), intent(inout) :: w(*)
+      real(c_float), intent(inout) :: work(*)
+      integer(c_int), intent(in) :: lwork
+      integer(c_int), intent(inout) :: iwork(*)
+      integer(c_int), intent(in) :: liwork
+      integer(c_int), intent(out) :: info
+    end subroutine chevd
 #endif
   end interface
   integer(c_int) :: saved_blas_threads
-  integer(c_int) :: pbj_ierr, n_c, lda_c, lwork_c, liwork_c
+  integer(c_int) :: backend_ierr, n_c, lda_c, lwork_c, liwork_c
   character(kind=c_char, len=1) :: jobz_c, uplo_c
 #endif
   integer, intent(in) :: nanals
@@ -171,19 +199,25 @@ subroutine letkf_core(nanals, nobsl, hxens_in, rdiaginv, dep, rloc, trans, overl
       call dsyevd_2stage('V', 'L', nanals, letkf_ws_work1, nanals, letkf_ws_eival, letkf_ws_work, size(letkf_ws_work), letkf_ws_iwork, size(letkf_ws_iwork), ierr)
     end if
 #elif defined(DIDA_KP)
-    if (letkf_use_pbj_syevd) then
+    select case (letkf_evd_backend)
+    case (LETKF_EVD_BACKEND_PBJ, LETKF_EVD_BACKEND_CHEVD)
       jobz_c = 'V'
       uplo_c = 'L'
       n_c = int(nanals, c_int)
       lda_c = int(nanals, c_int)
       lwork_c = int(size(letkf_ws_work), c_int)
       liwork_c = int(size(letkf_ws_iwork), c_int)
-      call pbj_syevd(jobz_c, uplo_c, n_c, letkf_ws_work1, lda_c, letkf_ws_eival, &
-                     letkf_ws_work, lwork_c, letkf_ws_iwork, liwork_c, pbj_ierr)
-      ierr = int(pbj_ierr)
-    else
+      if (letkf_evd_backend == LETKF_EVD_BACKEND_PBJ) then
+        call pbj_syevd(jobz_c, uplo_c, n_c, letkf_ws_work1, lda_c, letkf_ws_eival, &
+                       letkf_ws_work, lwork_c, letkf_ws_iwork, liwork_c, backend_ierr)
+      else
+        call chevd(jobz_c, uplo_c, n_c, letkf_ws_work1, lda_c, letkf_ws_eival, &
+                   letkf_ws_work, lwork_c, letkf_ws_iwork, liwork_c, backend_ierr)
+      end if
+      ierr = int(backend_ierr)
+    case default
       call dsyevd('V', 'L', nanals, letkf_ws_work1, nanals, letkf_ws_eival, letkf_ws_work, size(letkf_ws_work), letkf_ws_iwork, size(letkf_ws_iwork), ierr)
-    end if
+    end select
 #else
     call dsyevd('V', 'L', nanals, letkf_ws_work1, nanals, letkf_ws_eival, letkf_ws_work, size(letkf_ws_work), letkf_ws_iwork, size(letkf_ws_iwork), ierr)
 #endif
@@ -191,19 +225,25 @@ subroutine letkf_core(nanals, nobsl, hxens_in, rdiaginv, dep, rloc, trans, overl
 #ifdef DIDA_SW
     call ssyevd_2stage('V', 'L', nanals, letkf_ws_work1, nanals, letkf_ws_eival, letkf_ws_work, size(letkf_ws_work), letkf_ws_iwork, size(letkf_ws_iwork), ierr)
 #elif defined(DIDA_KP)
-    if (letkf_use_pbj_syevd) then
+    select case (letkf_evd_backend)
+    case (LETKF_EVD_BACKEND_PBJ, LETKF_EVD_BACKEND_CHEVD)
       jobz_c = 'V'
       uplo_c = 'L'
       n_c = int(nanals, c_int)
       lda_c = int(nanals, c_int)
       lwork_c = int(size(letkf_ws_work), c_int)
       liwork_c = int(size(letkf_ws_iwork), c_int)
-      call pbj_syevd(jobz_c, uplo_c, n_c, letkf_ws_work1, lda_c, letkf_ws_eival, &
-                     letkf_ws_work, lwork_c, letkf_ws_iwork, liwork_c, pbj_ierr)
-      ierr = int(pbj_ierr)
-    else
+      if (letkf_evd_backend == LETKF_EVD_BACKEND_PBJ) then
+        call pbj_syevd(jobz_c, uplo_c, n_c, letkf_ws_work1, lda_c, letkf_ws_eival, &
+                       letkf_ws_work, lwork_c, letkf_ws_iwork, liwork_c, backend_ierr)
+      else
+        call chevd(jobz_c, uplo_c, n_c, letkf_ws_work1, lda_c, letkf_ws_eival, &
+                   letkf_ws_work, lwork_c, letkf_ws_iwork, liwork_c, backend_ierr)
+      end if
+      ierr = int(backend_ierr)
+    case default
       call ssyevd('V', 'L', nanals, letkf_ws_work1, nanals, letkf_ws_eival, letkf_ws_work, size(letkf_ws_work), letkf_ws_iwork, size(letkf_ws_iwork), ierr)
-    end if
+    end select
 #else
     call ssyevd('V', 'L', nanals, letkf_ws_work1, nanals, letkf_ws_eival, letkf_ws_work, size(letkf_ws_work), letkf_ws_iwork, size(letkf_ws_iwork), ierr)
 #endif
@@ -213,7 +253,7 @@ subroutine letkf_core(nanals, nobsl, hxens_in, rdiaginv, dep, rloc, trans, overl
 ! #endif
   if (ierr .ne. 0) then
     ! call log_error("dsyev* failed, ierr=", to_str(ierr))
-    print *, "syev* failed, ierr=", ierr
+    print *, "syevd failed, ierr=", ierr
   end if
   call GPTLstop("syevd")
 

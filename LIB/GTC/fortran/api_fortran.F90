@@ -54,6 +54,13 @@ module gtc
       type(c_ptr), value :: transfer
     end subroutine gtc_trans_setup
 
+    subroutine gtc_trans_setup_revert(transfer, source) &
+        bind(C, name="gtc_trans_setup_revert")
+      import :: c_ptr
+      type(c_ptr), value :: transfer
+      type(c_ptr), value :: source
+    end subroutine gtc_trans_setup_revert
+
     subroutine gtc_trans_2stage_set_style(transfer, style) &
         bind(C, name="gtc_trans_2stage_set_style")
       import :: c_ptr, c_int

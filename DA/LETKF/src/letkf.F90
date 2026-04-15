@@ -9,6 +9,8 @@
 
 module letkf_mod
 
+  use letkf_workspace_mod, only: LETKF_EVD_BACKEND_SYEVD, LETKF_EVD_BACKEND_PBJ, LETKF_EVD_BACKEND_CHEVD, &
+                                 letkf_evd_backend_name
   use read_obs_mod
   use pro_info
   use coupler_config, only: da_skip_obs_num_comm, da_obs_comm_ngroup, da_write_obs, da_write_obs_duplication, obs_root_path
@@ -180,13 +182,13 @@ module letkf_mod
   integer, dimension(:), allocatable, save :: obs_comm_lj
   integer, save :: n_obs_comm_links = 0
 
-  logical, save :: use_pbj_syevd = .false.
-  logical, save :: letkf_pbj_backend_inited = .false.
+  integer, save :: selected_evd_backend = LETKF_EVD_BACKEND_SYEVD
+  logical, save :: letkf_evd_backend_inited = .false.
 
 ! redis rc
   ! type(c_ptr) :: letkf_rc
 
-  public letkf_init, letkf_run, use_pbj_syevd
+  public letkf_init, letkf_run
 
 contains
 
@@ -284,30 +286,31 @@ contains
     integer :: env_len, env_stat
     character(len=32) :: v
 
-    if (letkf_pbj_backend_inited) return
+    if (letkf_evd_backend_inited) return
 
-    use_pbj_syevd = .false.
+    selected_evd_backend = LETKF_EVD_BACKEND_SYEVD
 #ifdef DIDA_KP
     env_val = ''
-    call get_environment_variable('DIDA_USE_PBJ', env_val, length=env_len, status=env_stat)
+    call get_environment_variable('DIDA_EVD_BACKEND', env_val, length=env_len, status=env_stat)
     if (env_stat == 0 .and. env_len > 0) then
       v = adjustl(env_val(1:env_len))
       select case (trim(v))
-      case ('1', 'true', 'TRUE', 'on', 'ON', 'yes', 'YES')
-        use_pbj_syevd = .true.
+      case ('syevd', 'SYEVD')
+        selected_evd_backend = LETKF_EVD_BACKEND_SYEVD
+      case ('pbj', 'PBJ')
+        selected_evd_backend = LETKF_EVD_BACKEND_PBJ
+      case ('chevd', 'CHEVD')
+        selected_evd_backend = LETKF_EVD_BACKEND_CHEVD
       case default
-        use_pbj_syevd = .false.
+        selected_evd_backend = LETKF_EVD_BACKEND_SYEVD
+        call log_notice_root('[letkf] Invalid DIDA_EVD_BACKEND, fallback to syevd')
       end select
     end if
 #endif
 
-    if (use_pbj_syevd) then
-      call log_notice_root('[letkf] EVD backend: PBJ (DIDA_USE_PBJ enabled)')
-    else
-      call log_notice_root('[letkf] EVD backend: LAPACK SYEVD')
-    end if
+    call log_notice_root('[letkf] EVD backend: '//trim(letkf_evd_backend_name(selected_evd_backend)))
 
-    letkf_pbj_backend_inited = .true.
+    letkf_evd_backend_inited = .true.
   end subroutine letkf_init_evd_backend_once
 #include "letkf_init.F90"
 

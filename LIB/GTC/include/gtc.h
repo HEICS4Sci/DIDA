@@ -31,6 +31,7 @@ gtc_trans *gtc_trans_create(gtc_grid *grid, const char *mode,
                                   int sender_color, int recv_color);
 void gtc_trans_destroy(gtc_trans *transfer);
 void gtc_trans_setup(gtc_trans *t);
+void gtc_trans_setup_revert(gtc_trans *t, gtc_trans *t_src);
 void gtc_trans_2stage_set_style(gtc_trans *t, int style);
 void gtc_trans_mstage_set_style(gtc_trans *t, const char *style);
 void gtc_trans_mstage_set_style_int(gtc_trans *t, int style); // old API
