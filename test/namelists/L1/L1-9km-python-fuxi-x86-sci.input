@@ -38,10 +38,10 @@
     ai_model_name             = "Fuxi" ! 支持 "Fuxi" or "Fengwu"
     ai_num_lev                = 70 ! Fuxi 70 ;  Fengwu 69
     cinference_enabled           = .false.
-    fengwu_config_file       = "/online1/thdida_group/share/exptest/fengwu-lite/configs/model_128x256.yaml"
-    fengwu_checkpoint_path   = "/online1/thdida_group/share/exptest/fengwu-lite/configs/weights_128x256.bin"
-    fengwu_mean_file         = "/online1/thdida_group/share/exptest/fengwu-lite/configs/fengwu_mean_128x256.npy"
-    fengwu_std_file          = "/online1/thdida_group/share/exptest/fengwu-lite/configs/fengwu_std_128x256.npy"
+    cfengwu_data_path          = "/home/share/zhouyongxiao/share/fengwu-c/25km"
+    cfengwu_data_duplication   = 1
+    cfuxi_data_path            = "/home/share/zhouyongxiao/share/fuxi-c-new"
+    cfuxi_data_duplication     = 1
     atm_group = 0
     atm_group_num = 0
     atm_stride = 256
@@ -71,7 +71,6 @@
     da_obs_comm_ngroup = 1
     da_write_obs = .false.
     da_write_obs_duplication = 4
-    cfengwu_data_duplication = 16
 /
 
 &namelist_atm
