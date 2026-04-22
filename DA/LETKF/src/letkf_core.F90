@@ -33,8 +33,69 @@ subroutine letkf_core(nanals, nobsl, hxens_in, rdiaginv, dep, rloc, trans, overl
       import c_int
       integer(c_int) :: blas_get_num_threads
     end function blas_get_num_threads
+#if (yb_size == 8)
+    subroutine pbj_syevd(jobz, uplo, n, a, lda, w, work, lwork, iwork, liwork, info) bind(C, name='pbj_syevd')
+      import c_char, c_int, c_double
+      character(kind=c_char), intent(in) :: jobz
+      character(kind=c_char), intent(in) :: uplo
+      integer(c_int), intent(in) :: n
+      real(c_double), intent(inout) :: a(*)
+      integer(c_int), intent(in) :: lda
+      real(c_double), intent(inout) :: w(*)
+      real(c_double), intent(inout) :: work(*)
+      integer(c_int), intent(in) :: lwork
+      integer(c_int), intent(inout) :: iwork(*)
+      integer(c_int), intent(in) :: liwork
+      integer(c_int), intent(out) :: info
+    end subroutine pbj_syevd
+    subroutine chevd(jobz, uplo, n, a, lda, w, work, lwork, iwork, liwork, info) bind(C, name='chevd')
+      import c_char, c_int, c_double
+      character(kind=c_char), intent(in) :: jobz
+      character(kind=c_char), intent(in) :: uplo
+      integer(c_int), intent(in) :: n
+      real(c_double), intent(inout) :: a(*)
+      integer(c_int), intent(in) :: lda
+      real(c_double), intent(inout) :: w(*)
+      real(c_double), intent(inout) :: work(*)
+      integer(c_int), intent(in) :: lwork
+      integer(c_int), intent(inout) :: iwork(*)
+      integer(c_int), intent(in) :: liwork
+      integer(c_int), intent(out) :: info
+    end subroutine chevd
+#else
+    subroutine pbj_syevd(jobz, uplo, n, a, lda, w, work, lwork, iwork, liwork, info) bind(C, name='pbj_syevd')
+      import c_char, c_int, c_float
+      character(kind=c_char), intent(in) :: jobz
+      character(kind=c_char), intent(in) :: uplo
+      integer(c_int), intent(in) :: n
+      real(c_float), intent(inout) :: a(*)
+      integer(c_int), intent(in) :: lda
+      real(c_float), intent(inout) :: w(*)
+      real(c_float), intent(inout) :: work(*)
+      integer(c_int), intent(in) :: lwork
+      integer(c_int), intent(inout) :: iwork(*)
+      integer(c_int), intent(in) :: liwork
+      integer(c_int), intent(out) :: info
+    end subroutine pbj_syevd
+    subroutine chevd(jobz, uplo, n, a, lda, w, work, lwork, iwork, liwork, info) bind(C, name='chevd')
+      import c_char, c_int, c_float
+      character(kind=c_char), intent(in) :: jobz
+      character(kind=c_char), intent(in) :: uplo
+      integer(c_int), intent(in) :: n
+      real(c_float), intent(inout) :: a(*)
+      integer(c_int), intent(in) :: lda
+      real(c_float), intent(inout) :: w(*)
+      real(c_float), intent(inout) :: work(*)
+      integer(c_int), intent(in) :: lwork
+      integer(c_int), intent(inout) :: iwork(*)
+      integer(c_int), intent(in) :: liwork
+      integer(c_int), intent(out) :: info
+    end subroutine chevd
+#endif
   end interface
   integer(c_int) :: saved_blas_threads
+  integer(c_int) :: backend_ierr, n_c, lda_c, lwork_c, liwork_c
+  character(kind=c_char, len=1) :: jobz_c, uplo_c
 #endif
   integer, intent(in) :: nanals
   integer, intent(in) :: nobsl
@@ -50,6 +111,7 @@ subroutine letkf_core(nanals, nobsl, hxens_in, rdiaginv, dep, rloc, trans, overl
   logical, intent(in) :: da_collect_matrix
 
   yb_type :: rho
+  yb_type :: inv_eval
   yb_type :: min_eigval
   yb_type :: debug_tmp
   integer :: i, j, nob, nanal, ierr, eignums
@@ -136,12 +198,52 @@ subroutine letkf_core(nanals, nobsl, hxens_in, rdiaginv, dep, rloc, trans, overl
     else
       call dsyevd_2stage('V', 'L', nanals, letkf_ws_work1, nanals, letkf_ws_eival, letkf_ws_work, size(letkf_ws_work), letkf_ws_iwork, size(letkf_ws_iwork), ierr)
     end if
+#elif defined(DIDA_KP)
+    select case (letkf_evd_backend)
+    case (LETKF_EVD_BACKEND_PBJ, LETKF_EVD_BACKEND_CHEVD)
+      jobz_c = 'V'
+      uplo_c = 'L'
+      n_c = int(nanals, c_int)
+      lda_c = int(nanals, c_int)
+      lwork_c = int(size(letkf_ws_work), c_int)
+      liwork_c = int(size(letkf_ws_iwork), c_int)
+      if (letkf_evd_backend == LETKF_EVD_BACKEND_PBJ) then
+        call pbj_syevd(jobz_c, uplo_c, n_c, letkf_ws_work1, lda_c, letkf_ws_eival, &
+                       letkf_ws_work, lwork_c, letkf_ws_iwork, liwork_c, backend_ierr)
+      else
+        call chevd(jobz_c, uplo_c, n_c, letkf_ws_work1, lda_c, letkf_ws_eival, &
+                   letkf_ws_work, lwork_c, letkf_ws_iwork, liwork_c, backend_ierr)
+      end if
+      ierr = int(backend_ierr)
+    case default
+      call dsyevd('V', 'L', nanals, letkf_ws_work1, nanals, letkf_ws_eival, letkf_ws_work, size(letkf_ws_work), letkf_ws_iwork, size(letkf_ws_iwork), ierr)
+    end select
 #else
     call dsyevd('V', 'L', nanals, letkf_ws_work1, nanals, letkf_ws_eival, letkf_ws_work, size(letkf_ws_work), letkf_ws_iwork, size(letkf_ws_iwork), ierr)
 #endif
   else
 #ifdef DIDA_SW
     call ssyevd_2stage('V', 'L', nanals, letkf_ws_work1, nanals, letkf_ws_eival, letkf_ws_work, size(letkf_ws_work), letkf_ws_iwork, size(letkf_ws_iwork), ierr)
+#elif defined(DIDA_KP)
+    select case (letkf_evd_backend)
+    case (LETKF_EVD_BACKEND_PBJ, LETKF_EVD_BACKEND_CHEVD)
+      jobz_c = 'V'
+      uplo_c = 'L'
+      n_c = int(nanals, c_int)
+      lda_c = int(nanals, c_int)
+      lwork_c = int(size(letkf_ws_work), c_int)
+      liwork_c = int(size(letkf_ws_iwork), c_int)
+      if (letkf_evd_backend == LETKF_EVD_BACKEND_PBJ) then
+        call pbj_syevd(jobz_c, uplo_c, n_c, letkf_ws_work1, lda_c, letkf_ws_eival, &
+                       letkf_ws_work, lwork_c, letkf_ws_iwork, liwork_c, backend_ierr)
+      else
+        call chevd(jobz_c, uplo_c, n_c, letkf_ws_work1, lda_c, letkf_ws_eival, &
+                   letkf_ws_work, lwork_c, letkf_ws_iwork, liwork_c, backend_ierr)
+      end if
+      ierr = int(backend_ierr)
+    case default
+      call ssyevd('V', 'L', nanals, letkf_ws_work1, nanals, letkf_ws_eival, letkf_ws_work, size(letkf_ws_work), letkf_ws_iwork, size(letkf_ws_iwork), ierr)
+    end select
 #else
     call ssyevd('V', 'L', nanals, letkf_ws_work1, nanals, letkf_ws_eival, letkf_ws_work, size(letkf_ws_work), letkf_ws_iwork, size(letkf_ws_iwork), ierr)
 #endif
@@ -151,7 +253,7 @@ subroutine letkf_core(nanals, nobsl, hxens_in, rdiaginv, dep, rloc, trans, overl
 ! #endif
   if (ierr .ne. 0) then
     ! call log_error("dsyev* failed, ierr=", to_str(ierr))
-    print *, "syev* failed, ierr=", ierr
+    print *, "syevd failed, ierr=", ierr
   end if
   call GPTLstop("syevd")
 
@@ -194,7 +296,19 @@ subroutine letkf_core(nanals, nobsl, hxens_in, rdiaginv, dep, rloc, trans, overl
 #ifdef DIDA_SW
   acc_tile = get_tile(nanals, 2*nanals*yb_size)
   !$acc PARALLEL LOOP TILE(acc_tile) COPYIN(letkf_ws_eival(j),nanals,acc_tile) COPY(letkf_ws_work1(*,j)) COPYOUT(letkf_ws_eivec(*,j))
+#else
+  !!!$omp parallel do schedule(static) private(i, inv_eval)
 #endif
+!   do j = 1, nanals
+!     inv_eval = 1.0d0 / letkf_ws_eival(j)
+! #ifndef DIDA_SW
+! !$omp simd
+! #endif
+!     do i = 1, nanals
+!       letkf_ws_eivec(i, j) = letkf_ws_work1(i, j)
+!       letkf_ws_work1(i, j) = letkf_ws_work1(i, j) * inv_eval
+!     end do
+!   end do
   do j = 1, nanals
     do i = 1, nanals
       ! letkf_ws_work1(i,j) = letkf_ws_eivec(i,j) / letkf_ws_eival(j)
@@ -205,6 +319,8 @@ subroutine letkf_core(nanals, nobsl, hxens_in, rdiaginv, dep, rloc, trans, overl
 #ifdef DIDA_SW
   !$acc END PARALLEL LOOP
   !$acc SCHEDYIELD
+#else
+  !!!$omp end parallel do
 #endif
   call GPTLstop("Q/E")
 
@@ -298,12 +414,19 @@ subroutine letkf_core(nanals, nobsl, hxens_in, rdiaginv, dep, rloc, trans, overl
 #ifdef DIDA_SW
   acc_tile = get_tile(nanals, 2*nanals*yb_size)
   !$acc PARALLEL LOOP TILE(acc_tile) COPYIN(letkf_ws_eival(j),letkf_ws_eivec(*,j),nanals,acc_tile) COPYOUT(letkf_ws_work1(*,j)) LOCAL(rho)
+#else
+  !!! $omp parallel do schedule(static) private(i, rho)
 #endif
+!   do j = 1, nanals
+!     rho = sqrt(real(nanals - 1, 8)/letkf_ws_eival(j))
+! #ifndef DIDA_SW
+! !$omp simd
+! #endif
+!     do i = 1, nanals
+!       letkf_ws_work1(i, j) = letkf_ws_eivec(i, j) * rho
+!     end do
+!   end do
   do j = 1, nanals
-    ! if (real(nanals - 1, 8)/letkf_ws_eival(j) < 0) then
-    !   call log_notice("Division by zero in letkf_core: letkf_ws_eival")
-    !   print *, real(nanals - 1, 8)/letkf_ws_eival(j)
-    ! end if
     rho = sqrt(real(nanals - 1, 8)/letkf_ws_eival(j))
     do i = 1, nanals
       letkf_ws_work1(i, j) = letkf_ws_eivec(i, j)*rho
@@ -312,6 +435,8 @@ subroutine letkf_core(nanals, nobsl, hxens_in, rdiaginv, dep, rloc, trans, overl
 #ifdef DIDA_SW
   !$acc END PARALLEL LOOP
   !$acc SCHEDYIELD
+#else
+  !!!$omp end parallel do
 #endif
   call GPTLstop("Q*(sqrt(k-1)/val)")
 

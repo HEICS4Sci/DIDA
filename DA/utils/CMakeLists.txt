@@ -45,6 +45,8 @@ set(utils_files
   var_info.F90
   vert_coord_mod.F90
   randn_mod.F90
+  mkdir_p_mod.F90
+  mkdir_p.c
   da_output.F90
 )
 # KP：内存池（my_mempool + Fortran binding）；x86、sw 不编译
@@ -106,6 +108,12 @@ else()
     #../LETKF/src/letkf_core_batch.F90
     #../LETKF/src/letkf_core_mpal.F90
   )
+  if(DIDA_PLATFORM STREQUAL "kp")
+    list(APPEND letkf_core_file
+      ../LETKF/src/my_pjb.c
+      ../LETKF/src/chevd.c
+    )
+  endif()
   set(letkf_files
     ../LETKF/src/check_nan_mod.F90
     ../LETKF/src/letkf.F90
@@ -114,6 +122,7 @@ else()
 endif()
 
 add_subdirectory(../NN/fengwu ${CMAKE_BINARY_DIR}/NN_fengwu)
+add_subdirectory(../NN/fuxi ${CMAKE_BINARY_DIR}/NN_fuxi)
 
 if(DIDA_PLATFORM STREQUAL "sw")
   set(dnn_files
@@ -131,6 +140,7 @@ else()
     ../perlin/perlin_c_interface.F90
     ../perlin/perlin_ensemble.F90
     ../NN/src/fengwu_fortran.f90
+    ../NN/src/fuxi_fortran.F90
     ../NN/src/module_nn_coupler.F90
   )
 endif()
@@ -182,15 +192,15 @@ if(ENABLE_ASAN)
   message(STATUS "DA: AddressSanitizer enabled for da (nn_coupler, fengwu_fortran)")
 endif()
 if(DIDA_PLATFORM STREQUAL "x86")
-  target_link_libraries(da letkf letkf_core utils atm flogger coupler pnetcdf mpal rpe cadnaF perlin fengwu_api gtc stdc++ ${MPI_Fortran_LIBRARIES})
+  target_link_libraries(da letkf letkf_core utils atm flogger coupler pnetcdf mpal rpe cadnaF perlin fengwu_api fuxi_api gtc stdc++ ${MPI_Fortran_LIBRARIES})
 elseif(DIDA_PLATFORM STREQUAL "kp")
-  set(_kp_da_libs letkf letkf_core utils atm flogger coupler perlin fengwu_api gtc stdc++ ${MPI_Fortran_LIBRARIES})
+  set(_kp_da_libs letkf letkf_core utils atm flogger coupler perlin fengwu_api fuxi_api gtc stdc++ ${MPI_Fortran_LIBRARIES})
   if(_pnetcdf_found)
     list(APPEND _kp_da_libs pnetcdf)
   endif()
   target_link_libraries(da ${_kp_da_libs})
 elseif(DIDA_PLATFORM STREQUAL "sw")
-  target_link_libraries(da letkf utils atm coupler fengwu_api m_slave swdnn swblas2 gtc stdc++ ${MPI_Fortran_LIBRARIES})
+  target_link_libraries(da letkf utils atm coupler fengwu_api fuxi_api m_slave swdnn swblas2 gtc stdc++ ${MPI_Fortran_LIBRARIES})
 else()
   target_link_libraries(da letkf letkf_core utils atm flogger coupler gtc stdc++ ${MPI_Fortran_LIBRARIES})
 endif()

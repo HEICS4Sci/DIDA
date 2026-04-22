@@ -165,7 +165,7 @@ def launch_verification(output_path, use_nc, namelist_path, platform, num_proces
                     os.environ["bin_to_nc_script"] = bin_to_nc_script
                     os.environ["bin_to_nc_num_proc"] = str(bin_to_nc_num_proc)
                     cmd_bin_to_nc = [
-                        "dsub", "-q", "q_xue",
+                        "dsub", "-q", "q_ap3",
                         "-nn", str(bin_to_nc_num_nodes), "--replica", str(bin_to_nc_num_nodes),
                         "-n", "dida_bin_to_nc", "-x", "job",
                         "-oo", os.path.join(pwdcase, "bin_to_nc_log.out"),
@@ -190,7 +190,7 @@ def launch_verification(output_path, use_nc, namelist_path, platform, num_proces
             os.environ["vv_output_path"] = output_path
             os.environ["vv_namelist_path"] = namelist_path
             cmd = [
-                "dsub", "-q", "q_xue",
+                "dsub", "-q", "q_ap3",
                 "-nn", str(num_nodes), "--replica", str(num_nodes),
                 "-n", "dida_vv", "-x", "job",
                 "-oo", os.path.join(output_path, "log.out"), "-eo", os.path.join(output_path, "log.err"),
@@ -260,7 +260,7 @@ if __name__ == "__main__":
     # cases = ["L1-25km-cfengwu-gt-x86", "L1-25km-python-mct-x86", "L1-25km-cfengwu-gtc-x86"]
     # cases = ["L1-25km-gtc"]
     cases = ["lw-5280.9"]
-    cases = ["validate-16.7"]
+    cases = ["chevd.1"]
 
     # 检测平台
     platform = get_platform()

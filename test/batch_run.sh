@@ -1,105 +1,99 @@
 #!/bin/bash
 # 在 test/ 下执行；需已 export DIDA_PLATFORM（如 source 仓库 sourceme）。
 # 用法: cd test && ./batch_run.sh
-# 或单例: cd test && export DIDA_PLATFORM=kp && ./run.sh [-f] [--mode stage] <work_dir> <namelist>
 
-# # --- s210 ---
-# sh run.sh s210-200 namelists/perf-test/s210/200.input
-# sh run.sh s210-300 namelists/perf-test/s210/300.input
-# sh run.sh s210-500 namelists/perf-test/s210/500.input
-# sh run.sh s210-850 namelists/perf-test/s210/850.input
-# sh run.sh s210-1400 namelists/perf-test/s210/1400.input
-# sh run.sh s210-2200 namelists/perf-test/s210/2200.input
-# sh run.sh s210-3650 namelists/perf-test/s210/3650.input
-# sh run.sh s210-5300 namelists/perf-test/s210/5300.input
-# sh run.sh s210-7700 namelists/perf-test/s210/7700.input
-# sh run.sh s210-10250 namelists/perf-test/s210/10250.input
+# --- f ---
+sh run.sh f2368-n2398 namelists/perf-test/f/f2368-n2398.input
+sh run.sh f3328-n3958 namelists/perf-test/f/f3328-n3958.input
+sh run.sh f4032-n5252 namelists/perf-test/f/f4032-n5252.input
+sh run.sh f6912-n11682 namelists/perf-test/f/f6912-n11682.input
+sh run.sh f8832-n16752 namelists/perf-test/f/f8832-n16752.input
+sh run.sh 3-4-10240-n16840 namelists/perf-test/f/3-4-10240-n16840.input
+sh run.sh f10240-n20890 namelists/perf-test/f/f10240-n20890.input
+sh run.sh imbalance3328-n19333 namelists/perf-test/f/imbalance3328-n19333.input
+sh run.sh imbalance6912-n19557 namelists/perf-test/f/imbalance6912-n19557.input
+sh run.sh imbalance10240-n19765 namelists/perf-test/f/imbalance10240-n19765.input
 
-# # --- s264 ---
-# sh run.sh s264-200 namelists/perf-test/s264/200.input
-# sh run.sh s264-300 namelists/perf-test/s264/300.input
-# sh run.sh s264-500 namelists/perf-test/s264/500.input
-# sh run.sh s264-850 namelists/perf-test/s264/850.input
-# sh run.sh s264-1400 namelists/perf-test/s264/1400.input
-# sh run.sh s264-2200 namelists/perf-test/s264/2200.input
-# sh run.sh s264-3650 namelists/perf-test/s264/3650.input
-# sh run.sh s264-5300 namelists/perf-test/s264/5300.input
-# sh run.sh s264-7700 namelists/perf-test/s264/7700.input
-# sh run.sh s264-10250 namelists/perf-test/s264/10250.input
+# --- f-wobs ---
+sh run.sh f2368-n2398-wobs namelists/perf-test/f-wobs/f2368-n2398.input
+sh run.sh f3328-n3958-wobs namelists/perf-test/f-wobs/f3328-n3958.input
+sh run.sh f4032-n5252-wobs namelists/perf-test/f-wobs/f4032-n5252.input
+sh run.sh f6912-n11682-wobs namelists/perf-test/f-wobs/f6912-n11682.input
+sh run.sh f8832-n16752-wobs namelists/perf-test/f-wobs/f8832-n16752.input
+sh run.sh 3-4-10240-n16840-wobs namelists/perf-test/f-wobs/3-4-10240-n16840.input
+sh run.sh f10240-n20890-wobs namelists/perf-test/f-wobs/f10240-n20890.input
 
-# sh run.sh s264-5300.1 namelists/perf-test/s264/5300.input
-# sh run.sh s264-5300.2 namelists/perf-test/s264/5300.input
-# sh run.sh s264-3650.lon-skip namelists/perf-test/s264/3650-lon-skip.input
-# sh run.sh s264-5300.lon-skip namelists/perf-test/s264/5300-lon-skip.input
+sh run.sh imbalance3328-n19333-wobs namelists/perf-test/f-wobs/imbalance3328-n19333.input
+sh run.sh imbalance6912-n19557-wobs namelists/perf-test/f-wobs/imbalance6912-n19557.input
+sh run.sh imbalance10240-n19765-wobs namelists/perf-test/f-wobs/imbalance10240-n19765.input
 
-# # --- s312 ---
-# sh run.sh s312-200 namelists/perf-test/s312/200.input
-# sh run.sh s312-300 namelists/perf-test/s312/300.input
-# sh run.sh s312-500 namelists/perf-test/s312/500.input
-# sh run.sh s312-850 namelists/perf-test/s312/850.input
-# sh run.sh s312-1400 namelists/perf-test/s312/1400.input
-# sh run.sh s312-2200 namelists/perf-test/s312/2200.input
-# sh run.sh s312-3650 namelists/perf-test/s312/3650.input
-# sh run.sh s312-5300 namelists/perf-test/s312/5300.input
-# sh run.sh s312-7700 namelists/perf-test/s312/7700.input
-# sh run.sh s312-10250 namelists/perf-test/s312/10250.input
+# --- f-wobs-out (da_output_enabled = .true.) ---
+sh run.sh f2368-n2398-wobs-out namelists/perf-test/f-wobs-out/f2368-n2398.input
+sh run.sh f3328-n3958-wobs-out namelists/perf-test/f-wobs-out/f3328-n3958.input
+sh run.sh f4032-n5252-wobs-out namelists/perf-test/f-wobs-out/f4032-n5252.input
+sh run.sh f6912-n11682-wobs-out namelists/perf-test/f-wobs-out/f6912-n11682.input
+sh run.sh f8832-n16752-wobs-out namelists/perf-test/f-wobs-out/f8832-n16752.input
+sh run.sh 3-4-10240-n16840-wobs-out namelists/perf-test/f-wobs-out/3-4-10240-n16840.input
+sh run.sh f10240-n20890-wobs-out namelists/perf-test/f-wobs-out/f10240-n20890.input
+sh run.sh imbalance3328-n19333-wobs-out namelists/perf-test/f-wobs-out/imbalance3328-n19333.input
+sh run.sh imbalance6912-n19557-wobs-out namelists/perf-test/f-wobs-out/imbalance6912-n19557.input
+sh run.sh imbalance10240-n19765-wobs-out namelists/perf-test/f-wobs-out/imbalance10240-n19765.input
 
-# --- w ---
-sh run.sh w-500 namelists/perf-test/w/500.input
-sh run.sh w-850 namelists/perf-test/w/850.input
-sh run.sh w-1400 namelists/perf-test/w/1400.input
-sh run.sh w-2200 namelists/perf-test/w/2200.input
-sh run.sh w-3650 namelists/perf-test/w/3650.input
-sh run.sh w-5300 namelists/perf-test/w/5300.input
-sh run.sh w-7700 namelists/perf-test/w/7700.input
-sh run.sh w-10250 namelists/perf-test/w/10250.input
+# --- f-wobs-collect (da_collect_matrix = .true.) ---
+sh run.sh f2368-n2398-wobs-collect namelists/perf-test/f-wobs-collect/f2368-n2398.input
+sh run.sh f3328-n3958-wobs-collect namelists/perf-test/f-wobs-collect/f3328-n3958.input
+sh run.sh f4032-n5252-wobs-collect namelists/perf-test/f-wobs-collect/f4032-n5252.input
+sh run.sh f6912-n11682-wobs-collect namelists/perf-test/f-wobs-collect/f6912-n11682.input
+sh run.sh f8832-n16752-wobs-collect namelists/perf-test/f-wobs-collect/f8832-n16752.input
+sh run.sh 3-4-10240-n16840-wobs-collect namelists/perf-test/f-wobs-collect/3-4-10240-n16840.input
+sh run.sh f10240-n20890-wobs-collect namelists/perf-test/f-wobs-collect/f10240-n20890.input
+sh run.sh imbalance3328-n19333-wobs-collect namelists/perf-test/f-wobs-collect/imbalance3328-n19333.input
+sh run.sh imbalance6912-n19557-wobs-collect namelists/perf-test/f-wobs-collect/imbalance6912-n19557.input
+sh run.sh imbalance10240-n19765-wobs-collect namelists/perf-test/f-wobs-collect/imbalance10240-n19765.input
 
-# # --- strong-s264-2200 (strong scaling: fixed ens=2200, varying LETKF procs) ---
-# sh run.sh strong-s264-2200-l4224 namelists/perf-test/strong-s264-2200/l4224.input
-# sh run.sh strong-s264-2200-l6336 namelists/perf-test/strong-s264-2200/l6336.input
-# sh run.sh strong-s264-2200-l10560 namelists/perf-test/strong-s264-2200/l10560.input
-# sh run.sh strong-s264-2200-l18000 namelists/perf-test/strong-s264-2200/l18000.input
-# sh run.sh strong-s264-2200-l29664 namelists/perf-test/strong-s264-2200/l29664.input
-# sh run.sh strong-s264-2200-l46368 namelists/perf-test/strong-s264-2200/l46368.input
+# --- f-wobs-collect-output (da_collect_matrix = .true., da_output_enabled = .false.) ---
+sh run.sh f2368-n2398-wobs-collect-output namelists/perf-test/f-wobs-collect-output/f2368-n2398.input
+sh run.sh f3328-n3958-wobs-collect-output namelists/perf-test/f-wobs-collect-output/f3328-n3958.input
+sh run.sh f4032-n5252-wobs-collect-output namelists/perf-test/f-wobs-collect-output/f4032-n5252.input
+sh run.sh f6912-n11682-wobs-collect-output namelists/perf-test/f-wobs-collect-output/f6912-n11682.input
+sh run.sh f8832-n16752-wobs-collect-output namelists/perf-test/f-wobs-collect-output/f8832-n16752.input
+sh run.sh 3-4-10240-n16840-wobs-collect-output namelists/perf-test/f-wobs-collect-output/3-4-10240-n16840.input
+sh run.sh f10240-n20890-wobs-collect-output namelists/perf-test/f-wobs-collect-output/f10240-n20890.input
+sh run.sh imbalance3328-n19333-wobs-collect-output namelists/perf-test/f-wobs-collect-output/imbalance3328-n19333.input
+sh run.sh imbalance6912-n19557-wobs-collect-output namelists/perf-test/f-wobs-collect-output/imbalance6912-n19557.input
+sh run.sh imbalance10240-n19765-wobs-collect-output namelists/perf-test/f-wobs-collect-output/imbalance10240-n19765.input
 
-# # --- strong-s264-3650 (strong scaling: fixed ens=3650, varying LETKF procs) ---
-# sh run.sh strong-s264-3650-l4224 namelists/perf-test/strong-s264-3650/l4224.input
-# sh run.sh strong-s264-3650-l6336 namelists/perf-test/strong-s264-3650/l6336.input
-# sh run.sh strong-s264-3650-l10560 namelists/perf-test/strong-s264-3650/l10560.input
-# sh run.sh strong-s264-3650-l18000 namelists/perf-test/strong-s264-3650/l18000.input
-# sh run.sh strong-s264-3650-l29664 namelists/perf-test/strong-s264-3650/l29664.input
-# sh run.sh strong-s264-3650-l46368 namelists/perf-test/strong-s264-3650/l46368.input
-# sh run.sh strong-s264-3650-l77040 namelists/perf-test/strong-s264-3650/l77040.input
+sh run.sh strong-8832-n2802-wobs namelists/perf-test/strong-8832/strong-8832-n2802.input
+sh run.sh strong-8832-n4302-wobs namelists/perf-test/strong-8832/strong-8832-n4302.input
+sh run.sh strong-8832-n5552-wobs namelists/perf-test/strong-8832/strong-8832-n5552.input
+sh run.sh strong-8832-n11802-wobs namelists/perf-test/strong-8832/strong-8832-n11802.input
+sh run.sh strong-8832-n16752-wobs namelists/perf-test/strong-8832/strong-8832-n16752.input
 
-# # --- strong-s264-5300 (strong scaling: fixed ens=5300, varying LETKF procs) ---
-# sh run.sh strong-s264-5300-l4224 namelists/perf-test/strong-s264-5300/l4224.input
-# sh run.sh strong-s264-5300-l6336 namelists/perf-test/strong-s264-5300/l6336.input
-# sh run.sh strong-s264-5300-l10560 namelists/perf-test/strong-s264-5300/l10560.input
-# sh run.sh strong-s264-5300-l18000 namelists/perf-test/strong-s264-5300/l18000.input
-# sh run.sh strong-s264-5300-l29664 namelists/perf-test/strong-s264-5300/l29664.input
-# sh run.sh strong-s264-5300-l46368 namelists/perf-test/strong-s264-5300/l46368.input
-# sh run.sh strong-s264-5300-l77040 namelists/perf-test/strong-s264-5300/l77040.input
-# sh run.sh strong-s264-5300-l111840 namelists/perf-test/strong-s264-5300/l111840.input
+sh run.sh strong-10240-n2890-wobs namelists/perf-test/strong-10240/strong-10240-n2890.input
+sh run.sh strong-10240-n4390-wobs namelists/perf-test/strong-10240/strong-10240-n4390.input
+sh run.sh strong-10240-n5640-wobs namelists/perf-test/strong-10240/strong-10240-n5640.input
+sh run.sh strong-10240-n11890-wobs namelists/perf-test/strong-10240/strong-10240-n11890.input
+sh run.sh strong-10240-n16840-wobs namelists/perf-test/strong-10240/strong-10240-n16840.input
+sh run.sh strong-10240-n19765-wobs namelists/perf-test/strong-10240/strong-10240-n19765.input
 
-# --- strong-s312-5300 (strong scaling: fixed ens=5300, varying LETKF procs) ---
-sh run.sh strong-s312-5300-l4992 namelists/perf-test/strong-s312-5300/l4992.input
-sh run.sh strong-s312-5300-l7440 namelists/perf-test/strong-s312-5300/l7440.input
-sh run.sh strong-s312-5300-l12480 namelists/perf-test/strong-s312-5300/l12480.input
-sh run.sh strong-s312-5300-l21120 namelists/perf-test/strong-s312-5300/l21120.input
-sh run.sh strong-s312-5300-l34848 namelists/perf-test/strong-s312-5300/l34848.input
-sh run.sh strong-s312-5300-l54720 namelists/perf-test/strong-s312-5300/l54720.input
-sh run.sh strong-s312-5300-l91200 namelists/perf-test/strong-s312-5300/l91200.input
-sh run.sh strong-s312-5300-l132480 namelists/perf-test/strong-s312-5300/l132480.input
 
-# --- strong-s312-2200 (strong scaling: fixed ens=2200, varying LETKF procs) ---
-sh run.sh strong-s312-2200-l4992 namelists/perf-test/strong-s312-2200/l4992.input
-sh run.sh strong-s312-2200-l7440 namelists/perf-test/strong-s312-2200/l7440.input
-sh run.sh strong-s312-2200-l12480 namelists/perf-test/strong-s312-2200/l12480.input
-sh run.sh strong-s312-2200-l21120 namelists/perf-test/strong-s312-2200/l21120.input
-sh run.sh strong-s312-2200-l34848 namelists/perf-test/strong-s312-2200/l34848.input
-sh run.sh strong-s312-2200-l54720 namelists/perf-test/strong-s312-2200/l54720.input
-sh run.sh strong-s312-2200-l91200 namelists/perf-test/strong-s312-2200/l91200.input
-sh run.sh strong-s312-2200-l132480 namelists/perf-test/strong-s312-2200/l132480.input
+# step1 
+# sh run.sh f4032-n5252-wobs-collect namelists/perf-test/f-wobs-collect/f4032-n5252.input
+# sh run.sh f6912-n11682-wobs-collect namelists/perf-test/f-wobs-collect/f6912-n11682.input
+sh run.sh strong-10240-n2890-wobs namelists/perf-test/strong-10240/strong-10240-n2890.input
 
-sh run.sh -f w-10250 namelists/perf-test/w/10250.input
-sh run.sh -f strong-s312-2200-l132480 namelists/perf-test/strong-s312-2200/l132480.input
+# step2
+# sh run.sh f8832-n16752-wobs-collect namelists/perf-test/f-wobs-collect/f8832-n16752.input
+
+# step3
+sh run.sh strong-10240-n5640-wobs namelists/perf-test/strong-10240/strong-10240-n5640.input
+sh run.sh strong-10240-n11890-wobs namelists/perf-test/strong-10240/strong-10240-n11890.input
+
+# step4
+sh run.sh strong-10240-n19765-wobs namelists/perf-test/strong-10240/strong-10240-n19765.input
+
+# misc
+# sh run.sh f2368-n2398-wobs namelists/perf-test/f-wobs/f2368-n2398.input
+sh run.sh f3328-n3958-wobs namelists/perf-test/f-wobs/f3328-n3958.input
+
+sh run.sh strong-10240-n16840-wobs namelists/perf-test/strong-10240/strong-10240-n16840.input

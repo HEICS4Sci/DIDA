@@ -75,11 +75,20 @@ module coupler_config
   character(30)   :: vert_coord_scheme    = 'hybrid'
   character(30)   :: vert_coord_template  = 'N/A'
 
+  ! checkpoint 参数（由 namelist_checkpoint 读取）
   logical :: checkpoint_enabled = .false.
   integer :: checkpoint_freq = 0
-  character(256) :: checkpoint_path
+  character(256) :: checkpoint_path = ''
   integer :: double_checkpoint = 0
+  integer :: restart_ts = 0
 
+  namelist /namelist_checkpoint/ &
+    checkpoint_enabled , &
+    checkpoint_freq    , &
+    checkpoint_path    , &
+    double_checkpoint  , &
+    restart_ts
+    
   character(30)  :: atm_mpas2atm_time
   integer :: atm_phase_diff
   integer :: da_endnn_in_seconds
@@ -102,10 +111,15 @@ module coupler_config
   logical :: ai_share_process
   integer :: ai_num_lev
   character(256) :: ai_model_name
-  ! FengWu: enable/disable all FengWu API calls (init/run/normalization/finalize)
-  logical :: cfengwu_enabled = .false.
-  ! FengWu: >1 时将 NN 进程均分为若干段，每段使用带下标的权重/配置路径（见 nn_coupler）
-  integer :: fengwu_duplication = 1
+  ! C inference: enable/disable all C model API calls (Fengwu/Fuxi)
+  logical :: cinference_enabled = .false.
+  ! FengWu: 数据根目录；内部固定读取 model.yaml/weights.bin/mean.npy/std.npy
+  character(500) :: cfengwu_data_path = ''
+  ! FengWu/Fuxi: >1 时将 NN 进程均分为若干段，每段使用带下标目录（见 nn_coupler）
+  integer :: cfengwu_data_duplication = 1
+  ! Fuxi: 数据根目录（兼容传入 .../data，nn_coupler 会自动去掉末尾 /data）
+  character(500) :: cfuxi_data_path = ''
+  integer :: cfuxi_data_duplication = 1
   ! FengWu: config/checkpoint/mean/std (EXPTEST_ROOT=/online1/thdida_group/share/exptest; 25km=1440x721, 100km=128x256)
   character(500) :: fengwu_config_file
   character(500) :: fengwu_checkpoint_path
@@ -139,11 +153,11 @@ module coupler_config
   ! DA<->NN 通信中间件: 'mct' 或 'gt'，默认 mct
   character(16) :: comm_middleware = 'gtc'
   ! if_regular 且为 .true. 时，跳过 LETKF 内 obs_num 的 MPI 交换，改用与 read_obs 一致的本地计数（见 read_obs_mod::regular_obs_num_for_bounds）
-  logical :: da_skip_obs_num_comm = .true.
+  logical :: da_skip_obs_num_comm = .false.
   ! LETKF 观测 MPI：边 (本 rank, 邻居) 分组键 mod(letkf_rk+neighbour_id, da_obs_comm_ngroup)；1 表示不分组
   integer :: da_obs_comm_ngroup = 1
   ! .true.：跳过 obs_num/obs_data 的 MPI 交换，改为磁盘树状 dump+读回（需 if_regular 时跳过 obs_num MPI；见 letkf_obs）
-  logical :: da_write_obs = .true.
+  logical :: da_write_obs = .false.
   ! da_write_obs 时每个 rank 目录下重复子目录个数；读取用 mod(letkf_rk, da_write_obs_duplication) 选副本
   integer :: da_write_obs_duplication = 4
 
@@ -157,10 +171,6 @@ module coupler_config
     init_from_nn          , &
     forcing_path         , &
     obs_root_path        , &
-    checkpoint_enabled         , &
-    checkpoint_freq       , &
-    checkpoint_path       , &
-    double_checkpoint     , &
     num_lon               , &
     num_lat               , &
     num_lev               , &
@@ -190,8 +200,11 @@ module coupler_config
     ai_share_process      , &
     ai_model_name         , &
     ai_num_lev            , &
-    cfengwu_enabled       , &
-    fengwu_duplication    , &
+    cinference_enabled       , &
+    cfengwu_data_path      , &
+    cfengwu_data_duplication    , &
+    cfuxi_data_path       , &
+    cfuxi_data_duplication      , &
     fengwu_config_file    , &
     fengwu_checkpoint_path, &
     fengwu_mean_file      , &

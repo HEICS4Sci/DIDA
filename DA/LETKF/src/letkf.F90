@@ -9,6 +9,8 @@
 
 module letkf_mod
 
+  use letkf_workspace_mod, only: LETKF_EVD_BACKEND_SYEVD, LETKF_EVD_BACKEND_PBJ, LETKF_EVD_BACKEND_CHEVD, &
+                                 letkf_evd_backend_name
   use read_obs_mod
   use pro_info
   use coupler_config, only: da_skip_obs_num_comm, da_obs_comm_ngroup, da_write_obs, da_write_obs_duplication, obs_root_path
@@ -18,6 +20,7 @@ module letkf_mod
   use dida_timing_mod
   ! use mpal
   use string
+  use mkdir_p_mod, only: mkdir_p
 
   use mpi
   implicit none
@@ -101,6 +104,9 @@ module letkf_mod
 
 ! cube_n : letkf horizonal cube size
   integer :: cube_n
+! lon_block/lat_block : horizontal blocking size in grid points
+  integer :: lon_block
+  integer :: lat_block
 ! cube_nz : letkf vertical cube size
   integer :: cube_nz
 ! overlap : overlap of letkf cubes
@@ -169,12 +175,15 @@ module letkf_mod
   logical, save :: neighbor_info_recorded = .false.
 
   ! da_write_obs：仅首次确保 letkf_obs_dump 根目录存在（无 nt_* 子层，各周期共用同一路径树）
-  logical, save :: letkf_obs_dump_root_ready = .false.
+  logical, save :: letkf_obs_dump_dirs_created = .false.
 
   ! 非 skip 路径：comm_obs_data 一次枚举邻居 (i,j)（除 0,0），与 mpi 双层循环顺序一致
   integer, dimension(:), allocatable, save :: obs_comm_li
   integer, dimension(:), allocatable, save :: obs_comm_lj
   integer, save :: n_obs_comm_links = 0
+
+  integer, save :: selected_evd_backend = LETKF_EVD_BACKEND_SYEVD
+  logical, save :: letkf_evd_backend_inited = .false.
 
 ! redis rc
   ! type(c_ptr) :: letkf_rc
@@ -242,31 +251,67 @@ contains
        allocate(tmp_gc(n_obs), tmp_flag(n_obs))
     end if
 
-    if (overlap == 0) then
-      if (vert_dist <= 0d0) then
-        call log_notice("BEGIN: letkf_compute_nooverlap")
-        call GPTLstart("letkf_compute_nooverlap")
-        call letkf_compute_nooverlap(xb, axb, xa, axa, ntimes, &
-          yb, dis, rdiaginv, rloc, tmp_gc, tmp_flag)
-        call log_notice("END: letkf_compute_nooverlap")
-        call GPTLstop("letkf_compute_nooverlap")
-      else
-        call log_notice("BEGIN: letkf_compute_nooverlap_vertical")
-        call GPTLstart("letkf_compute_nooverlap_vertical")
-        call letkf_compute_nooverlap_vertical(xb, axb, xa, axa, ntimes, &
-          yb, dis, rdiaginv, rloc, rloc_no_vertical, obs_lnp, tmp_gc, tmp_flag)
-        call log_notice("END: letkf_compute_nooverlap_vertical")
-        call GPTLstop("letkf_compute_nooverlap_vertical")
-      end if
+    if (restart_ts > 0 .and. ntimes == 0) then
+      ! skip first run
     else
-      call log_error("currently letkf_compute is not supported")
-      ! call letkf_compute(xb, axb, xa, axa)
+      if (overlap == 0) then
+        if (vert_dist <= 0d0) then
+          call log_notice("BEGIN: letkf_compute_nooverlap")
+          call GPTLstart("letkf_compute_nooverlap")
+          call letkf_compute_nooverlap(xb, axb, xa, axa, ntimes, &
+            yb, dis, rdiaginv, rloc, tmp_gc, tmp_flag)
+          call log_notice("END: letkf_compute_nooverlap")
+          call GPTLstop("letkf_compute_nooverlap")
+        else
+          call log_notice("BEGIN: letkf_compute_nooverlap_vertical")
+          call GPTLstart("letkf_compute_nooverlap_vertical")
+          call letkf_compute_nooverlap_vertical(xb, axb, xa, axa, ntimes, &
+            yb, dis, rdiaginv, rloc, rloc_no_vertical, obs_lnp, tmp_gc, tmp_flag)
+          call log_notice("END: letkf_compute_nooverlap_vertical")
+          call GPTLstop("letkf_compute_nooverlap_vertical")
+        end if
+      else
+        call log_error("currently letkf_compute is not supported")
+        ! call letkf_compute(xb, axb, xa, axa)
+      end if
     end if
 
     call log_notice("END: letkf_run")
     call GPTLstop("letkf_run")
 
   end subroutine
+
+  subroutine letkf_init_evd_backend_once()
+    character(len=32) :: env_val
+    integer :: env_len, env_stat
+    character(len=32) :: v
+
+    if (letkf_evd_backend_inited) return
+
+    selected_evd_backend = LETKF_EVD_BACKEND_SYEVD
+#ifdef DIDA_KP
+    env_val = ''
+    call get_environment_variable('DIDA_EVD_BACKEND', env_val, length=env_len, status=env_stat)
+    if (env_stat == 0 .and. env_len > 0) then
+      v = adjustl(env_val(1:env_len))
+      select case (trim(v))
+      case ('syevd', 'SYEVD')
+        selected_evd_backend = LETKF_EVD_BACKEND_SYEVD
+      case ('pbj', 'PBJ')
+        selected_evd_backend = LETKF_EVD_BACKEND_PBJ
+      case ('chevd', 'CHEVD')
+        selected_evd_backend = LETKF_EVD_BACKEND_CHEVD
+      case default
+        selected_evd_backend = LETKF_EVD_BACKEND_SYEVD
+        call log_notice_root('[letkf] Invalid DIDA_EVD_BACKEND, fallback to syevd')
+      end select
+    end if
+#endif
+
+    call log_notice_root('[letkf] EVD backend: '//trim(letkf_evd_backend_name(selected_evd_backend)))
+
+    letkf_evd_backend_inited = .true.
+  end subroutine letkf_init_evd_backend_once
 #include "letkf_init.F90"
 
 #include "letkf_obs.F90"

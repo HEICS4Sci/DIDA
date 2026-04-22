@@ -34,7 +34,7 @@
     da_mode = 0
     ai_use_python             = .true.
     ai_share_process          = .false.
-    cfengwu_enabled            = .false.
+    cinference_enabled            = .false.
     ai_model_name             = "Fengwu" ! 支持 "Fuxi" or "Fengwu"
     ai_num_lev                = 69 ! Fuxi 70 ;  Fengwu 69
     fengwu_config_file       = "/online1/thdida_group/share/exptest/fengwu-lite/configs/model_128x256.yaml"

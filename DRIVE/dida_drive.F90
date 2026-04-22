@@ -11,6 +11,7 @@ program dida
   use nn_coupler
   use string
   use dida_timing_mod
+  use letkf_workspace_mod
 
   implicit none
 
@@ -43,7 +44,9 @@ program dida
   character(len=16) :: test_env
   character(256) namelist_path_dida, namelist_path_ATM
   real(8) :: t0, t1
+  real(8) :: tpn0, tpn1
   real(8) :: elapsed
+  real(8) :: elapsedpn
   character(8) :: mpi_init_date
   character(10) :: mpi_init_time
   character(len=32) :: mpi_ts_str
@@ -68,25 +71,6 @@ program dida
     print '(a)', trim(mpi_init_banner)
   end if
 
-  ! post-MPI_INIT barrier：rank 0 墙钟耗时（barrier 后再用 buffer 打印）
-  t0 = MPI_Wtime()
-  call MPI_Barrier(MPI_COMM_WORLD, ierr)
-  t1 = MPI_Wtime()
-  elapsed = t1 - t0
-
-  if (myglobalrank == 0) then
-    call date_and_time(date=mpi_init_date, time=mpi_init_time)
-    mpi_ts_str = mpi_init_date(1:4)//'-'//mpi_init_date(5:6)//'-'//mpi_init_date(7:8)//' '// &
-      mpi_init_time(1:2)//':'//mpi_init_time(3:4)//':'//mpi_init_time(5:10)
-    write (mpi_elapsed_str, '(f14.6)') elapsed
-    mpi_barrier_banner = new_line('a')//'----------------------------------------------------------------'//new_line('a')// &
-      ' [DIDA] MPI post-MPI_INIT barrier (rank 0 wall time)'//new_line('a')// &
-      '        local timestamp: '//trim(mpi_ts_str)//new_line('a')// &
-      '        elapsed: '//trim(adjustl(mpi_elapsed_str))//' s'//new_line('a')// &
-      '----------------------------------------------------------------'//new_line('a')
-    print '(a)', trim(mpi_barrier_banner)
-  end if
-
   call GPTLinitialize()
 
   t0 = MPI_Wtime()
@@ -104,6 +88,43 @@ program dida
   call init_coupler_config(namelist_path_dida)
   call log_print_master("END: init_coupler_config")
 
+  ! post-MPI_INIT barrier：rank 0 墙钟耗时（barrier 后再用 buffer 打印）
+  if (.not. ai_use_python) then
+    t0 = MPI_Wtime()
+    call MPI_Barrier(MPI_COMM_WORLD, ierr)
+    t1 = MPI_Wtime()
+    elapsed = t1 - t0
+
+    ! tpn0 = MPI_Wtime()
+    ! call MPI_Barrier(MPI_COMM_WORLD, ierr)
+    ! tpn1 = MPI_Wtime()
+    ! elapsedpn = tpn1 - tpn0
+    ! if (myglobalrank == 0) then
+    !   write (*, '(a,f14.6,a)') ' [DIDA] second MPI_Barrier elapsed: ', elapsedpn, ' s'
+    ! end if
+
+    ! tpn0 = MPI_Wtime()
+    ! call MPI_Barrier(MPI_COMM_WORLD, ierr)
+    ! tpn1 = MPI_Wtime()
+    ! elapsedpn = tpn1 - tpn0
+    ! if (myglobalrank == 0) then
+    !   write (*, '(a,f14.6,a)') ' [DIDA] third MPI_Barrier elapsed: ', elapsedpn, ' s'
+    ! end if
+
+    if (myglobalrank == 0) then
+      call date_and_time(date=mpi_init_date, time=mpi_init_time)
+      mpi_ts_str = mpi_init_date(1:4)//'-'//mpi_init_date(5:6)//'-'//mpi_init_date(7:8)//' '// &
+        mpi_init_time(1:2)//':'//mpi_init_time(3:4)//':'//mpi_init_time(5:10)
+      write (mpi_elapsed_str, '(f14.6)') elapsed
+      mpi_barrier_banner = new_line('a')//'----------------------------------------------------------------'//new_line('a')// &
+        ' [DIDA] MPI post-MPI_INIT barrier (rank 0 wall time)'//new_line('a')// &
+        '        local timestamp: '//trim(mpi_ts_str)//new_line('a')// &
+        '        elapsed: '//trim(adjustl(mpi_elapsed_str))//' s'//new_line('a')// &
+        '----------------------------------------------------------------'//new_line('a')
+      print '(a)', trim(mpi_barrier_banner)
+    end if
+  end if
+  
   call log_print_master("BEGIN: init_coupler")
   call init_coupler()
   call log_print_master("END: init_coupler")
@@ -154,6 +175,8 @@ program dida
   if (atm_gcolor(cinfo%globalrank) .eq. DA_Color) then
     call dida_timing_init(atm_groupmember%atm_subrank, "DA")
     call GPTLstart("da")
+
+    ! call letkf_core_workspace_init(16, atm_groupmember%atm_subcomm)
 
     call begin_log_and_timing(TID_INIT_DA_PARALLEL)
     call GPTLstart("init_da_parallel")

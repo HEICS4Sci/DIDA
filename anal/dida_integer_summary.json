@@ -1,0 +1,7 @@
+{
+  "total_exprs": 3057,
+  "known_upper_bound": 213,
+  "unknown_upper_bound": 2844,
+  "int32_overflow_risk_count": 0,
+  "overflow_examples": []
+}

@@ -4,6 +4,7 @@
 **/*.exe
 build
 .vscode
+tmp
 anal/vv/output/
 anal/vv/log.err
 anal/vv/log.out
@@ -17,3 +18,4 @@ test/*
 !test/*.sh
 !test/ai_models_test
 trash/
+!nodes-comp-run.txt

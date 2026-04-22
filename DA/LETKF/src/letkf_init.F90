@@ -98,6 +98,10 @@ subroutine letkf_init(nlat_in, nlon_in, n_in, pid_in, &
 !    end do
 
    cube_n = da_block_interval
+   lon_block = da_lon_block
+   lat_block = da_lat_block
+   if (lon_block <= 0) lon_block = 1
+   if (lat_block <= 0) lat_block = 1
    cube_nz = da_vertical_interval
    overlap = da_block_overlap
    precision = computing_precision
@@ -115,9 +119,11 @@ subroutine letkf_init(nlat_in, nlon_in, n_in, pid_in, &
    if (allocated(obs_comm_lj)) deallocate (obs_comm_lj)
    n_obs_comm_links = 0
    neighbor_info_recorded = .false.
-   letkf_obs_dump_root_ready = .false.
+   letkf_obs_dump_dirs_created = .false.
 
    ! call mpal_init(precision)
+
+   call letkf_init_evd_backend_once()
 
 ! #if (DEBUG_PRINT == 1)
 !    ! print *, "LETKF id", pid, "global_bx", global_bx, "global_by", global_by
@@ -128,7 +134,7 @@ subroutine letkf_init(nlat_in, nlon_in, n_in, pid_in, &
 !    ! end do
 ! #endif
 
-   call letkf_core_workspace_init(ens, comm_letkf)
+   call letkf_core_workspace_init(ens, comm_letkf, selected_evd_backend)
 
 end subroutine
 

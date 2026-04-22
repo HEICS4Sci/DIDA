@@ -43,9 +43,19 @@ elif [[ "$DIDA_PLATFORM" == "kp" ]]; then
   export CC=mpicc
   export CXX=mpicxx
   export FC=mpifort
-  export CFLAGS="-g -O3 -mcpu=hip11"
-  export CXXFLAGS="-g -O3 -mcpu=hip11"
-  export FFLAGS="-fopenmp -ffree-line-length-none -fallow-argument-mismatch -mcpu=hip11"
+  # export CFLAGS="-g -O3 -mcpu=hip11"
+  # export CXXFLAGS="-g -O3 -mcpu=hip11"
+  # export FFLAGS="-fopenmp -ffree-line-length-none -fallow-argument-mismatch -mcpu=hip11"
+  export KP_ARCH_FLAGS="-march=armv8.6-a+sve2+bf16+i8mm"
+  export CFLAGS="-g -O3 ${KP_ARCH_FLAGS}"
+  export CXXFLAGS="-g -O3 ${KP_ARCH_FLAGS}"
+  export FFLAGS="-fopenmp -ffree-line-length-none -fallow-argument-mismatch ${KP_ARCH_FLAGS}"
+  # oneDNN 固定路径（不使用外部环境覆盖）
+  export DNNL_ROOT="/home/share/zhouyongxiao/share/fuxi-lib/onednn"
+  export DNNL_LIB_DIR="lib64"
+  # 旧 oneDNN 路径（暂时保留）
+  # : "${DNNL_ROOT:=$NUMA_ROOT}"
+  # : "${DNNL_LIB_DIR:=.}"
 elif [[ "$DIDA_PLATFORM" == "sw" ]]; then
   export CC=mpicc
   export CXX=mpicxx

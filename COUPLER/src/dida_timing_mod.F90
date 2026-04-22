@@ -43,14 +43,15 @@ module dida_timing_mod
   integer, parameter, public :: TID_NN_INIT_SEND          = 28
   integer, parameter, public :: TID_NN_COMM_INIT         = 29
   integer, parameter, public :: TID_NN_MODEL_INIT       = 30
-  integer, parameter, public :: TID_LBAR_IN_COMM_OBS    = 31
+  integer, parameter, public :: TID_LOAD_CHECKPOINT    = 31
+  integer, parameter, public :: TID_LBAR_IN_COMM_OBS    = 32
   ! LETKF comm_obs_data (letkf_obs.F90) — GPTL-aligned sections
-  integer, parameter, public :: TID_COMM_OBS_NUM_MPI    = 32
-  integer, parameter, public :: TID_COMM_OBS_ALLOCATE   = 33
-  integer, parameter, public :: TID_COMM_OBS_DATA_MPI   = 34
-  integer, parameter, public :: TID_COMM_OBS_QSORT     = 35
+  integer, parameter, public :: TID_COMM_OBS_NUM_MPI    = 33
+  integer, parameter, public :: TID_COMM_OBS_ALLOCATE   = 34
+  integer, parameter, public :: TID_COMM_OBS_DATA_MPI   = 35
+  integer, parameter, public :: TID_COMM_OBS_QSORT     = 36
 
-  integer, parameter, public :: TID_MAX                    = 35
+  integer, parameter, public :: TID_MAX                    = 36
 
   integer, parameter :: MAX_CYCLES = 512
 
@@ -85,6 +86,7 @@ module dida_timing_mod
     'nn_init_members_send            ', &
     'nn_comm_init                    ', &
     'nn_model_init                   ', &
+    'load_checkpoint                 ', &
     'barrier_in_comm_obs_data        ', &
     'comm_obs_num_mpi                ', &
     'comm_obs_allocate               ', &

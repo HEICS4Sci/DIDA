@@ -1,4 +1,5 @@
 #include "trans.h"
+#include <cassert>
 
 gtc_trans *gtc_trans_create(gtc_grid *grid, const char *mode,
                                   int sender_color, int recv_color) {
@@ -25,6 +26,14 @@ void gtc_trans_setup(gtc_trans *t) {
     } else if (t->mode == GTC_MODE_MSTAGE) {
         gtc_trans_mstage_setup(t);
     }
+    t->setup_done = 1;
+}
+
+void gtc_trans_setup_revert(gtc_trans *t, gtc_trans *t_src) {
+    if (t->setup_done) return;
+    assert(t_src->setup_done && "source trans must be set up before revert");
+    assert(t->mode == GTC_MODE_MSTAGE && "revert only supports mstage mode");
+    gtc_trans_mstage_setup_from_revert(t, t_src);
     t->setup_done = 1;
 }
 
@@ -57,5 +66,7 @@ void gtc_trans_run(gtc_trans *t, T *d, const char *layout) {
 
 void gtc_trans_run_f32(gtc_trans *t, float *d, const char *layout)    { gtc_trans_run<float>(t, d, layout); }
 void gtc_trans_run_f64(gtc_trans *t, double *d, const char *layout)   { gtc_trans_run<double>(t, d, layout); }
+void gtc_trans_run_i8(gtc_trans *t, int8_t *d, const char *layout)    { gtc_trans_run<int8_t>(t, d, layout); }
+void gtc_trans_run_i16(gtc_trans *t, int16_t *d, const char *layout)  { gtc_trans_run<int16_t>(t, d, layout); }
 void gtc_trans_run_i32(gtc_trans *t, int32_t *d, const char *layout)  { gtc_trans_run<int32_t>(t, d, layout); }
 void gtc_trans_run_i64(gtc_trans *t, int64_t *d, const char *layout)  { gtc_trans_run<int64_t>(t, d, layout); }

@@ -35,6 +35,8 @@ module da_namelist_mod
   integer :: da_obs_sparse = 1
   integer :: da_obs_dense = 0
   integer :: da_block_interval = 4
+  integer :: da_lon_block = 1
+  integer :: da_lat_block = 1
   integer :: da_vertical_interval = 32
   integer :: da_block_overlap = 2
   integer :: da_halo = 3
@@ -97,7 +99,7 @@ module da_namelist_mod
 
   namelist /namelist_da/ &
     da_loc_distance, da_vert_distance, da_inflation_factor, da_gc_enable, da_gc_enable_vertical, da_obs_order, &
-    da_obs_dense, da_obs_sparse, da_polar_letkf_lat, da_block_interval, da_vertical_interval, &
+    da_obs_dense, da_obs_sparse, da_polar_letkf_lat, da_block_interval, da_lon_block, da_lat_block, da_vertical_interval, &
     da_block_overlap, da_halo, da_batch_num, da_batch_large_matrix, da_collect_matrix, gamma1, gamma2, alpha, da_kernel, &
     da_conv_stride, da_pc_f, da_pc_p1, da_pc_p2, da_proc_f, da_proc_p, computing_precision
 

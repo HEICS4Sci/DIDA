@@ -25,6 +25,7 @@ struct gtc_trans {
 
 gtc_trans *gtc_trans_create(gtc_grid *grid, const char *mode, int sender_color, int recv_color);
 void gtc_trans_setup(gtc_trans *t);
+void gtc_trans_setup_revert(gtc_trans *t, gtc_trans *t_src);
 void gtc_trans_destroy(gtc_trans *transfer);
 template <typename T> void gtc_trans_run(gtc_trans *t, T *d, const char *layout);
 
@@ -55,6 +56,7 @@ void gtc_trans_mstage_destroy(gtc_trans_mstage* sm);
 void gtc_trans_mstage_set_style(gtc_trans* t, const char *style);
 void gtc_trans_mstage_set_style_int(gtc_trans* t, int style); // old API
 void gtc_trans_mstage_setup(gtc_trans* t);
+void gtc_trans_mstage_setup_from_revert(gtc_trans* t, gtc_trans* t_src);
 template<typename T> void gtc_trans_mstage_run(gtc_trans* t, MPI_Comm comm, T* data, const int strides[4]);
 
 

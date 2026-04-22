@@ -849,6 +849,8 @@ contains
     integer(8)                    :: stream_id
     integer                       :: global_lat_idx, global_lon_idx
 
+    call GPTLstart("read_obs_regular_total")
+
     ! read lon and lat
     write(num_lon_str, "(i5)") num_lon
     write(num_lat_str, "(i5)") num_lat
@@ -869,6 +871,7 @@ contains
     lonide_end   = obs_vertex_id(2)+1
 
 #if (SINGLE_POINT == 0)
+    call GPTLstart("read_obs_regular_grid")
     if (allocated(obs_lat_indices)) then
        obs_lat_num = size(obs_lat_indices)
     else
@@ -924,6 +927,9 @@ contains
     end do
 
     deallocate(obs_latn_tmp, obs_lats_tmp, obs_lonw_tmp, obs_lone_tmp)
+#if (SINGLE_POINT == 0)
+    call GPTLstop("read_obs_regular_grid")
+#endif
 
     ! read obs_r
     hkey = "obserror:" // trim(adjustl(atm_mpas_sceneid)) // ":" //&
@@ -940,6 +946,7 @@ contains
 
     obs_err_path = trim(obs_root_path) // 'era5_obserr.bin'
     allocate(temp_err(ov_max))
+    call GPTLstart("read_obs_regular_obserr_io_bcast")
     if (myrk == 0) then
       ! TODO: 单精度观测场
       obs_size = 4 * ov_max
@@ -948,12 +955,14 @@ contains
       close(10)
     end if
     call MPI_Bcast(temp_err, ov_max, MPI_REAL4, 0, obscomm, ierr)
+    call GPTLstop("read_obs_regular_obserr_io_bcast")
 
 
 #if (SINGLE_POINT == 0)
     !call RedisHmgetf1d(rc, hkey, vkey, mpas_num_lev_start, &
     !                   mpas_num_lev, obs_vtc_interval, obsinfo%obs_nvar, obs_r_tmp)
 
+    call GPTLstart("read_obs_regular_obserr_build")
     do n = 1, obsinfo%obs_nvar
       indx = 0
       do i = 1, num_ov
@@ -966,6 +975,7 @@ contains
         obs_r_tmp(n,k) = temp_err(zid) * obs_err
       end do
     end do
+    call GPTLstop("read_obs_regular_obserr_build")
                        
 #elif (SINGLE_POINT == 1)
     call RedisHmgetf1d(rc, hkey, vkey, onepoint_z, onepoint_z, 1, obsinfo%obs_nvar, obs_r_tmp)
@@ -976,6 +986,7 @@ contains
 
     ! print *, "obserror debug ", obs_r_tmp, obsinfo%obs_nvar, obsinfo%obs_nz, obs_err
 
+    call GPTLstart("read_obs_regular_obsrinv")
     do n = 1, obsinfo%obs_nvar
       do i = 1, obsinfo%obs_nz
         do j = 1, obsinfo%obs_num
@@ -983,6 +994,7 @@ contains
         enddo
       enddo
     enddo
+    call GPTLstop("read_obs_regular_obsrinv")
     deallocate(obs_r_tmp)
     deallocate(temp_err)
 
@@ -1000,8 +1012,10 @@ contains
     ! call log_notice('obs_data:'//obs_data_path)
     
     if (ntimes == 0) then
+      call GPTLstart("read_obs_regular_alloc")
       allocate(src_data(num_lon,num_lat,ov_max))
       allocate(yo_tmp_3d(obsinfo%obs_nvar, obsinfo%obs_nz, obs_lat_num, obs_lon_num))
+      call GPTLstop("read_obs_regular_alloc")
     end if
 
     hkey = "realfield:" // trim(adjustl(atm_mpas_sceneid)) //":" //&
@@ -1019,8 +1033,11 @@ contains
     enddo
 
     
+    call GPTLstart("read_obs_regular_alloc")
     allocate(randn_1d(obsinfo%obs_num), randn_3d(obsinfo%obs_nvar, obsinfo%obs_nz, obsinfo%obs_num))
+    call GPTLstop("read_obs_regular_alloc")
 
+    call GPTLstart("read_obs_regular_obsdata_io_bcast")
     if (myrk == 0) then
       ! TODO: 单精度观测场
       obs_size = 4 * ov_max * num_lat * num_lon
@@ -1030,6 +1047,7 @@ contains
     end if
     obs_size = ov_max * num_lat * num_lon
     call MPI_Bcast(src_data, obs_size, MPI_REAL4, 0, obscomm, ierr)
+    call GPTLstop("read_obs_regular_obsdata_io_bcast")
 
 #if (SINGLE_POINT == 0)
     ! call RedisHmgetf3d(rc, hkey, vkey, obs_vertex_id(1), obs_vertex_id(2), &
@@ -1054,6 +1072,7 @@ contains
     !     mpas_num_lev_start, mpas_num_lev, obs_vtc_interval, obsinfo%obs_nvar, yo_tmp_3d)
     ! print *, "read_obs_debug num ", obs_lat_num, obs_lon_num
     ! print *, "read_obs_debug pos ", obs_vertex_id(1), obs_vertex_id(2), obs_vertex_id(3), obs_vertex_id(4)
+    call GPTLstart("read_obs_regular_yo_fill")
     do n = 1, obsinfo%obs_nvar
       indx = 0
       do i = 1, num_ov
@@ -1093,6 +1112,7 @@ contains
         end do
       end do
     end do
+    call GPTLstop("read_obs_regular_yo_fill")
 
 #elif (SINGLE_POINT == 1)
     ! call RedisHmgetf3d(rc, hkey, vkey, obs_vertex_id(1), obs_vertex_id(2), &
@@ -1122,6 +1142,7 @@ contains
     !print *, "onepoint debug obsvalue ", obsinfo%obs_nvar, onepoint_x, onepoint_y, onepoint_z, yo_tmp_3d(1,1,1,1)
 
     !ph（与 lat/lon 同序：极地行只含本进程经度范围内的点）
+    call GPTLstart("read_obs_regular_ph_fill")
     indx = 0
     do j = 1, obs_lat_num
       if (pole_lon_num > 0 .and. (obs_lat_indices(j) == 1 .or. obs_lat_indices(j) == num_lat)) then
@@ -1146,10 +1167,12 @@ contains
         end do
       end if
     end do
+    call GPTLstop("read_obs_regular_ph_fill")
 
     write(time_str,"(i3.3)")ntimes+1 !read gassian perturb
     if (randn_filepath == 'random') then
       ! 用确定性随机数：极地行只含本进程经度范围内的点，yo_tmp_3d 按 col=1,2,... 打包
+      call GPTLstart("read_obs_regular_disyo_random")
       do n = 1, obsinfo%obs_nvar
         do k = 1, obsinfo%obs_nz
           indx = 0
@@ -1188,7 +1211,9 @@ contains
           end do
         end do
       end do
+      call GPTLstop("read_obs_regular_disyo_random")
     else
+      call GPTLstart("read_obs_regular_disyo_file")
       open(1, file=trim(randn_filepath) // '/3d_'//trim(time_str) //'.txt')
       read(1, 130)(((randn_3d(var,k,i),var=1,obsinfo%obs_nvar),k=1,obsinfo%obs_nz),i=1,obsinfo%obs_num)
       close(1)
@@ -1214,10 +1239,12 @@ contains
           end do
         end do
       end do
+      call GPTLstop("read_obs_regular_disyo_file")
     endif
 
 130     format(20f16.8)
     deallocate(randn_1d, randn_3d)
+    call GPTLstop("read_obs_regular_total")
 !print *, "lat, lon, rinv, ph, yo ", obsinfo%lat, obsinfo%lon, obsinfo%obs_rinv, obsinfo%ph, obsinfo%dis_yo
   end subroutine read_obs_regular
 

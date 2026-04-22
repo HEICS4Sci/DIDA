@@ -41,6 +41,7 @@ module nn_coupler
   use flogger
   use mpi
   use fengwu_fortran
+  use fuxi_fortran
   use dida_timing_mod
   implicit none
 
@@ -57,8 +58,12 @@ module nn_coupler
   integer :: n_var
   ! 2d + 3d*lev
   integer :: dnn_max
-  ! cfengwu 时用模型 in/out 通道数分配 buffer（out 可为 138，与 Python opt[:,:69] 一致只发前 dnn_max）；否则与 dnn_max 一致
-  integer :: nn_fengwu_in_ch, nn_fengwu_out_ch
+  ! C 推理时用模型 in/out 通道数分配 buffer（发送给 DA 时只取前 dnn_max 通道）
+  integer :: nn_model_in_ch, nn_model_out_ch
+  integer, parameter :: NN_MODEL_NONE = 0
+  integer, parameter :: NN_MODEL_FENGWU = 1
+  integer, parameter :: NN_MODEL_FUXI = 2
+  integer :: nn_model_kind = NN_MODEL_NONE
 
   integer :: nn_ierr
 
@@ -74,12 +79,16 @@ module nn_coupler
   ayb_type, allocatable, dimension(:), target    :: recvdata
   ayb_type, dimension(:), pointer               :: recvdata_ptr   ! MCT AttrVect 要求 pointer
   ayb_type, pointer                             :: recvdata_4dview(:,:,:,:)
-  yb_type, allocatable, dimension(:,:,:,:), target :: data_in, data_out
+  yb_type, pointer, dimension(:,:,:,:)          :: data_in => null(), data_out => null()
   real(4), allocatable, dimension(:,:,:), target  :: data_in_slice_fp32, data_out_slice_fp32
   yb_type, allocatable, dimension(:,:,:,:)        :: gt_io_recv_data, gt_recv_data_2stage, gt_send_data_reverse
 
   ! GTC 专用缓冲区（替代 GT 的 gt_io_recv_data + gt_recv_data_2stage + gt_send_data_reverse）
-  yb_type, allocatable, dimension(:,:,:,:) :: c_send_buf
+  yb_type, allocatable, dimension(:,:,:,:), target :: c_send_buf
+  logical :: data_io_uses_c_send_buf = .false.
+
+  ! GTC-DBG 临时缓冲区
+  yb_type, allocatable, dimension(:,:,:,:) :: gtc_dbg_nn_recv_buf
 
 contains
 
@@ -90,6 +99,7 @@ contains
     integer*8, allocatable, dimension(:) :: start_t
     integer*8 :: nn_gsize
     character(256) :: nml_path
+    character(16) :: fuxi_prec
     integer :: ierr
 
     call GPTLstart("nn_comm_init")
@@ -129,7 +139,7 @@ contains
     call log_notice("member_range=["//to_str(mem_st)//","//to_str(mem_ed)//"]")
     call log_notice("lon_range=["//to_str(lon_st)//","//to_str(lon_ed)//"], lat_range=["//to_str(lat_st)//","//to_str(lat_ed)//"]")
 
-    if ((.not. decouple_enabled) .and. trim(comm_middleware) == 'mct') then
+    if ((.not. decouple_enabled) .and. (trim(comm_middleware) == 'mct' .or. trim(comm_middleware) == 'gtc-dbg')) then
       call log_notice("comm_middleware: NN coupler using MCT")
       call MCTWorld_init(ncomps, MPI_COMM_WORLD, MPI_NN_GROUP, NN_Id)
       allocate (start_t(1))
@@ -137,6 +147,7 @@ contains
       start_t(1) = 1
       start_t(1) = start_t(1)*(mem_st - 1)*num_lat*num_lon*dnn_max + 1
       length_t(1) = local_nmem*num_lon*num_lat*dnn_max
+      ! [TODO] 9km OVERFLOW!!!!
       nn_gsize = dnn_max*num_lat*num_lon*svr_ensemble
       call GlobalSegMap_init(NN_Map, start_t, length_t, 0, MPI_NN_GROUP, NN_Id, gsize=nn_gsize)
       nn_lsize = GlobalSegMap_lsize(NN_Map, MPI_NN_GROUP)
@@ -147,7 +158,8 @@ contains
       recvdata_4dview(1:dnn_max, 1:local_nlon, 1:local_nlat, 1:local_nmem) => recvdata
       deallocate (start_t)
       deallocate (length_t)
-    else if ((.not. decouple_enabled) .and. trim(comm_middleware) == 'gt') then
+    end if
+    if ((.not. decouple_enabled) .and. trim(comm_middleware) == 'gt') then
       call log_notice("comm_middleware: NN coupler using grid_transfer (GT)")
       nn_lsize = local_nlon*local_nlat*dnn_max*local_nmem
       call gt_grid%init(MPI_COMM_WORLD, NN_Color, DA_Color, &
@@ -164,74 +176,90 @@ contains
       allocate(gt_io_recv_data(local_nlon, local_nlat, dnn_max, local_nmem))
       allocate(gt_recv_data_2stage(local_nlon, local_nlat, dnn_max, local_nmem))
       allocate(gt_send_data_reverse(local_nlon, local_nlat, dnn_max, local_nmem))
-    else if ((.not. decouple_enabled) .and. trim(comm_middleware) == 'gtc') then
+    end if
+    if ((.not. decouple_enabled) .and. (trim(comm_middleware) == 'gtc' .or. trim(comm_middleware) == 'gtc-dbg')) then
       call log_notice("comm_middleware: NN coupler using GTC (C++)")
-      c_grid_io_ptr = gtc_grid_create(MPI_COMM_WORLD, NN_Color, DA_Color, lon_st, lon_ed, lat_st, lat_ed, 1, dnn_max, mem_st, mem_ed)
-      c_grid_ptr = gtc_grid_create(MPI_COMM_WORLD, NN_Color, DA_Color, lon_st, lon_ed, lat_st, lat_ed, 1, dnn_max, mem_st, mem_ed)
+      c_grid_io_ptr = gtc_grid_create(MPI_COMM_WORLD, NN_Color, lon_st, lon_ed, lat_st, lat_ed, 1, dnn_max, mem_st, mem_ed)
+      c_grid_ptr = gtc_grid_create(MPI_COMM_WORLD, NN_Color, lon_st, lon_ed, lat_st, lat_ed, 1, dnn_max, mem_st, mem_ed)
       c_da2nn_io_ptr = gtc_trans_create(c_grid_io_ptr, "mstage", DA_Color, NN_Color)
       c_da2nn_ptr = gtc_trans_create(c_grid_ptr, "mstage", DA_Color, NN_Color)
       c_nn2da_ptr = gtc_trans_create(c_grid_ptr, "mstage", NN_Color, DA_Color)
       call gtc_trans_mstage_set_style(c_da2nn_io_ptr, 97)
       call gtc_trans_mstage_set_style(c_da2nn_ptr, 98)
       call gtc_trans_mstage_set_style(c_nn2da_ptr, 99)
-      call gtc_trans_setup(c_da2nn_ptr)
+
       call gtc_trans_setup(c_nn2da_ptr)
+      ! call gtc_trans_setup_revert(c_nn2da_ptr, c_da2nn_ptr)
+      ! call gtc_trans_setup(c_da2nn_ptr)
+      call gtc_trans_setup_revert(c_da2nn_ptr, c_nn2da_ptr)
+
       call gtc_trans_setup(c_da2nn_io_ptr)
       allocate(c_send_buf(local_nlon, local_nlat, dnn_max, local_nmem))
       call log_notice("GTC: NN grid and transfers initialized")
+    end if
+    if (trim(comm_middleware) == 'gtc-dbg') then
+      allocate(gtc_dbg_nn_recv_buf(local_nlon, local_nlat, dnn_max, local_nmem))
     end if
     call end_log_and_timing(TID_NN_COMM_INIT)
     call GPTLstop("nn_comm_init")
 
     call GPTLstart("nn_model_init")
     call begin_log_and_timing(TID_NN_MODEL_INIT)
-    ! cfengwu 时先 init 并取模型通道数，再按模型 in/out 分配 buffer（out 可为 138）；否则用 dnn_max
-    if (cfengwu_enabled) then
-      block
-        integer :: ncopy_eff, iseg, iv, fw_base, fw_rem, fw_thr
-        character(512) :: fw_cfg, fw_ckpt, fw_mean, fw_std
+    ! cinference_enabled 时按 ai_model_name 初始化 C 推理模型；否则用 dnn_max 直通
+    if (cinference_enabled) then
+      select case (to_lower_str(trim(ai_model_name)))
+      case ("fengwu")
+        block
+          integer :: ncopy_eff, iseg, iv, fw_base, fw_rem, fw_thr, l
+          character(512) :: fw_dir, fw_cfg, fw_ckpt, fw_mean, fw_std
 
-        ncopy_eff = fengwu_duplication
-        if (ncopy_eff < 1) ncopy_eff = 1
+          ncopy_eff = cfengwu_data_duplication
+          if (ncopy_eff < 1) ncopy_eff = 1
+          if (nn_comm_sz > 0 .and. ncopy_eff > nn_comm_sz) ncopy_eff = nn_comm_sz
 
-        if (ncopy_eff > 1) then
-          fw_base = nn_comm_sz / ncopy_eff
-          fw_rem = mod(nn_comm_sz, ncopy_eff)
-          fw_thr = fw_rem * (fw_base + 1)
-          if (nn_comm_rk < fw_thr) then
-            iseg = nn_comm_rk / (fw_base + 1) + 1
+          if (ncopy_eff > 1) then
+            fw_base = nn_comm_sz / ncopy_eff
+            fw_rem = mod(nn_comm_sz, ncopy_eff)
+            fw_thr = fw_rem * (fw_base + 1)
+            if (nn_comm_rk < fw_thr) then
+              iseg = nn_comm_rk / (fw_base + 1)
+            else
+              iseg = fw_rem + (nn_comm_rk - fw_thr) / fw_base
+            end if
+            call log_notice("cfengwu_data_duplication="//to_str(ncopy_eff)//" nn_comm_rk="//to_str(nn_comm_rk)// &
+              " -> segment "//to_str(iseg))
+            call log_notice_root("cfengwu_data_duplication="//to_str(ncopy_eff)//" nn_comm_sz="//to_str(nn_comm_sz)// &
+              ": listing all Fengwu data dirs (segments 0.."//to_str(ncopy_eff - 1)//")")
+            do iv = 0, ncopy_eff - 1
+              call log_notice_root("fengwu["//to_str(iv)//"] data_dir: "//trim(cfengwu_data_path)//'/'//to_str(iv))
+            end do
           else
-            iseg = fw_rem + (nn_comm_rk - fw_thr) / fw_base + 1
+            iseg = 0
           end if
-          fw_cfg = trim(fengwu_config_file)//'.'//to_str(iseg)
-          fw_ckpt = trim(fengwu_checkpoint_path)//'.'//to_str(iseg)
-          fw_mean = trim(fengwu_mean_file)//'.'//to_str(iseg)
-          fw_std = trim(fengwu_std_file)//'.'//to_str(iseg)
-          call log_notice("fengwu_duplication="//to_str(ncopy_eff)//" nn_comm_rk="//to_str(nn_comm_rk)// &
-            " -> segment "//to_str(iseg))
-          call log_notice_root("fengwu_duplication="//to_str(ncopy_eff)//" nn_comm_sz="//to_str(nn_comm_sz)// &
-            ": listing all suffixed FengWu paths (segments 1.."//to_str(ncopy_eff)//")")
-          do iv = 1, ncopy_eff
-            call log_notice_root("fengwu["//to_str(iv)//"] config_file: "//trim(fengwu_config_file)//'.'//to_str(iv))
-            call log_notice_root("fengwu["//to_str(iv)//"] checkpoint: "//trim(fengwu_checkpoint_path)//'.'//to_str(iv))
-            call log_notice_root("fengwu["//to_str(iv)//"] mean_file: "//trim(fengwu_mean_file)//'.'//to_str(iv))
-            call log_notice_root("fengwu["//to_str(iv)//"] std_file: "//trim(fengwu_std_file)//'.'//to_str(iv))
-          end do
-        else
-          fw_cfg = fengwu_config_file
-          fw_ckpt = fengwu_checkpoint_path
-          fw_mean = fengwu_mean_file
-          fw_std = fengwu_std_file
-        end if
 
-        call log_notice_root("BEGIN: fengwu_init")
-        nn_ierr = fengwu_init_opt(trim(fw_cfg), trim(fw_ckpt), trim(fw_mean), trim(fw_std))
-      end block
-      if (nn_ierr /= fengwu_ok) then
-        call log_error_root("fengwu_init failed with code "//to_str(nn_ierr))
-        nn_fengwu_in_ch = dnn_max
-        nn_fengwu_out_ch = dnn_max
-      else
+          fw_dir = trim(cfengwu_data_path)
+          if (len_trim(fw_dir) == 0) then
+            call log_error_root("cfengwu_data_path is empty")
+            call MPI_Abort(MPI_COMM_WORLD, 1, nn_ierr)
+          end if
+          l = len_trim(fw_dir)
+          do while (l > 1 .and. fw_dir(l:l) == '/')
+            l = l - 1
+          end do
+          fw_dir = fw_dir(:l)
+          if (ncopy_eff > 1) fw_dir = trim(fw_dir)//'/'//to_str(iseg)
+          fw_cfg = trim(fw_dir)//'/model.yaml'
+          fw_ckpt = trim(fw_dir)//'/weights.bin'
+          fw_mean = trim(fw_dir)//'/mean.npy'
+          fw_std = trim(fw_dir)//'/std.npy'
+
+          call log_notice_root("BEGIN: fengwu_init")
+          nn_ierr = fengwu_init_opt(trim(fw_cfg), trim(fw_ckpt), trim(fw_mean), trim(fw_std))
+        end block
+        if (nn_ierr /= fengwu_ok) then
+          call log_error_root("fengwu_init failed with code "//to_str(nn_ierr))
+          call MPI_Abort(MPI_COMM_WORLD, 1, nn_ierr)
+        end if
         call log_notice_root("fengwu_init OK")
         block
           integer(c_int) :: fw_in_ch, fw_out_ch, fw_height, fw_width
@@ -240,32 +268,136 @@ contains
             call log_error_root("fengwu_get_model_info failed")
             call MPI_Abort(MPI_COMM_WORLD, 1, nn_ierr)
           end if
-          nn_fengwu_in_ch = int(fw_in_ch)
-          nn_fengwu_out_ch = int(fw_out_ch)
-          if (nn_fengwu_in_ch /= dnn_max) then
-            call log_error_root("nn_fengwu_in_ch must equal dnn_max (DA state channels), got nn_fengwu_in_ch="// &
-              to_str(nn_fengwu_in_ch)//" dnn_max="//to_str(dnn_max)//". Check namelist dnn_var_lev sum.")
+          nn_model_in_ch = int(fw_in_ch)
+          nn_model_out_ch = int(fw_out_ch)
+          if (nn_model_in_ch /= dnn_max) then
+            call log_error_root("fengwu in_ch must equal dnn_max, got in_ch="//to_str(nn_model_in_ch)// &
+              " dnn_max="//to_str(dnn_max))
             call MPI_Abort(MPI_COMM_WORLD, 1, nn_ierr)
           end if
           if (int(fw_height) /= local_nlat .or. int(fw_width) /= local_nlon) then
             call log_error_root("fengwu model spatial mismatch: model (h,w)=("// &
               to_str(int(fw_height))//","//to_str(int(fw_width))//") vs coupler (lat,lon)=("// &
-              to_str(local_nlat)//","//to_str(local_nlon)//"). Ensure num_lon/num_lat match model.")
+              to_str(local_nlat)//","//to_str(local_nlon)//")")
             call MPI_Abort(MPI_COMM_WORLD, 1, nn_ierr)
           end if
-          call log_notice_root("fengwu model channels: in="//to_str(nn_fengwu_in_ch)//" out="//to_str(nn_fengwu_out_ch))
         end block
-      end if
+        nn_model_kind = NN_MODEL_FENGWU
+        call log_notice_root("nn model selected: Fengwu, in="//to_str(nn_model_in_ch)//" out="//to_str(nn_model_out_ch))
+
+      case ("fuxi")
+        block
+          integer :: ncopy_eff, iseg, fx_base, fx_rem, fx_thr, l
+          character(512) :: fx_root
+
+          ncopy_eff = cfuxi_data_duplication
+          if (ncopy_eff < 1) ncopy_eff = 1
+          if (nn_comm_sz > 0 .and. ncopy_eff > nn_comm_sz) ncopy_eff = nn_comm_sz
+
+          if (ncopy_eff > 1) then
+            fx_base = nn_comm_sz / ncopy_eff
+            fx_rem = mod(nn_comm_sz, ncopy_eff)
+            fx_thr = fx_rem * (fx_base + 1)
+            if (nn_comm_rk < fx_thr) then
+              iseg = nn_comm_rk / (fx_base + 1)
+            else
+              iseg = fx_rem + (nn_comm_rk - fx_thr) / fx_base
+            end if
+            call log_notice("cfuxi_data_duplication="//to_str(ncopy_eff)//" nn_comm_rk="//to_str(nn_comm_rk)// &
+              " -> segment "//to_str(iseg))
+          else
+            iseg = 0
+          end if
+
+          fx_root = trim(cfuxi_data_path)
+          if (len_trim(fx_root) == 0) then
+            call log_error_root("cfuxi_data_path is empty")
+            call MPI_Abort(MPI_COMM_WORLD, 1, nn_ierr)
+          end if
+          l = len_trim(fx_root)
+          do while (l > 1 .and. fx_root(l:l) == '/')
+            l = l - 1
+          end do
+          if (l <= 0) then
+            call log_error_root("cfuxi_data_path is invalid: "//trim(cfuxi_data_path))
+            call MPI_Abort(MPI_COMM_WORLD, 1, nn_ierr)
+          end if
+          fx_root = fx_root(:l)
+          if (ncopy_eff > 1) fx_root = trim(fx_root)//'/'//to_str(iseg)
+
+          fuxi_prec = 'fp32'
+          call get_environment_variable("DIDA_FUXI_PREC", fuxi_prec, status=ierr)
+          if (ierr == 0) then
+            fuxi_prec = adjustl(trim(fuxi_prec))
+            select case (trim(fuxi_prec))
+            case ("fp32", "FP32", "bf16", "BF16")
+            case default
+              call log_error_root("DIDA_FUXI_PREC must be fp32 or bf16, got "//trim(fuxi_prec))
+              call MPI_Abort(MPI_COMM_WORLD, 1, nn_ierr)
+            end select
+          else
+            fuxi_prec = 'fp32'
+          end if
+
+          call log_notice_root("BEGIN: fuxi_init, root="//trim(fx_root)//", prec="//trim(fuxi_prec))
+          nn_ierr = fuxi_init_opt(trim(fx_root), trim(fuxi_prec))
+        end block
+        if (nn_ierr /= fuxi_ok) then
+          call log_error_root("fuxi_init failed with code "//to_str(nn_ierr)// &
+            ", data_path="//trim(cfuxi_data_path))
+          call MPI_Abort(MPI_COMM_WORLD, 1, nn_ierr)
+        end if
+        block
+          integer(c_int) :: fx_in_ch, fx_out_ch, fx_height, fx_width
+          nn_ierr = fuxi_get_model_info_c(fx_in_ch, fx_out_ch, fx_height, fx_width)
+          if (nn_ierr /= fuxi_ok) then
+            call log_error_root("fuxi_get_model_info failed")
+            call MPI_Abort(MPI_COMM_WORLD, 1, nn_ierr)
+          end if
+          nn_model_in_ch = int(fx_in_ch)
+          nn_model_out_ch = int(fx_out_ch)
+          if (nn_model_in_ch /= dnn_max) then
+            call log_error_root("fuxi in_ch must equal dnn_max, got in_ch="//to_str(nn_model_in_ch)// &
+              " dnn_max="//to_str(dnn_max))
+            call MPI_Abort(MPI_COMM_WORLD, 1, nn_ierr)
+          end if
+          if (int(fx_height) /= local_nlat .or. int(fx_width) /= local_nlon) then
+            call log_error_root("fuxi model spatial mismatch: model (h,w)=("// &
+              to_str(int(fx_height))//","//to_str(int(fx_width))//") vs coupler (lat,lon)=("// &
+              to_str(local_nlat)//","//to_str(local_nlon)//")")
+            call MPI_Abort(MPI_COMM_WORLD, 1, nn_ierr)
+          end if
+        end block
+        nn_model_kind = NN_MODEL_FUXI
+        call log_notice_root("nn model selected: Fuxi, in="//to_str(nn_model_in_ch)//" out="//to_str(nn_model_out_ch))
+
+      case default
+        call log_error_root("Unsupported ai_model_name="//trim(ai_model_name)//", expected Fuxi or Fengwu")
+        call MPI_Abort(MPI_COMM_WORLD, 1, nn_ierr)
+      end select
     else
-      nn_fengwu_in_ch = dnn_max
-      nn_fengwu_out_ch = dnn_max
+      nn_model_kind = NN_MODEL_NONE
+      nn_model_in_ch = dnn_max
+      nn_model_out_ch = dnn_max
     end if
 
-    allocate(data_in(local_nlon, local_nlat, nn_fengwu_in_ch, local_nmem))
-    allocate(data_out(local_nlon, local_nlat, nn_fengwu_out_ch, local_nmem))
+    data_io_uses_c_send_buf = .false.
+    if (nn_model_kind == NN_MODEL_FUXI .and. (trim(comm_middleware) == 'gtc' .or. trim(comm_middleware) == 'gtc-dbg')) then
+      if (nn_model_out_ch /= dnn_max) then
+        call log_error_root("fuxi out_ch must equal dnn_max for gtc buffer reuse, got out_ch="//to_str(nn_model_out_ch)// &
+          " dnn_max="//to_str(dnn_max))
+        call MPI_Abort(MPI_COMM_WORLD, 1, nn_ierr)
+      end if
+      data_in => c_send_buf
+      data_out => c_send_buf
+      data_io_uses_c_send_buf = .true.
+    else
+      allocate(data_in(local_nlon, local_nlat, nn_model_in_ch, local_nmem))
+      allocate(data_out(local_nlon, local_nlat, nn_model_out_ch, local_nmem))
+    end if
     if (yb_size == 8) then
-      allocate(data_in_slice_fp32(local_nlon, local_nlat, nn_fengwu_in_ch))
-      allocate(data_out_slice_fp32(local_nlon, local_nlat, nn_fengwu_out_ch))
+      allocate(data_in_slice_fp32(local_nlon, local_nlat, nn_model_in_ch))
+      allocate(data_out_slice_fp32(local_nlon, local_nlat, nn_model_out_ch))
     end if
     call end_log_and_timing(TID_NN_MODEL_INIT)
     call GPTLstop("nn_model_init")
@@ -322,9 +454,11 @@ contains
                 idx = (iz - 1)*num_lat*num_lon + (iy - 1)*num_lon + ix
                 if (trim(comm_middleware) == 'gt') then
                   gt_io_recv_data(ix, iy, iz, 1) = real(perlin_out_1d(idx), kind=kind(gt_io_recv_data))
-                else if (trim(comm_middleware) == 'gtc') then
+                end if
+                if (trim(comm_middleware) == 'gtc' .or. trim(comm_middleware) == 'gtc-dbg') then
                   c_send_buf(ix, iy, iz, 1) = real(perlin_out_1d(idx), kind=kind(c_send_buf))
-                else if (trim(comm_middleware) == 'mct') then
+                end if
+                if (trim(comm_middleware) == 'mct' .or. trim(comm_middleware) == 'gtc-dbg') then
                   recvdata_4dview(iz, ix, iy, 1) = real(perlin_out_1d(idx), kind=kind(recvdata_4dview))
                 end if
               end do
@@ -358,7 +492,8 @@ contains
                   end do
                 end do
               end do
-            else if (trim(comm_middleware) == 'gtc') then
+            end if
+            if (trim(comm_middleware) == 'gtc' .or. trim(comm_middleware) == 'gtc-dbg') then
               do iz = 1, dnn_max
                 do iy = 1, local_nlat
                   do ix = 1, local_nlon
@@ -366,7 +501,8 @@ contains
                   end do
                 end do
               end do
-            else if (trim(comm_middleware) == 'mct') then
+            end if
+            if (trim(comm_middleware) == 'mct' .or. trim(comm_middleware) == 'gtc-dbg') then
               do iz = 1, dnn_max
                 do iy = 1, local_nlat
                   do ix = 1, local_nlon
@@ -392,7 +528,18 @@ contains
           c_send_buf = 0.0
           call gtc_trans_run(c_da2nn_io_ptr, c_send_buf, "x:y:z:w")
           call nn_send_to_letkf(9002, .true.)
+        else if (trim(comm_middleware) == 'gtc-dbg') then
+          c_send_buf = 0.0
+          call gtc_trans_run(c_da2nn_io_ptr, c_send_buf, "x:y:z:w")
+          call gtc_trans_run(c_nn2da_ptr, c_send_buf, "x:y:z:w")
         end if
+      end if
+      if (trim(comm_middleware) == 'gtc' .or. trim(comm_middleware) == 'gtc-dbg') then
+        call gtc_trans_destroy(c_da2nn_io_ptr)
+        c_da2nn_io_ptr = c_null_ptr
+        call gtc_grid_destroy(c_grid_io_ptr)
+        c_grid_io_ptr = c_null_ptr
+        call log_notice("GTC: released c_da2nn_io_ptr and c_grid_io_ptr after init")
       end if
     end subroutine nn_init_members
 
@@ -423,8 +570,17 @@ contains
     delta_time = end_time - da_start_time
     da_time = ceiling((delta_time%days*86400 + delta_time%hours*3600 + delta_time%minutes*60 + delta_time%seconds)/da_in_seconds)
 
+    if (restart_ts > 0) then
+      call log_notice_root("NN checkpoint restart: skipping ts 1.."//to_str(restart_ts - 1) &
+         //", resuming from ts="//to_str(restart_ts))
+    end if
+
     ! 进入同化循环：等待 LETKF 消息 (MCT_Recv / gt 6001+ts)，推理后发回 (MCT_Send / gt 8001+ts)
     do ts = 1, da_time
+      ! ts < restart_ts: DA also cycles, skip to avoid communication deadlock
+      ! 但第一步 (ts==1) 必须完整执行一次，需与 LETKF 侧保持一致，否则会通信不匹配
+      if (ts < restart_ts .and. ts /= 1) cycle
+
 
       if ((.not. decouple_enabled) .and. DIDA_gbar_enabled) then
         call GPTLstart("nn_gbar_before_recv_from_letkf")
@@ -433,6 +589,8 @@ contains
         call end_log_and_timing(TID_GBAR_BEFORE_RECV, to_str(ts))
         call GPTLstop("nn_gbar_before_recv_from_letkf")
       end if
+
+      if (GPTLpr_enabled .and. nn_comm_rk < 1024) call GPTLpr(nn_global_rk)
 
       if (.not. decouple_enabled) then
         call GPTLstart("nn_recv_from_letkf")
@@ -443,12 +601,14 @@ contains
         call GPTLstop("nn_recv_from_letkf")
       end if
 
-      call GPTLstart("nn_predict")
-      call begin_log_and_timing(TID_NN_PREDICT, to_str(ts))
-      call nn_predict()
-      call MPI_Barrier(MPI_NN_GROUP, ierr)
-      call end_log_and_timing(TID_NN_PREDICT, to_str(ts))
-      call GPTLstop("nn_predict")
+      if (ts /= da_time) then
+        call GPTLstart("nn_predict")
+        call begin_log_and_timing(TID_NN_PREDICT, to_str(ts))
+        call nn_predict()
+        call MPI_Barrier(MPI_NN_GROUP, ierr)
+        call end_log_and_timing(TID_NN_PREDICT, to_str(ts))
+        call GPTLstop("nn_predict")
+      end if
 
       if ((.not. decouple_enabled) .and. DIDA_gbar_enabled) then
         call GPTLstart("nn_gbar_before_send_to_letkf")
@@ -458,7 +618,7 @@ contains
         call GPTLstop("nn_gbar_before_send_to_letkf")
       end if
 
-      if (.not. decouple_enabled) then
+      if (ts /= da_time .and. .not. decouple_enabled) then
         call GPTLstart("nn_send_to_letkf")
         call begin_log_and_timing(TID_NN_SEND_TO_LETKF, to_str(ts))
         call nn_send_to_letkf(8001 + ts, .false.)
@@ -467,7 +627,7 @@ contains
       end if
 
       call dida_timing_print_summary()
-      if (GPTLpr_enabled .and. nn_comm_rk < 512) call GPTLpr(nn_global_rk)
+      if (GPTLpr_enabled .and. nn_comm_rk < 1024) call GPTLpr(nn_global_rk)
       ! if (GPTLpr_summary_enabled) call GPTLpr_summary_file(MPI_NN_GROUP, "nn_cycle"//to_str(ts)//".summary")
     end do
   end subroutine nn_run
@@ -475,47 +635,45 @@ contains
   subroutine nn_predict()
     integer :: im
 
-    if (cfengwu_enabled) then
-      do im = 1, local_nmem
+    if (cinference_enabled) then
+      select case (nn_model_kind)
+      case (NN_MODEL_FENGWU)
+        do im = 1, local_nmem
           if (yb_size == 4) then
-            ! 与 Python 一致：送入模型前对输入做 (x - mean) / std 归一化
             nn_ierr = fengwu_apply_input_normalization(c_loc(data_in(1, 1, 1, im)), &
-                int(nn_fengwu_in_ch, c_int), int(local_nlat, c_int), int(local_nlon, c_int))
+                int(nn_model_in_ch, c_int), int(local_nlat, c_int), int(local_nlon, c_int))
             if (nn_ierr /= fengwu_ok) then
               call log_error_root("fengwu_apply_input_normalization failed member "//to_str(im)//" code "//to_str(nn_ierr))
               call MPI_Abort(MPI_COMM_WORLD, 1, nn_ierr)
             end if
             nn_ierr = fengwu_run(c_loc(data_in(1, 1, 1, im)), c_loc(data_out(1, 1, 1, im)), &
-                                1_c_int, int(nn_fengwu_in_ch, c_int), int(local_nlat, c_int), int(local_nlon, c_int))
+                                 1_c_int, int(nn_model_in_ch, c_int), int(local_nlat, c_int), int(local_nlon, c_int))
             if (nn_ierr /= fengwu_ok) then
               call log_error_root("fengwu_run failed member "//to_str(im)//" code "//to_str(nn_ierr))
               call MPI_Abort(MPI_COMM_WORLD, 1, nn_ierr)
             end if
-            ! 与 Python 一致：推理后对输出做 output*std+mean 反归一化（buffer 为 nn_fengwu_out_ch 通道）
             nn_ierr = fengwu_apply_output_denormalization(c_loc(data_out(1, 1, 1, im)), &
-                int(nn_fengwu_out_ch, c_int), int(local_nlat, c_int), int(local_nlon, c_int))
+                int(nn_model_out_ch, c_int), int(local_nlat, c_int), int(local_nlon, c_int))
             if (nn_ierr /= fengwu_ok) then
               call log_error_root("fengwu_apply_output_denormalization failed member "//to_str(im)//" code "//to_str(nn_ierr))
               call MPI_Abort(MPI_COMM_WORLD, 1, nn_ierr)
             end if
           else if (yb_size == 8) then
             data_in_slice_fp32 = real(data_in(:, :, :, im), kind=4)
-            ! 与 Python 一致：送入模型前对输入做归一化
             nn_ierr = fengwu_apply_input_normalization(c_loc(data_in_slice_fp32), &
-                int(nn_fengwu_in_ch, c_int), int(local_nlat, c_int), int(local_nlon, c_int))
+                int(nn_model_in_ch, c_int), int(local_nlat, c_int), int(local_nlon, c_int))
             if (nn_ierr /= fengwu_ok) then
               call log_error_root("fengwu_apply_input_normalization failed member "//to_str(im)//" code "//to_str(nn_ierr))
               call MPI_Abort(MPI_COMM_WORLD, 1, nn_ierr)
             end if
             nn_ierr = fengwu_run(c_loc(data_in_slice_fp32), c_loc(data_out_slice_fp32), &
-                                1_c_int, int(nn_fengwu_in_ch, c_int), int(local_nlat, c_int), int(local_nlon, c_int))
+                                 1_c_int, int(nn_model_in_ch, c_int), int(local_nlat, c_int), int(local_nlon, c_int))
             if (nn_ierr /= fengwu_ok) then
               call log_error_root("fengwu_run failed member "//to_str(im)//" code "//to_str(nn_ierr))
               call MPI_Abort(MPI_COMM_WORLD, 1, nn_ierr)
             end if
-            ! 与 Python 一致：推理后对输出做反归一化（buffer 为 nn_fengwu_out_ch 通道）
             nn_ierr = fengwu_apply_output_denormalization(c_loc(data_out_slice_fp32), &
-                int(nn_fengwu_out_ch, c_int), int(local_nlat, c_int), int(local_nlon, c_int))
+                int(nn_model_out_ch, c_int), int(local_nlat, c_int), int(local_nlon, c_int))
             if (nn_ierr /= fengwu_ok) then
               call log_error_root("fengwu_apply_output_denormalization failed member "//to_str(im)//" code "//to_str(nn_ierr))
               call MPI_Abort(MPI_COMM_WORLD, 1, nn_ierr)
@@ -526,27 +684,66 @@ contains
             call MPI_Abort(MPI_COMM_WORLD, 1, nn_ierr)
           end if
         end do
-      else
-        data_out = data_in
-      end if
+
+      case (NN_MODEL_FUXI)
+        do im = 1, local_nmem
+          if (yb_size == 4) then
+            nn_ierr = fuxi_run_opt("20240912T00", 0, c_loc(data_in(1, 1, 1, im)), c_loc(data_out(1, 1, 1, im)))
+            if (nn_ierr /= fuxi_ok) then
+              call log_error_root("fuxi_run failed member "//to_str(im)//" code "//to_str(nn_ierr))
+              call MPI_Abort(MPI_COMM_WORLD, 1, nn_ierr)
+            end if
+          else if (yb_size == 8) then
+            data_in_slice_fp32 = real(data_in(:, :, :, im), kind=4)
+            nn_ierr = fuxi_run_opt("20240912T00", 0, c_loc(data_in_slice_fp32), c_loc(data_out_slice_fp32))
+            if (nn_ierr /= fuxi_ok) then
+              call log_error_root("fuxi_run failed member "//to_str(im)//" code "//to_str(nn_ierr))
+              call MPI_Abort(MPI_COMM_WORLD, 1, nn_ierr)
+            end if
+            data_out(:, :, :, im) = real(data_out_slice_fp32, kind=8)
+          else
+            call log_error_root("unsupported yb_size="//to_str(yb_size)//", expect 4 or 8")
+            call MPI_Abort(MPI_COMM_WORLD, 1, nn_ierr)
+          end if
+        end do
+
+      case default
+        call log_error_root("cinference_enabled=true but model is not initialized")
+        call MPI_Abort(MPI_COMM_WORLD, 1, nn_ierr)
+      end select
+    else
+      data_out = data_in
+    end if
     end subroutine nn_predict
 
   subroutine nn_recv_from_letkf(gt_tag, MPI_NN_GROUP)
     integer, intent(in) :: gt_tag
     integer, intent(in) :: MPI_NN_GROUP
-    if (trim(comm_middleware) == 'mct') then
+    ! --- GTC recv (gtc or gtc-dbg) ---
+    if (trim(comm_middleware) == 'gtc' .or. trim(comm_middleware) == 'gtc-dbg') then
+      data_in = 0.0
+      call gtc_trans_run(c_da2nn_ptr, data_in, "x:y:z:w")
+      if (trim(comm_middleware) == 'gtc-dbg') gtc_dbg_nn_recv_buf = data_in
+    end if
+    ! --- MCT recv (mct or gtc-dbg) ---
+    if (trim(comm_middleware) == 'mct' .or. trim(comm_middleware) == 'gtc-dbg') then
       call MCT_Recv(NN_AV, R_NN2DA)
       call AttrVect_exportRAttr(NN_AV, "val", recvdata_ptr)
       data_in = reshape(recvdata_4dview(1:dnn_max, 1:local_nlon, 1:local_nlat, 1:local_nmem), &
                         shape=[local_nlon, local_nlat, dnn_max, local_nmem], &
                         order=[3, 1, 2, 4])
-    else if (trim(comm_middleware) == 'gt') then
+    end if
+    ! --- GT recv (gt only) ---
+    if (trim(comm_middleware) == 'gt') then
       gt_recv_data_2stage = 0.0
       call gt_da2nn_2stage%execute(MPI_COMM_WORLD, gt_recv_data_2stage, gt_tag)
       data_in = gt_recv_data_2stage
-    else if (trim(comm_middleware) == 'gtc') then
-      data_in = 0.0
-      call gtc_trans_run(c_da2nn_ptr, data_in, "x:y:z:w")
+    end if
+    ! --- GTC-DBG comparison ---
+    if (trim(comm_middleware) == 'gtc-dbg') then
+      call compare_gtc_vs_mct_4d(gtc_dbg_nn_recv_buf, data_in, &
+        local_nlon, local_nlat, dnn_max, local_nmem, &
+        "nn_recv tag="//to_str(gt_tag))
     end if
   end subroutine nn_recv_from_letkf
 
@@ -556,7 +753,19 @@ contains
       logical :: send_init
       send_init = .false.
       if (present(from_init)) send_init = from_init
-      if (trim(comm_middleware) == 'mct') then
+      ! --- GTC send (gtc or gtc-dbg) ---
+      if (trim(comm_middleware) == 'gtc' .or. trim(comm_middleware) == 'gtc-dbg') then
+        if (send_init) then
+          call gtc_trans_run(c_nn2da_ptr, c_send_buf, "x:y:z:w")
+        else
+          if (nn_model_kind /= NN_MODEL_FUXI) then
+            c_send_buf(:,:,:,:) = data_out(:,:,1:dnn_max,:)
+          end if
+          call gtc_trans_run(c_nn2da_ptr, c_send_buf, "x:y:z:w")
+        end if
+      end if
+      ! --- MCT send (mct or gtc-dbg) ---
+      if (trim(comm_middleware) == 'mct' .or. trim(comm_middleware) == 'gtc-dbg') then
         if (.not. send_init) then
           recvdata_4dview(1:dnn_max, 1:local_nlon, 1:local_nlat, 1:local_nmem) = &
             reshape(data_out(1:local_nlon, 1:local_nlat, 1:dnn_max, 1:local_nmem), &
@@ -565,32 +774,28 @@ contains
         end if
         call AttrVect_importRAttr(NN_AV, "val", recvdata_ptr)
         call MCT_Send(NN_AV, R_NN2DA)
-      else if (trim(comm_middleware) == 'gt') then
+      end if
+      ! --- GT send (gt only) ---
+      if (trim(comm_middleware) == 'gt') then
         if (send_init) then
           gt_send_data_reverse = gt_io_recv_data
         else
           gt_send_data_reverse(:,:,:,:) = data_out(:,:,1:dnn_max,:)
         end if
         call gt_nn2da_2stage%execute(MPI_COMM_WORLD, gt_send_data_reverse, gt_tag)
-      else if (trim(comm_middleware) == 'gtc') then
-        if (send_init) then
-          call gtc_trans_run(c_nn2da_ptr, c_send_buf, "x:y:z:w")
-        else
-          c_send_buf(:,:,:,:) = data_out(:,:,1:dnn_max,:)
-          call gtc_trans_run(c_nn2da_ptr, c_send_buf, "x:y:z:w")
-        end if
       end if
   end subroutine nn_send_to_letkf
 
   subroutine nn_final()
-    if (trim(comm_middleware) == 'mct') then
+    if (trim(comm_middleware) == 'mct' .or. trim(comm_middleware) == 'gtc-dbg') then
       recvdata_ptr => null()
       if (allocated(recvdata)) deallocate(recvdata)
       call Router_clean(R_NN2DA)
       call AttrVect_clean(NN_AV)
       call GlobalSegMap_clean(NN_Map)
       call MCTWorld_clean()
-    else if (trim(comm_middleware) == 'gt') then
+    end if
+    if (trim(comm_middleware) == 'gt') then
       if (allocated(gt_io_recv_data)) deallocate(gt_io_recv_data)
       if (allocated(gt_recv_data_2stage)) deallocate(gt_recv_data_2stage)
       if (allocated(gt_send_data_reverse)) deallocate(gt_send_data_reverse)
@@ -601,19 +806,47 @@ contains
       call gt_nn2da_naive%cleanup()
       call gt_nn2da_2stage%cleanup()
       call gt_grid%cleanup()
-    else if (trim(comm_middleware) == 'gtc') then
+    end if
+    if (trim(comm_middleware) == 'gtc' .or. trim(comm_middleware) == 'gtc-dbg') then
+      if (data_io_uses_c_send_buf) then
+        nullify(data_in)
+        nullify(data_out)
+      end if
       if (allocated(c_send_buf)) deallocate(c_send_buf)
-      call gtc_trans_destroy(c_da2nn_io_ptr)
+      if (c_associated(c_da2nn_io_ptr)) call gtc_trans_destroy(c_da2nn_io_ptr)
       call gtc_trans_destroy(c_da2nn_ptr)
       call gtc_trans_destroy(c_nn2da_ptr)
-      call gtc_grid_destroy(c_grid_io_ptr)
+      if (c_associated(c_grid_io_ptr)) call gtc_grid_destroy(c_grid_io_ptr)
       call gtc_grid_destroy(c_grid_ptr)
     end if
-    if (allocated(data_in)) deallocate(data_in)
-    if (allocated(data_out)) deallocate(data_out)
+    if (allocated(gtc_dbg_nn_recv_buf)) deallocate(gtc_dbg_nn_recv_buf)
+    if (.not. data_io_uses_c_send_buf) then
+      if (associated(data_in)) deallocate(data_in)
+      if (associated(data_out)) deallocate(data_out)
+    end if
     if (allocated(data_in_slice_fp32)) deallocate(data_in_slice_fp32)
     if (allocated(data_out_slice_fp32)) deallocate(data_out_slice_fp32)
-    if (cfengwu_enabled) call fengwu_finalize()
+    if (cinference_enabled) then
+      select case (nn_model_kind)
+      case (NN_MODEL_FENGWU)
+        call fengwu_finalize()
+      case (NN_MODEL_FUXI)
+        call fuxi_finalize_c()
+      end select
+    end if
   end subroutine nn_final
+
+  function to_lower_str(s) result(out)
+    character(len=*), intent(in) :: s
+    character(len=len(s)) :: out
+    integer :: i, ia
+    out = s
+    do i = 1, len(s)
+      ia = iachar(out(i:i))
+      if (ia >= iachar('A') .and. ia <= iachar('Z')) then
+        out(i:i) = achar(ia + 32)
+      end if
+    end do
+  end function to_lower_str
 
 end module nn_coupler
