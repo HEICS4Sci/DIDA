@@ -45,11 +45,10 @@ The executable `dida.exe` will be generated in the `build/` directory.
 ## 📊 Datasets
 The workflow requires the following data (totaling approx. 28 GB):
 
-1.  **Initial Seeds & Observations**: ~25 GB.
+1.  **Compressed Initial Seeds & Observations**: ~15 GB.
 2.  **FengWu Model Parameters**: ~3 GB.
 
-> [!NOTE]
-> Detailed download instructions and links are provided in the repository's main README.
+> The download link is provided in the Zenodo dataset: [DIDAF inputs and FengWu model](https://doi.org/10.5281/zenodo.19710983).
 
 ---
 
