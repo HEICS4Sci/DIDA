@@ -25,8 +25,8 @@ export OMP_DISPLAY_AFFINITY=FALSE
 export OMP_WAIT_POLICY=active
 export OMPI_MCA_rmaps_base_display_map=0
 
-export FENGWU_HBM_SIZE_GB=1.5
-export FENGWU_MEM_SIZE_GB=6
+export FENGWU_HBM_SIZE_GB=1.0
+export FENGWU_MEM_SIZE_GB=3
 export FENGWU_HBM_PAGE_SIZE=2m
 # my_mempool 容量（单位 GiB；设为 0 表示禁用该池）
 export DIDA_HBMPOOL_4K=2.2
@@ -53,7 +53,7 @@ export GTC_MSTAGE_DIDA_99=3stage+fastsetup+ondemandbuffer+color:10000+window:8
 # export GTC_MSTAGE_DIDA_99=3stage_locality+fastsetup+ondemandbuffer+color:10000+window:8
 # export GTC_MSTAGE_DIDA_99=3stage_rack+fastsetup+ondemandbuffer+color:10000+window:8+rackgrp:32
 
-export UCX_TLS=rc
+export UCX_TLS=sm,tcp,self
 
 case "${DIDA_EVD_BACKEND}" in
   syevd|pbj|chevd)
@@ -126,7 +126,6 @@ COMMON_ARGS="--mca rmaps_rank_file_physical true \
     -x UCX_TLS \
     -x GTC_MSTAGE_DIDA_98 \
     -x GTC_MSTAGE_DIDA_99 \
-    -x UCX_NET_DEVICES=roceroh0:1 \
     -x UCX_RC_VERBS_ROCE_LOCAL_SUBNET=y \
     -x UCX_UD_VERBS_ROCE_LOCAL_SUBNET=y \
     -x UCX_RNDV_THRESH=512K \
