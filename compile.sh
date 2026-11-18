@@ -88,6 +88,8 @@ else
   mkdir ${DIDAROOT}/$build_dir
   cd ${DIDAROOT}/$build_dir
   CMAKE_EXTRA=""
+  # 外部追加项（如 FE 传输：DIDA_CMAKE_EXTRA="-DWITH_FE_SDK=ON -DFE_SDK_ROOT=..."）
+  [[ -n "${DIDA_CMAKE_EXTRA:-}" ]] && CMAKE_EXTRA="$CMAKE_EXTRA $DIDA_CMAKE_EXTRA"
   if [[ "$DIDA_PLATFORM" == "x86" ]]; then
     # FengWu (DA/NN): NUMA、oneDNN；x86 下 layernorm 走 oneDNN，必须启用并链接 libdnnl
     [[ -n "$NUMA_ROOT" ]] && CMAKE_EXTRA="$CMAKE_EXTRA -DNUMA_ROOT=$NUMA_ROOT"

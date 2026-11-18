@@ -44,6 +44,7 @@ module da_coupler
    use flogger
    use grid_transfer  ! grid_transfer 模块提供 gt_* 类型和子程序
    use gtc             ! GTC (C++ grid transfer)
+   use fe_coupler      ! FusionEngine tensor-store transport (comm_middleware='fe')
    use iso_c_binding
    use check_nan_mod
    use dida_timing_mod
@@ -592,7 +593,7 @@ contains
       call end_log_and_timing(TID_DAFATM_COUPLING_INIT)
       call GPTLstop("dafatm_coupling_init")
 
-      if ((.not. decouple_enabled) .and. (.not. ai_use_python) .and. DIDA_gbar_enabled) then
+      if ((.not. decouple_enabled) .and. (.not. ai_use_python) .and. (.not. fe_enabled()) .and. DIDA_gbar_enabled) then
          call GPTLstart("letkf_gbar_before_init_members")
          call begin_log_and_timing(TID_GBAR_BEFORE_INIT)
          call MPI_Barrier(MPI_COMM_WORLD, ierr)
@@ -662,7 +663,7 @@ contains
             call GPTLstop("da_lbar_after_da")
          end if
          
-         if ((.not. decouple_enabled) .and. (.not. ai_use_python) .and. DIDA_gbar_enabled) then
+         if ((.not. decouple_enabled) .and. (.not. ai_use_python) .and. (.not. fe_enabled()) .and. DIDA_gbar_enabled) then
             call GPTLstart("letkf_gbar_before_send_to_nn")
             call begin_log_and_timing(TID_GBAR_BEFORE_SEND, to_str(ts))
             call MPI_Barrier(MPI_COMM_WORLD, ierr)
@@ -709,7 +710,7 @@ contains
             call GPTLstop("letkf_output")
          end if
          
-         if ((.not. decouple_enabled) .and. (.not. ai_use_python) .and. DIDA_gbar_enabled) then
+         if ((.not. decouple_enabled) .and. (.not. ai_use_python) .and. (.not. fe_enabled()) .and. DIDA_gbar_enabled) then
             call GPTLstart("letkf_gbar_before_recv_from_nn")
             call begin_log_and_timing(TID_GBAR_BEFORE_RECV, to_str(ts))
             call MPI_Barrier(MPI_COMM_WORLD, ierr)
@@ -758,6 +759,12 @@ contains
          if (associated(recv_ncdata)) deallocate (recv_ncdata)
       end if
       if (allocated(gtc_dbg_recv_buf)) deallocate (gtc_dbg_recv_buf)
+
+      if (fe_enabled()) then
+         ! Rank 0 of the DA task closes the FE client and logs the
+         ! transport statistics (puts/gets, pack/put/get/scatter seconds).
+         call fe_finish(MPI_DA_GROUP)
+      end if
    contains
       subroutine letkf_init_members()
          if (init_from_nn) then
@@ -767,6 +774,11 @@ contains
             call end_log_and_timing(TID_LETKF_INIT_RECV)
             call GPTLstop("letkf_init_members_recv")
          else
+            if (fe_enabled()) then
+               call log_error_root("comm_middleware='fe' requires init_from_nn=.true. "// &
+                  "(the perlin/offline init exchange is not ported to the FE transport)")
+               call MPI_Abort(MPI_DA_GROUP, 96, ierr)
+            end if
             if (online_perlin_enabled) then
                call log_print_root("letkf_init_members: using online Perlin")
                block
@@ -937,6 +949,17 @@ contains
 
       subroutine letkf_recv_from_nn(gt_tag)
          integer, intent(in) :: gt_tag
+         ! --- FE recv (engine two-task mode): init exchange is tag 9002 ---
+         if (fe_enabled()) then
+            data_from_svr = 0.0
+            if (gt_tag == 9002) then
+               call fe_da_get(MPI_DA_GROUP, data_from_svr(1:svr_ensemble, 1:dnn_max, 1:local_nlat, 1:local_nlon), &
+                  yst, yed, xst, xed, svr_ensemble, dnn_max, "dida/nn2da/init")
+            else
+               call fe_da_get(MPI_DA_GROUP, data_from_svr(1:svr_ensemble, 1:dnn_max, 1:local_nlat, 1:local_nlon), &
+                  yst, yed, xst, xed, svr_ensemble, dnn_max, "dida/nn2da/ts"//to_str(gt_tag - 8001))
+            end if
+         end if
          ! --- GTC recv (gtc or gtc-dbg) ---
          if (trim(comm_middleware) == 'gtc' .or. trim(comm_middleware) == 'gtc-dbg') then
             data_from_svr = 0.0
@@ -977,6 +1000,11 @@ contains
 
       subroutine letkf_send_to_nn(gt_tag)
          integer, intent(in) :: gt_tag
+         ! --- FE send (engine two-task mode): one full global tensor per cycle ---
+         if (fe_enabled()) then
+            call fe_da_put(MPI_DA_GROUP, data_to_svr(1:svr_ensemble, 1:dnn_max, 1:local_nlat, 1:local_nlon), &
+               yst, yed, xst, xed, svr_ensemble, dnn_max, "dida/da2nn/ts"//to_str(gt_tag - 6001))
+         end if
          ! --- GTC send (gtc or gtc-dbg) ---
          if (trim(comm_middleware) == 'gtc' .or. trim(comm_middleware) == 'gtc-dbg') then
             call gtc_trans_run(c_da2nn_ptr, data_to_svr, "w:z:y:x")

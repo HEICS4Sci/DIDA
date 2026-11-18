@@ -19,6 +19,7 @@ module coupler_mod
 contains
   subroutine init_coupler_config(file_path)
     use coupler_log
+    use fe_coupler, only: fe_sdk_built, fe_role
     implicit none
 
     character(*), intent(in) :: file_path
@@ -31,9 +32,22 @@ contains
     close (10)
 
     da_proc_partition = to_lower_ascii(trim(adjustl(da_proc_partition)))
-    if (trim(comm_middleware) /= 'gt' .and. trim(comm_middleware) /= 'mct' .and. trim(comm_middleware) /= 'gtc') then
-      call log_error_root("comm_middleware must be 'gt', 'gtc', or 'mct', got: '"//trim(comm_middleware)//"'")
+    if (trim(comm_middleware) /= 'gt' .and. trim(comm_middleware) /= 'mct' .and. &
+        trim(comm_middleware) /= 'gtc' .and. trim(comm_middleware) /= 'fe') then
+      call log_error_root("comm_middleware must be 'gt', 'gtc', 'mct', or 'fe', got: '"//trim(comm_middleware)//"'")
       call MPI_Abort(MPI_COMM_WORLD, 1, ierr)
+    end if
+    if (trim(comm_middleware) == 'fe') then
+      if (.not. fe_sdk_built()) then
+        call log_error_root("comm_middleware='fe' requires dida built with -DWITH_FE_SDK=ON "// &
+&           "(FE_SDK_ROOT = the engine SDK build output)")
+        call MPI_Abort(MPI_COMM_WORLD, 1, ierr)
+      end if
+      if (fe_role() /= 'da' .and. fe_role() /= 'nn') then
+        call log_error_root("comm_middleware='fe' requires DIDA_FE_ROLE=da|nn "// &
+&           "(two engine-launched tasks), got: '"//trim(fe_role())//"'")
+        call MPI_Abort(MPI_COMM_WORLD, 1, ierr)
+      end if
     end if
     if (trim(da_proc_partition) /= 'lat_contiguous' .and. trim(da_proc_partition) /= 'lon_contiguous') then
       call log_error_root("da_proc_partition must be 'lat_contiguous' or 'lon_contiguous', got: '"//trim(da_proc_partition)//"'")
@@ -64,6 +78,7 @@ contains
 
   subroutine init_coupler()
     use coupler_log
+    use fe_coupler, only: fe_enabled, fe_role, fe_sdk_built
 
     implicit none
 
@@ -71,16 +86,24 @@ contains
     integer :: atm_ensemble_num  !atm ensemble num in one atm ensemble group
     integer :: range(3, 1)
 
-    range(1, 1) = 0
-    range(2, 1) = atm_stride - 1 !! only one stride!
-    if (.not. ai_use_python .and. .not. ai_share_process) then
-      range(2, 1) = atm_stride + svr_ensemble - 1
-    end if
-    range(3, 1) = 1
+    if (fe_enabled()) then
+      ! Two engine tasks: this task's whole world holds one role's ranks.
+      ! The namelist keeps the baseline MPMD topology (da_stride etc. cover
+      ! the joint 32-rank layout), so the legacy range/color math must not
+      ! run against the 16-rank task world.
+      call MPI_COMM_DUP(MPI_COMM_WORLD, dida_comm, ierr)
+    else
+      range(1, 1) = 0
+      range(2, 1) = atm_stride - 1 !! only one stride!
+      if (.not. ai_use_python .and. .not. ai_share_process) then
+        range(2, 1) = atm_stride + svr_ensemble - 1
+      end if
+      range(3, 1) = 1
 
-    call MPI_COMM_GROUP(MPI_COMM_WORLD, global_group, ierr)
-    call MPI_GROUP_RANGE_INCL(global_group, 1, range, local_group, ierr)
-    call MPI_COMM_CREATE_GROUP(MPI_COMM_WORLD, local_group, 0, dida_comm, ierr)
+      call MPI_COMM_GROUP(MPI_COMM_WORLD, global_group, ierr)
+      call MPI_GROUP_RANGE_INCL(global_group, 1, range, local_group, ierr)
+      call MPI_COMM_CREATE_GROUP(MPI_COMM_WORLD, local_group, 0, dida_comm, ierr)
+    end if
 
     call MPI_COMM_SIZE(dida_comm, cinfo%globalsize, ierr)
     call MPI_COMM_RANK(dida_comm, cinfo%globalrank, ierr)
@@ -159,33 +182,48 @@ contains
     atm_gcolor = DEFAULT_Color
     snode_atmgcolor = DEFAULT_Color
 
-    do i = 0, atm_group_num - 1
-      do j = 0, atm_group - 1
-        color(atm_stride*i + atm_root + j) = ATM_Color
-        snode_color(atm_stride*i + atm_root + j) = i
-        atm_gcolor(atm_stride*i + atm_root + j) = &
-          (j/(atm_group/atm_ensemble_group))
-        snode_atmgcolor(atm_stride*i + atm_root + j) = &
-          (i)*atm_group + (j/(atm_group/atm_ensemble_group))
+    if (fe_enabled()) then
+      ! Whole-task coloring: every rank plays this task's role. The splits
+      ! below then make atm_groupmember%atm_subcomm the task world itself,
+      ! which fe_coupler uses as the gather/scatter communicator.
+      if (fe_role() == 'da') then
+        color = DA_Color
+        atm_gcolor = DA_Color
+      else
+        color = NN_Color
+        atm_gcolor = NN_Color
+      end if
+      snode_color = 0
+      snode_atmgcolor = atm_gcolor(cinfo%globalrank)
+    else
+      do i = 0, atm_group_num - 1
+        do j = 0, atm_group - 1
+          color(atm_stride*i + atm_root + j) = ATM_Color
+          snode_color(atm_stride*i + atm_root + j) = i
+          atm_gcolor(atm_stride*i + atm_root + j) = &
+            (j/(atm_group/atm_ensemble_group))
+          snode_atmgcolor(atm_stride*i + atm_root + j) = &
+            (i)*atm_group + (j/(atm_group/atm_ensemble_group))
+        end do
       end do
-    end do
 
-    do i = 0, da_group_num - 1
-      do j = 0, da_group - 1
-        color(da_stride*i + da_root + j) = DA_Color
-        snode_color(da_stride*i + da_root + j) = i
-        atm_gcolor(da_stride*i + da_root + j) = DA_Color
-        snode_atmgcolor(da_stride*i + da_root + j) = DA_Color
+      do i = 0, da_group_num - 1
+        do j = 0, da_group - 1
+          color(da_stride*i + da_root + j) = DA_Color
+          snode_color(da_stride*i + da_root + j) = i
+          atm_gcolor(da_stride*i + da_root + j) = DA_Color
+          snode_atmgcolor(da_stride*i + da_root + j) = DA_Color
+        end do
       end do
-    end do
 
-    if (.not. ai_use_python .and. .not. ai_share_process) then
-      do i = 0, svr_ensemble - 1
-        color(da_stride + i) = NN_Color
-        snode_color(da_stride + i) = 0
-        atm_gcolor(da_stride + i) = NN_Color
-        snode_atmgcolor(da_stride + i) = NN_Color
-      end do
+      if (.not. ai_use_python .and. .not. ai_share_process) then
+        do i = 0, svr_ensemble - 1
+          color(da_stride + i) = NN_Color
+          snode_color(da_stride + i) = 0
+          atm_gcolor(da_stride + i) = NN_Color
+          snode_atmgcolor(da_stride + i) = NN_Color
+        end do
+      end if
     end if
 
     snode%snode_id = snode_color(cinfo%globalrank)
