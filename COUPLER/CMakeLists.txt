@@ -29,5 +29,7 @@ if (WITH_FE_SDK)
   endif ()
   include_directories(${FE_SDK_ROOT}/include)
   add_definitions(-DWITH_FE_SDK)
-  target_link_libraries(coupler ${FE_SDK_ROOT}/lib/libfusionengine_data.a)
+  # Fortran wrapper first: it references the C core in libfusionengine_data.a
+  target_link_libraries(coupler ${FE_SDK_ROOT}/lib/libfusionengine_fortran.a
+                               ${FE_SDK_ROOT}/lib/libfusionengine_data.a)
 endif ()
