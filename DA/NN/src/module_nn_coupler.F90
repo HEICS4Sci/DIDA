@@ -91,6 +91,9 @@ module nn_coupler
   ! GTC-DBG 临时缓冲区
   yb_type, allocatable, dimension(:,:,:,:) :: gtc_dbg_nn_recv_buf
 
+  ! fe 交换通信域：nn_init 保存（nn_send_to_letkf 无 comm 哑元，从模块变量取）
+  integer :: nn_fe_comm = -1
+
 contains
 
   subroutine nn_init(MPI_NN_GROUP)
@@ -111,6 +114,7 @@ contains
 
     ! Get rank & size
     call MPI_Comm_rank(MPI_COMM_WORLD, nn_global_rk, nn_ierr)
+    nn_fe_comm = MPI_NN_GROUP
     call MPI_Comm_rank(MPI_NN_GROUP, nn_comm_rk, nn_ierr)
     call MPI_Comm_size(MPI_NN_GROUP, nn_comm_sz, nn_ierr)
 
@@ -789,9 +793,9 @@ contains
           end if
         end if
         if (send_init) then
-          call fe_nn_put(MPI_NN_GROUP, c_send_buf, mem_st, local_nmem, dnn_max, "dida/nn2da/init")
+          call fe_nn_put(nn_fe_comm, c_send_buf, mem_st, local_nmem, dnn_max, "dida/nn2da/init")
         else
-          call fe_nn_put(MPI_NN_GROUP, c_send_buf, mem_st, local_nmem, dnn_max, &
+          call fe_nn_put(nn_fe_comm, c_send_buf, mem_st, local_nmem, dnn_max, &
                          "dida/nn2da/ts"//to_str(gt_tag - 8001))
         end if
       end if
