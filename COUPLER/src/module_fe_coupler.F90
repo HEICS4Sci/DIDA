@@ -235,9 +235,12 @@ contains
       integer, intent(in) :: tile_bounds(4), nmem, dnn
       xb_type, intent(out) :: global_buffer(*)
       integer :: m, iz, iy, ix, gy, gx, tile_pos
-      integer(kind=8) :: plane, row, global_pos
-      plane = int(nmem, 8)*int(dnn, 8)
-      row = int(nmem, 8)*int(dnn, 8)*int(num_lat, 8)
+      integer(kind=8) :: mspan, zspan, global_pos
+      ! True F-order strides of the global (nmem, dnn, num_lat, num_lon) tensor:
+      ! member slowest, longitude fastest. The previous formula inverted the
+      ! strides (member fastest), which transposed the field on every exchange.
+      mspan = int(dnn, 8)*int(num_lat, 8)*int(num_lon, 8)
+      zspan = int(num_lat, 8)*int(num_lon, 8)
       tile_pos = 0
       do ix = 1, tile_bounds(4) - tile_bounds(3) + 1
          gx = tile_bounds(3) + ix - 1
@@ -246,7 +249,8 @@ contains
             do iz = 1, dnn
                do m = 1, nmem
                   tile_pos = tile_pos + 1
-                  global_pos = int(m - 1, 8) + int(iz - 1, 8)*nmem + (gy - 1)*plane + (gx - 1)*row + 1
+                  global_pos = int(m - 1, 8)*mspan + int(iz - 1, 8)*zspan &
+                              + int(gy - 1, 8)*int(num_lon, 8) + int(gx - 1, 8) + 1
                   global_buffer(global_pos) = tile(tile_pos)
                end do
             end do
@@ -284,6 +288,16 @@ contains
       if (rank == 0) allocate (global_buffer(total))
 
       call fe_get_root(comm, global_buffer, dims, key)
+      if (rank == 0) then
+         ! [debug-chk] reveal the retrieved buffer layout: member-block boundary
+         block
+            integer(kind=8) :: nb
+            nb = int(dnn, 8)*int(num_lat, 8)*int(num_lon, 8)
+            print '(a,3es12.4,a,es22.14)', 'CHK fe_get_blk m2e1-3=', &
+               real(global_buffer(nb + 1), 8), real(global_buffer(nb + 2), 8), &
+               real(global_buffer(nb + 3), 8), ' sum=', sum(real(global_buffer, 8))
+         end block
+      end if
 
       t1 = MPI_Wtime()
       if (rank /= 0) then
@@ -309,9 +323,11 @@ contains
       integer, intent(in) :: tile_bounds(4), nmem, dnn
       xb_type, intent(in) :: global_buffer(*)
       integer :: m, iz, iy, ix, gy, gx, tile_pos
-      integer(kind=8) :: plane, row, global_pos
-      plane = int(nmem, 8)*int(dnn, 8)
-      row = int(nmem, 8)*int(dnn, 8)*int(num_lat, 8)
+      integer(kind=8) :: mspan, zspan, global_pos
+      ! True F-order strides of the global (nmem, dnn, num_lat, num_lon) tensor:
+      ! member slowest, longitude fastest (fixes the transposed mapping).
+      mspan = int(dnn, 8)*int(num_lat, 8)*int(num_lon, 8)
+      zspan = int(num_lat, 8)*int(num_lon, 8)
       tile_pos = 0
       do ix = 1, tile_bounds(4) - tile_bounds(3) + 1
          gx = tile_bounds(3) + ix - 1
@@ -320,7 +336,8 @@ contains
             do iz = 1, dnn
                do m = 1, nmem
                   tile_pos = tile_pos + 1
-                  global_pos = int(m - 1, 8) + int(iz - 1, 8)*nmem + (gy - 1)*plane + (gx - 1)*row + 1
+                  global_pos = int(m - 1, 8)*mspan + int(iz - 1, 8)*zspan &
+                              + int(gy - 1, 8)*int(num_lon, 8) + int(gx - 1, 8) + 1
                   tile(tile_pos) = global_buffer(global_pos)
                end do
             end do
@@ -378,6 +395,16 @@ contains
       end if
       fe_t_pack = fe_t_pack + (MPI_Wtime() - t0)
 
+      if (rank == 0) then
+         ! [debug-chk] reveal the assembled buffer layout: member-block boundary
+         block
+            integer(kind=8) :: nb
+            nb = int(dnn, 8)*int(num_lat, 8)*int(num_lon, 8)
+            print '(a,3es12.4,a,es22.14)', 'CHK fe_put_blk m2e1-3=', &
+               real(global_buffer(nb + 1), 8), real(global_buffer(nb + 2), 8), &
+               real(global_buffer(nb + 3), 8), ' sum=', sum(real(global_buffer, 8))
+         end block
+      end if
       call fe_put_root(comm, global_buffer, dims, key)
       if (rank == 0) deallocate (global_buffer)
       deallocate (shards)

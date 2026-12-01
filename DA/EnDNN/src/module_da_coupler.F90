@@ -996,6 +996,16 @@ contains
                svr_ensemble, dnn_max, local_nlat, local_nlon, &
                "letkf_recv tag="//to_str(gt_tag))
          end if
+      ! [debug-chk] transport-agnostic checksum of the field this rank received
+      block
+         real(kind=8) :: chk_sum
+         chk_sum = sum(real(data_from_svr, kind=8))
+         print '("CHK da_recv rk=",i3," tag=",i4," tile=[",i3,",",i3,"]x[",i3,",",i3,"]", &
+            &" sum=",es22.14," max=",es12.4," first3=",3es12.4)', &
+            myid, gt_tag, yst, yed, xst, xed, chk_sum, real(maxval(data_from_svr), 8), &
+            real(data_from_svr(1, 1, 1, 1), 8), real(data_from_svr(2, 1, 1, 1), 8), &
+            real(data_from_svr(3, 1, 1, 1), 8)
+      end block
       end subroutine letkf_recv_from_nn
 
       subroutine letkf_send_to_nn(gt_tag)
@@ -1202,7 +1212,10 @@ contains
                end do
                n_start = n_start + da_var_lev(i)
             end do
-         else if (trim(comm_middleware) == 'gt' .or. trim(comm_middleware) == 'gtc') then
+         else if (trim(comm_middleware) == 'gt' .or. trim(comm_middleware) == 'gtc' &
+                 .or. trim(comm_middleware) == 'fe') then
+            ! 'fe' fills data_from_svr with the same global tensor layout as gtc
+            ! (fe_da_get unpack), so the extraction and halo fill are identical.
             n_start = 0
             do i = 1, da_nvar
                do iz = 1, da_var_lev(i)

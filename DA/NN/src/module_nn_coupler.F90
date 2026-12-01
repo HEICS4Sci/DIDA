@@ -830,6 +830,20 @@ contains
         end if
         call gt_nn2da_2stage%execute(MPI_COMM_WORLD, gt_send_data_reverse, gt_tag)
       end if
+      ! [debug-chk] transport-agnostic checksum of the buffer this rank sent
+      block
+         real(kind=8) :: chk_sum
+         chk_sum = 0.0_8
+         if (local_nmem > 0 .and. local_nlon > 0 .and. local_nlat > 0) then
+            chk_sum = sum(real(c_send_buf(:, :, 1:dnn_max, 1:local_nmem), kind=8))
+            print '("CHK nn_send rk=",i3," tag=",i4," mem_st=",i4, &
+               &" nmem=",i3," sum=",es22.14," max=",es12.4," first3=",3es12.4)', &
+               nn_comm_rk, gt_tag, mem_st, local_nmem, chk_sum, &
+               real(maxval(c_send_buf(:, :, 1:dnn_max, 1:local_nmem)), 8), &
+               real(c_send_buf(1, 1, 1, 1), 8), real(c_send_buf(2, 1, 1, 1), 8), &
+               real(c_send_buf(3, 1, 1, 1), 8)
+         end if
+      end block
   end subroutine nn_send_to_letkf
 
   subroutine nn_final()
