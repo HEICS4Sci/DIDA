@@ -748,8 +748,13 @@ contains
     ! --- FE recv (engine two-task mode): one full global tensor per cycle ---
     if (fe_enabled()) then
       data_in = 0.0
-      call fe_nn_get(MPI_NN_GROUP, data_in, mem_st, local_nmem, nn_model_in_ch, &
-                     "dida/da2nn/ts"//to_str(gt_tag - 6001))
+      if (fe_a2a()) then
+        call fe_nn_get_pairs(MPI_NN_GROUP, data_in, mem_st, local_nmem, nn_model_in_ch, &
+                             "dida/da2nn/ts"//to_str(gt_tag - 6001))
+      else
+        call fe_nn_get(MPI_NN_GROUP, data_in, mem_st, local_nmem, nn_model_in_ch, &
+                       "dida/da2nn/ts"//to_str(gt_tag - 6001))
+      end if
     end if
     ! --- GTC recv (gtc or gtc-dbg) ---
     if (trim(comm_middleware) == 'gtc' .or. trim(comm_middleware) == 'gtc-dbg') then
@@ -792,7 +797,14 @@ contains
             c_send_buf(:,:,:,:) = data_out(:,:,1:dnn_max,:)
           end if
         end if
-        if (send_init) then
+        if (fe_a2a()) then
+          if (send_init) then
+            call fe_nn_put_pairs(nn_fe_comm, c_send_buf, mem_st, local_nmem, dnn_max, "dida/nn2da/init")
+          else
+            call fe_nn_put_pairs(nn_fe_comm, c_send_buf, mem_st, local_nmem, dnn_max, &
+                                 "dida/nn2da/ts"//to_str(gt_tag - 8001))
+          end if
+        else if (send_init) then
           call fe_nn_put(nn_fe_comm, c_send_buf, mem_st, local_nmem, dnn_max, "dida/nn2da/init")
         else
           call fe_nn_put(nn_fe_comm, c_send_buf, mem_st, local_nmem, dnn_max, &

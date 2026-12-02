@@ -42,13 +42,18 @@ module fe_coupler
 
    private
 
-   public :: fe_enabled, fe_role, fe_sdk_built
+   public :: fe_enabled, fe_role, fe_sdk_built, fe_a2a
    public :: fe_da_put, fe_da_get, fe_nn_put, fe_nn_get
+   public :: fe_da_put_pairs, fe_da_get_pairs, fe_nn_put_pairs, fe_nn_get_pairs
    public :: fe_finish, fe_park
 
 #ifdef WITH_FE_SDK
    type(data_client), save :: fe_client
    logical, save :: fe_client_open = .false.
+   ! per-pair all-to-all state (DIDA_FE_A2A=1): peer decomposition table
+   integer, parameter :: FE_MAX_RANKS = 32
+   integer, save :: fe_peer_table(4, FE_MAX_RANKS) = 0
+   integer, save :: fe_peer_nproc = 0
 #endif
 
    ! MPI type matching the exchange precision (xb_type/yb_type are the same
@@ -67,6 +72,18 @@ contains
    logical function fe_enabled()
       fe_enabled = (trim(comm_middleware) == 'fe')
    end function fe_enabled
+
+   ! DIDA_FE_A2A=1 selects the per-pair key parallel all-to-all exchange
+   ! (every rank talks to the data plane itself; one small tensor per
+   ! (source, destination) rank pair) instead of the rank0-centralized
+   ! whole-global tensor path. Default off = the verified centralized path.
+   logical function fe_a2a()
+      character(len=8) :: buffer
+      integer :: status
+      fe_a2a = .false.
+      call get_environment_variable('DIDA_FE_A2A', buffer, status=status)
+      if (status == 0 .and. trim(adjustl(buffer)) == '1') fe_a2a = .true.
+   end function fe_a2a
 
    logical function fe_sdk_built()
 #ifdef WITH_FE_SDK
@@ -537,8 +554,373 @@ contains
       end do
    end subroutine fe_unpack_slab
 
-#else
+   ! ---- per-pair parallel all-to-all (DIDA_FE_A2A=1) -------------------------
+   ! Every source rank exchanges only the intersection slice with every peer
+   ! rank under its own key:  <key_prefix>/s<src>/d<dst>
+   !   dims (peer_members, dnn, tile_lat, tile_lon), F order (member fastest)
+   ! Single producer + single consumer per key, so get(wait, consume) is an
+   ! atomic handover and frees pool capacity per op; cross-node bytes equal
+   ! the field size (each pair slice crosses the wire exactly once, no
+   ! fan-out amplification). Decomposition tables are exchanged once through
+   ! two tiny layout keys (many readers, consume=.false.).
 
+   subroutine fe_open_all(comm)
+      ! Every rank opens its own data client (FUSIONENGINE_DATA_* reach every
+      ! rank through the runner-injected environment).
+      integer, intent(in) :: comm
+      integer :: rank, status, failures, ierr
+      call MPI_Comm_rank(comm, rank, ierr)
+      status = -1
+      call fe_client%open(status)
+      failures = 0
+      if (status /= FS_DATA_OK) failures = 1
+      call MPI_Allreduce(MPI_IN_PLACE, failures, 1, MPI_INTEGER, MPI_SUM, comm, ierr)
+      if (failures /= 0) then
+         call fe_abort(comm, "per-rank data client open failed (DIDA_FE_A2A=1)")
+      end if
+   end subroutine fe_open_all
+
+   subroutine fe_publish_layout(comm, key, layout)
+      ! rank 0 publishes [nproc, entries...] padded to a fixed f64 tensor
+      integer, intent(in) :: comm
+      character(len=*), intent(in) :: key
+      integer, intent(in) :: layout(:)
+      integer :: rank, status, ierr
+      real(kind=8) :: table(4*FE_MAX_RANKS + 1)
+      call MPI_Comm_rank(comm, rank, ierr)
+      if (rank /= 0) return
+      if (size(layout) > 4*FE_MAX_RANKS + 1) then
+         call fe_abort(comm, "layout table exceeds FE_MAX_RANKS")
+      end if
+      call fe_open(comm)
+      table = 0.0_8
+      table(1:size(layout)) = real(layout, 8)
+      call fe_client%put_tensor(trim(key), table, [int(size(table), 8)], status)
+      if (status /= FS_DATA_OK) then
+         call fe_abort(comm, "layout put ('"//trim(key)//"') failed: "//fe_client%error_message())
+      end if
+   end subroutine fe_publish_layout
+
+   subroutine fe_load_layout(comm, key, stride)
+      ! every rank reads the peer decomposition table (idempotent per process)
+      integer, intent(in) :: comm, stride
+      character(len=*), intent(in) :: key
+      real(kind=8) :: table(4*FE_MAX_RANKS + 1)
+      integer :: status, r, ierr
+      if (fe_peer_nproc > 0) return
+      call fe_client%get_tensor(trim(key), table, [int(size(table), 8)], status, &
+                                wait=.true., consume=.false., timeout=real(fe_wait_seconds(), 8))
+      if (status /= FS_DATA_OK) then
+         call fe_abort(comm, "layout get ('"//trim(key)//"') failed: "//fe_client%error_message())
+      end if
+      fe_peer_nproc = int(table(1))
+      if (fe_peer_nproc < 1 .or. fe_peer_nproc > FE_MAX_RANKS) then
+         call fe_abort(comm, "peer layout reports an invalid rank count")
+      end if
+      do r = 1, fe_peer_nproc
+         fe_peer_table(1:stride, r) = int(table(2 + (r - 1)*stride:1 + r*stride))
+      end do
+   end subroutine fe_load_layout
+
+   subroutine fe_pack_pair_tile(tile, nmem, dnn, yst, yed, xst, xed, mem_st, mem_ed, buf)
+      ! tile(m, z, iy, ix) member range -> buf, F order (pm, dnn, yl, xl)
+      integer, intent(in) :: nmem, dnn, yst, yed, xst, xed, mem_st, mem_ed
+      xb_type, intent(in) :: tile(nmem, dnn, yed - yst + 1, xed - xst + 1)
+      xb_type, intent(out) :: buf(*)
+      integer :: im, iz, iy, ix, pos
+      pos = 0
+      do ix = 1, xed - xst + 1
+         do iy = 1, yed - yst + 1
+            do iz = 1, dnn
+               do im = mem_st, mem_ed
+                  pos = pos + 1
+                  buf(pos) = tile(im, iz, iy, ix)
+               end do
+            end do
+         end do
+      end do
+   end subroutine fe_pack_pair_tile
+
+   subroutine fe_unpack_pair_tile(buf, tile, nmem, dnn, yl, xl, mem_st, mem_ed)
+      integer, intent(in) :: nmem, dnn, yl, xl, mem_st, mem_ed
+      xb_type, intent(in) :: buf(*)
+      xb_type, intent(out) :: tile(nmem, dnn, yl, xl)
+      integer :: im, iz, iy, ix, pos
+      pos = 0
+      do ix = 1, xl
+         do iy = 1, yl
+            do iz = 1, dnn
+               do im = mem_st, mem_ed
+                  pos = pos + 1
+                  tile(im, iz, iy, ix) = buf(pos)
+               end do
+            end do
+         end do
+      end do
+   end subroutine fe_unpack_pair_tile
+
+   subroutine fe_pack_pair_shard(shard, dnn, lmem, xst, xed, yst, yed, buf)
+      ! shard(x, y, z, m) full-grid sub-tile -> buf, F order (lmem, dnn, yl, xl)
+      integer, intent(in) :: dnn, lmem, xst, xed, yst, yed
+      xb_type, intent(in) :: shard(num_lon, num_lat, dnn, lmem)
+      xb_type, intent(out) :: buf(*)
+      integer :: im, iz, iy, ix, pos
+      pos = 0
+      do ix = xst, xed
+         do iy = yst, yed
+            do iz = 1, dnn
+               do im = 1, lmem
+                  pos = pos + 1
+                  buf(pos) = shard(ix, iy, iz, im)
+               end do
+            end do
+         end do
+      end do
+   end subroutine fe_pack_pair_shard
+
+   subroutine fe_unpack_pair_shard(buf, shard, dnn, lmem, xst, xed, yst, yed)
+      integer, intent(in) :: dnn, lmem, xst, xed, yst, yed
+      xb_type, intent(in) :: buf(*)
+      xb_type, intent(out) :: shard(num_lon, num_lat, dnn, lmem)
+      integer :: im, iz, iy, ix, pos
+      pos = 0
+      do ix = xst, xed
+         do iy = yst, yed
+            do iz = 1, dnn
+               do im = 1, lmem
+                  pos = pos + 1
+                  shard(ix, iy, iz, im) = buf(pos)
+               end do
+            end do
+         end do
+      end do
+   end subroutine fe_unpack_pair_shard
+
+   subroutine fe_da_put_pairs(comm, tile, yst, yed, xst, xed, nmem, dnn, key_prefix)
+      integer, intent(in) :: comm, yst, yed, xst, xed, nmem, dnn
+      xb_type, intent(in) :: tile(nmem, dnn, yed - yst + 1, xed - xst + 1)
+      character(len=*), intent(in) :: key_prefix
+      integer :: rank, nprocs, p, pm, status, i, ierr
+      integer, allocatable :: bounds(:, :)
+      integer :: layout(1 + 4*FE_MAX_RANKS)
+      integer(kind=8) :: dims(4)
+      double precision :: t0
+      xb_type, allocatable :: buf(:)
+
+      call fe_init_types(comm)
+      call fe_open_all(comm)
+      call MPI_Comm_rank(comm, rank, ierr)
+      call MPI_Comm_size(comm, nprocs, ierr)
+      allocate (bounds(4, nprocs))
+      bounds = 0
+      bounds(1, rank + 1) = yst
+      bounds(2, rank + 1) = yed
+      bounds(3, rank + 1) = xst
+      bounds(4, rank + 1) = xed
+      call MPI_Allreduce(MPI_IN_PLACE, bounds, 4*nprocs, MPI_INTEGER, MPI_SUM, comm, ierr)
+      if (rank == 0) then
+         layout = 0
+         layout(1) = nprocs
+         do i = 1, nprocs
+            layout(1 + 4*(i - 1) + 1:1 + 4*(i - 1) + 4) = bounds(:, i)
+         end do
+      end if
+      call fe_publish_layout(comm, 'dida/layout/da', layout)
+      call fe_load_layout(comm, 'dida/layout/nn', 2)
+
+      do p = 1, fe_peer_nproc
+         pm = fe_peer_table(2, p) - fe_peer_table(1, p) + 1
+         if (pm <= 0) cycle
+         allocate (buf(pm*dnn*(yed - yst + 1)*(xed - xst + 1)))
+         call fe_pack_pair_tile(tile, nmem, dnn, yst, yed, xst, xed, &
+                                fe_peer_table(1, p), fe_peer_table(2, p), buf)
+         dims = [int(pm, 8), int(dnn, 8), int(yed - yst + 1, 8), int(xed - xst + 1, 8)]
+         t0 = MPI_Wtime()
+         call fe_client%put_tensor(trim(key_prefix)//'/s'//fe_i2s(rank)//'/d'//fe_i2s(p - 1), &
+                                   buf, dims, status)
+         fe_t_put = fe_t_put + (MPI_Wtime() - t0)
+         fe_nput = fe_nput + 1
+         if (status /= FS_DATA_OK) then
+            call fe_abort(comm, "pair put ('"//trim(key_prefix)//"') failed: "//fe_client%error_message())
+         end if
+         if (rank == 0 .and. p == 1) then
+            print '(a,i4,a,es22.14)', '[fe] chk pair-put s0/d0 pm=', pm, ' sum=', sum(real(buf, 8))
+         end if
+         deallocate (buf)
+      end do
+      deallocate (bounds)
+   end subroutine fe_da_put_pairs
+
+   subroutine fe_da_get_pairs(comm, tile, yst, yed, xst, xed, nmem, dnn, key_prefix)
+      integer, intent(in) :: comm, yst, yed, xst, xed, nmem, dnn
+      xb_type, intent(out) :: tile(nmem, dnn, yed - yst + 1, xed - xst + 1)
+      character(len=*), intent(in) :: key_prefix
+      integer :: rank, nprocs, p, pm, status, i, ierr
+      integer, allocatable :: bounds(:, :)
+      integer :: layout(1 + 4*FE_MAX_RANKS)
+      integer(kind=8) :: dims(4)
+      double precision :: t_start, t_budget, remaining
+      xb_type, allocatable :: buf(:)
+
+      call fe_init_types(comm)
+      call fe_open_all(comm)
+      call MPI_Comm_rank(comm, rank, ierr)
+      call MPI_Comm_size(comm, nprocs, ierr)
+      allocate (bounds(4, nprocs))
+      bounds = 0
+      bounds(1, rank + 1) = yst
+      bounds(2, rank + 1) = yed
+      bounds(3, rank + 1) = xst
+      bounds(4, rank + 1) = xed
+      call MPI_Allreduce(MPI_IN_PLACE, bounds, 4*nprocs, MPI_INTEGER, MPI_SUM, comm, ierr)
+      if (rank == 0) then
+         layout = 0
+         layout(1) = nprocs
+         do i = 1, nprocs
+            layout(1 + 4*(i - 1) + 1:1 + 4*(i - 1) + 4) = bounds(:, i)
+         end do
+      end if
+      call fe_publish_layout(comm, 'dida/layout/da', layout)
+      call fe_load_layout(comm, 'dida/layout/nn', 2)
+
+      t_budget = real(fe_wait_seconds(), 8)
+      t_start = MPI_Wtime()
+      do p = 1, fe_peer_nproc
+         pm = fe_peer_table(2, p) - fe_peer_table(1, p) + 1
+         if (pm <= 0) cycle
+         allocate (buf(pm*dnn*(yed - yst + 1)*(xed - xst + 1)))
+         dims = [int(pm, 8), int(dnn, 8), int(yed - yst + 1, 8), int(xed - xst + 1, 8)]
+         remaining = max(0.0_8, t_budget - (MPI_Wtime() - t_start))
+         call fe_client%get_tensor(trim(key_prefix)//'/s'//fe_i2s(p - 1)//'/d'//fe_i2s(rank), &
+                                   buf, dims, status, wait=.true., consume=.true., timeout=remaining)
+         fe_t_get = fe_t_get + (MPI_Wtime() - t_start)
+         fe_nget = fe_nget + 1
+         if (status /= FS_DATA_OK) then
+            call fe_abort(comm, "pair get ('"//trim(key_prefix)//"') failed: "//fe_client%error_message())
+         end if
+         call fe_unpack_pair_tile(buf, tile, nmem, dnn, yed - yst + 1, xed - xst + 1, &
+                                  fe_peer_table(1, p), fe_peer_table(2, p))
+         if (rank == 0 .and. p == 1) then
+            print '(a,i4,a,es22.14)', '[fe] chk pair-get s0/d0 pm=', pm, ' sum=', sum(real(buf, 8))
+         end if
+         deallocate (buf)
+      end do
+      deallocate (bounds)
+   end subroutine fe_da_get_pairs
+
+   subroutine fe_nn_put_pairs(comm, shard, mem_st, lmem, dnn, key_prefix)
+      integer, intent(in) :: comm, mem_st, lmem, dnn
+      yb_type, intent(in) :: shard(num_lon, num_lat, dnn, lmem)
+      character(len=*), intent(in) :: key_prefix
+      integer :: rank, nprocs, p, yl, xl, status, i, ierr
+      integer, allocatable :: shards(:, :)
+      integer :: layout(1 + 2*FE_MAX_RANKS)
+      integer(kind=8) :: dims(4)
+      double precision :: t0
+      yb_type, allocatable :: buf(:)
+
+      call fe_init_types(comm)
+      call fe_open_all(comm)
+      call MPI_Comm_rank(comm, rank, ierr)
+      call MPI_Comm_size(comm, nprocs, ierr)
+      allocate (shards(2, nprocs))
+      shards = 0
+      shards(1, rank + 1) = mem_st
+      shards(2, rank + 1) = mem_st + lmem - 1
+      call MPI_Allreduce(MPI_IN_PLACE, shards, 2*nprocs, MPI_INTEGER, MPI_SUM, comm, ierr)
+      if (rank == 0) then
+         layout = 0
+         layout(1) = nprocs
+         do i = 1, nprocs
+            layout(1 + 2*(i - 1) + 1) = shards(1, i)
+            layout(1 + 2*(i - 1) + 2) = shards(2, i)
+         end do
+      end if
+      call fe_publish_layout(comm, 'dida/layout/nn', layout)
+      call fe_load_layout(comm, 'dida/layout/da', 4)
+
+      do p = 1, fe_peer_nproc
+         yl = fe_peer_table(2, p) - fe_peer_table(1, p) + 1
+         xl = fe_peer_table(4, p) - fe_peer_table(3, p) + 1
+         if (yl <= 0 .or. xl <= 0) cycle
+         allocate (buf(lmem*dnn*yl*xl))
+         call fe_pack_pair_shard(shard, dnn, lmem, fe_peer_table(3, p), fe_peer_table(4, p), &
+                                 fe_peer_table(1, p), fe_peer_table(2, p), buf)
+         dims = [int(lmem, 8), int(dnn, 8), int(yl, 8), int(xl, 8)]
+         t0 = MPI_Wtime()
+         call fe_client%put_tensor(trim(key_prefix)//'/s'//fe_i2s(rank)//'/d'//fe_i2s(p - 1), &
+                                   buf, dims, status)
+         fe_t_put = fe_t_put + (MPI_Wtime() - t0)
+         fe_nput = fe_nput + 1
+         if (status /= FS_DATA_OK) then
+            call fe_abort(comm, "pair put ('"//trim(key_prefix)//"') failed: "//fe_client%error_message())
+         end if
+         if (rank == 0 .and. p == 1) then
+            print '(a,i4,a,es22.14)', '[fe] chk pair-put s0/d0 lmem=', lmem, ' sum=', sum(real(buf, 8))
+         end if
+         deallocate (buf)
+      end do
+      deallocate (shards)
+   end subroutine fe_nn_put_pairs
+
+   subroutine fe_nn_get_pairs(comm, shard, mem_st, lmem, dnn, key_prefix)
+      integer, intent(in) :: comm, mem_st, lmem, dnn
+      yb_type, intent(out) :: shard(num_lon, num_lat, dnn, lmem)
+      character(len=*), intent(in) :: key_prefix
+      integer :: rank, nprocs, p, yl, xl, status, i, ierr
+      integer, allocatable :: shards(:, :)
+      integer :: layout(1 + 2*FE_MAX_RANKS)
+      integer(kind=8) :: dims(4)
+      double precision :: t_start, t_budget, remaining
+      yb_type, allocatable :: buf(:)
+
+      call fe_init_types(comm)
+      call fe_open_all(comm)
+      call MPI_Comm_rank(comm, rank, ierr)
+      call MPI_Comm_size(comm, nprocs, ierr)
+      allocate (shards(2, nprocs))
+      shards = 0
+      shards(1, rank + 1) = mem_st
+      shards(2, rank + 1) = mem_st + lmem - 1
+      call MPI_Allreduce(MPI_IN_PLACE, shards, 2*nprocs, MPI_INTEGER, MPI_SUM, comm, ierr)
+      if (rank == 0) then
+         layout = 0
+         layout(1) = nprocs
+         do i = 1, nprocs
+            layout(1 + 2*(i - 1) + 1) = shards(1, i)
+            layout(1 + 2*(i - 1) + 2) = shards(2, i)
+         end do
+      end if
+      call fe_publish_layout(comm, 'dida/layout/nn', layout)
+      call fe_load_layout(comm, 'dida/layout/da', 4)
+
+      t_budget = real(fe_wait_seconds(), 8)
+      t_start = MPI_Wtime()
+      do p = 1, fe_peer_nproc
+         yl = fe_peer_table(2, p) - fe_peer_table(1, p) + 1
+         xl = fe_peer_table(4, p) - fe_peer_table(3, p) + 1
+         if (yl <= 0 .or. xl <= 0) cycle
+         allocate (buf(lmem*dnn*yl*xl))
+         dims = [int(lmem, 8), int(dnn, 8), int(yl, 8), int(xl, 8)]
+         remaining = max(0.0_8, t_budget - (MPI_Wtime() - t_start))
+         call fe_client%get_tensor(trim(key_prefix)//'/s'//fe_i2s(p - 1)//'/d'//fe_i2s(rank), &
+                                   buf, dims, status, wait=.true., consume=.true., timeout=remaining)
+         fe_t_get = fe_t_get + (MPI_Wtime() - t_start)
+         fe_nget = fe_nget + 1
+         if (status /= FS_DATA_OK) then
+            call fe_abort(comm, "pair get ('"//trim(key_prefix)//"') failed: "//fe_client%error_message())
+         end if
+         call fe_unpack_pair_shard(buf, shard, dnn, lmem, fe_peer_table(3, p), fe_peer_table(4, p), &
+                                   fe_peer_table(1, p), fe_peer_table(2, p))
+         if (rank == 0 .and. p == 1) then
+            print '(a,i4,a,es22.14)', '[fe] chk pair-get s0/d0 lmem=', lmem, ' sum=', sum(real(buf, 8))
+         end if
+         deallocate (buf)
+      end do
+      deallocate (shards)
+   end subroutine fe_nn_get_pairs
+
+#else
    ! Stub bodies: the build had no FE SDK (WITH_FE_SDK undefined). The legacy
    ! middleware paths are unaffected; a namelist asking for 'fe' fails fast
    ! with an actionable message instead of a link error at first call.
@@ -558,6 +940,34 @@ contains
       character(len=*), intent(in) :: key
       call fe_stub_abort(comm, "fe_da_put('"//trim(key)//"')")
    end subroutine fe_da_put
+
+   subroutine fe_da_put_pairs(comm, tile, yst, yed, xst, xed, nmem, dnn, key_prefix)
+      integer, intent(in) :: comm, yst, yed, xst, xed, nmem, dnn
+      xb_type, intent(in) :: tile(nmem, dnn, yed - yst + 1, xed - xst + 1)
+      character(len=*), intent(in) :: key_prefix
+      call fe_stub_abort(comm, "fe_da_put_pairs('"//trim(key_prefix)//"')")
+   end subroutine fe_da_put_pairs
+
+   subroutine fe_da_get_pairs(comm, tile, yst, yed, xst, xed, nmem, dnn, key_prefix)
+      integer, intent(in) :: comm, yst, yed, xst, xed, nmem, dnn
+      xb_type, intent(out) :: tile(nmem, dnn, yed - yst + 1, xed - xst + 1)
+      character(len=*), intent(in) :: key_prefix
+      call fe_stub_abort(comm, "fe_da_get_pairs('"//trim(key_prefix)//"')")
+   end subroutine fe_da_get_pairs
+
+   subroutine fe_nn_put_pairs(comm, shard, mem_st, lmem, dnn, key_prefix)
+      integer, intent(in) :: comm, mem_st, lmem, dnn
+      yb_type, intent(in) :: shard(num_lon, num_lat, dnn, lmem)
+      character(len=*), intent(in) :: key_prefix
+      call fe_stub_abort(comm, "fe_nn_put_pairs('"//trim(key_prefix)//"')")
+   end subroutine fe_nn_put_pairs
+
+   subroutine fe_nn_get_pairs(comm, shard, mem_st, lmem, dnn, key_prefix)
+      integer, intent(in) :: comm, mem_st, lmem, dnn
+      yb_type, intent(out) :: shard(num_lon, num_lat, dnn, lmem)
+      character(len=*), intent(in) :: key_prefix
+      call fe_stub_abort(comm, "fe_nn_get_pairs('"//trim(key_prefix)//"')")
+   end subroutine fe_nn_get_pairs
 
    subroutine fe_da_get(comm, tile, yst, yed, xst, xed, nmem, dnn, key)
       integer, intent(in) :: comm, yst, yed, xst, xed, nmem, dnn
