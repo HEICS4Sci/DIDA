@@ -215,7 +215,7 @@ contains
    subroutine sr_put_root(comm, buffer, dims, key)
       integer, intent(in) :: comm
       xb_type, intent(in) :: buffer(:)
-      integer, intent(in) :: dims(4)
+      integer, intent(in) :: dims(:)
       character(len=*), intent(in) :: key
       integer :: rank, ierr
       integer(kind=enum_kind) :: status
@@ -233,7 +233,7 @@ contains
    subroutine sr_get_root(comm, buffer, dims, key)
       integer, intent(in) :: comm
       xb_type, intent(out) :: buffer(:)
-      integer, intent(in) :: dims(4)
+      integer, intent(in) :: dims(:)
       character(len=*), intent(in) :: key
       integer :: rank, tries, ierr
       integer(kind=enum_kind) :: status
@@ -656,6 +656,12 @@ contains
    ! ---- rank0-centralized path (default; mirrors fe_coupler) ----------------
    ! Rank 0 gathers its side's decomposition into one global tensor, puts it
    ! under a single key, and the receiving rank 0 gets it and scatters.
+   !
+   ! The global field is published as a 1-D tensor: the official SmartRedis
+   ! Fortran client always passes SRMemLayoutFortranContiguous and transposes
+   ! multi-dimensional tensors client-side (a full copy when the leading dim
+   ! is >1). The payload bytes and flat layout are identical to the FE 4-D
+   ! tensor; 1-D keeps the transport comparison free of that layout cost.
 
    subroutine sr_pack_tile(tile, tile_bounds, nmem, dnn, global_buffer)
       xb_type, intent(in) :: tile(*)
@@ -783,7 +789,7 @@ contains
       character(len=*), intent(in) :: key
       integer :: rank, nprocs, p, ierr
       integer, allocatable :: bounds(:, :)
-      integer :: tile_count, dims(4)
+      integer :: tile_count, dims(1)
       integer(kind=8) :: total
       double precision :: t0
       xb_type, allocatable :: global_buffer(:), tile_buffer(:)
@@ -800,7 +806,7 @@ contains
       call MPI_Allreduce(MPI_IN_PLACE, bounds, 4*nprocs, MPI_INTEGER, MPI_SUM, comm, ierr)
 
       total = int(nmem, 8)*int(dnn, 8)*int(num_lat, 8)*int(num_lon, 8)
-      dims = [nmem, dnn, num_lat, num_lon]
+      dims = [int(total, 4)]
       if (rank == 0) allocate (global_buffer(total))
 
       t0 = MPI_Wtime()
@@ -834,7 +840,7 @@ contains
       character(len=*), intent(in) :: key
       integer :: rank, nprocs, p, ierr
       integer, allocatable :: bounds(:, :)
-      integer :: tile_count, dims(4)
+      integer :: tile_count, dims(1)
       integer(kind=8) :: total
       double precision :: t1
       xb_type, allocatable :: global_buffer(:), tile_buffer(:)
@@ -851,7 +857,7 @@ contains
       call MPI_Allreduce(MPI_IN_PLACE, bounds, 4*nprocs, MPI_INTEGER, MPI_SUM, comm, ierr)
 
       total = int(nmem, 8)*int(dnn, 8)*int(num_lat, 8)*int(num_lon, 8)
-      dims = [nmem, dnn, num_lat, num_lon]
+      dims = [int(total, 4)]
       if (rank == 0) allocate (global_buffer(total))
 
       call sr_get_root(comm, global_buffer, dims, key)
@@ -881,7 +887,7 @@ contains
       character(len=*), intent(in) :: key
       integer :: rank, nprocs, p, ierr
       integer, allocatable :: shards(:, :)
-      integer :: slab_count, dims(4)
+      integer :: slab_count, dims(1)
       integer(kind=8) :: total
       double precision :: t0
       yb_type, allocatable :: global_buffer(:), slab_buffer(:)
@@ -897,7 +903,7 @@ contains
 
       slab_count = lmem*dnn*num_lat*num_lon
       total = int(svr_ensemble, 8)*int(dnn, 8)*int(num_lat, 8)*int(num_lon, 8)
-      dims = [svr_ensemble, dnn, num_lat, num_lon]
+      dims = [int(total, 4)]
       if (rank == 0) allocate (global_buffer(total))
 
       t0 = MPI_Wtime()
@@ -932,7 +938,7 @@ contains
       character(len=*), intent(in) :: key
       integer :: rank, nprocs, p, ierr
       integer, allocatable :: shards(:, :)
-      integer :: slab_count, dims(4)
+      integer :: slab_count, dims(1)
       integer(kind=8) :: total
       double precision :: t1
       yb_type, allocatable :: global_buffer(:), slab_buffer(:)
@@ -948,7 +954,7 @@ contains
 
       slab_count = lmem*dnn*num_lat*num_lon
       total = int(svr_ensemble, 8)*int(dnn, 8)*int(num_lat, 8)*int(num_lon, 8)
-      dims = [svr_ensemble, dnn, num_lat, num_lon]
+      dims = [int(total, 4)]
       if (rank == 0) allocate (global_buffer(total))
 
       call sr_get_root(comm, global_buffer, dims, key)
