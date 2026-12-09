@@ -10,6 +10,7 @@ program dida
   use da_coupler
   use nn_coupler
   use fe_coupler
+  use sr_coupler
   use string
   use dida_timing_mod
   use letkf_workspace_mod
@@ -226,15 +227,19 @@ program dida
 
       call dida_timing_print_summary()
 
-      if (fe_enabled()) then
-        ! Engine two-task mode: this follower never reaches the tail below
+      if (fe_enabled() .or. sr_enabled()) then
+        ! Driver two-task mode: this follower never reaches the tail below
         ! (the DA task keeps writing dida.summary there), so print this
         ! task's summary under a role-specific name, then park: a coupled
         ! follower returning on its own is a lifecycle protocol failure.
         if (GPTLpr_summary_enabled) then
           call GPTLpr_summary_file(MPI_COMM_WORLD, "dida-nn.summary")
         end if
-        call fe_park(atm_groupmember%atm_subcomm)
+        if (sr_enabled()) then
+          call sr_park(atm_groupmember%atm_subcomm)
+        else
+          call fe_park(atm_groupmember%atm_subcomm)
+        end if
       end if
     end if
   else

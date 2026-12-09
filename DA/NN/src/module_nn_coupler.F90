@@ -43,6 +43,7 @@ module nn_coupler
   use fengwu_fortran
   use fuxi_fortran
   use fe_coupler
+  use sr_coupler
   use dida_timing_mod
   implicit none
 
@@ -205,8 +206,8 @@ contains
     if (trim(comm_middleware) == 'gtc-dbg') then
       allocate(gtc_dbg_nn_recv_buf(local_nlon, local_nlat, dnn_max, local_nmem))
     end if
-    if (fe_enabled()) then
-      ! FE transport stages sends through the same buffer shape as GTC.
+    if (fe_enabled() .or. sr_enabled()) then
+      ! FE/SmartSim transports stage sends through the same buffer shape as GTC.
       allocate(c_send_buf(local_nlon, local_nlat, dnn_max, local_nmem))
     end if
     call end_log_and_timing(TID_NN_COMM_INIT)
@@ -392,7 +393,7 @@ contains
 
     data_io_uses_c_send_buf = .false.
     if (nn_model_kind == NN_MODEL_FUXI .and. (trim(comm_middleware) == 'gtc' .or. &
-        trim(comm_middleware) == 'gtc-dbg' .or. fe_enabled())) then
+        trim(comm_middleware) == 'gtc-dbg' .or. fe_enabled() .or. sr_enabled())) then
       if (nn_model_out_ch /= dnn_max) then
         call log_error_root("fuxi out_ch must equal dnn_max for gtc buffer reuse, got out_ch="//to_str(nn_model_out_ch)// &
           " dnn_max="//to_str(dnn_max))
@@ -412,7 +413,7 @@ contains
     call end_log_and_timing(TID_NN_MODEL_INIT)
     call GPTLstop("nn_model_init")
 
-    if ((.not. decouple_enabled) .and. (.not. fe_enabled()) .and. DIDA_gbar_enabled) then
+    if ((.not. decouple_enabled) .and. (.not. fe_enabled() .and. .not. sr_enabled()) .and. DIDA_gbar_enabled) then
       call GPTLstart("nn_gbar_before_init_members")
       call begin_log_and_timing(TID_GBAR_BEFORE_INIT)
       call MPI_Barrier(MPI_COMM_WORLD, ierr)
@@ -468,7 +469,7 @@ contains
                 if (trim(comm_middleware) == 'gtc' .or. trim(comm_middleware) == 'gtc-dbg') then
                   c_send_buf(ix, iy, iz, 1) = real(perlin_out_1d(idx), kind=kind(c_send_buf))
                 end if
-                if (fe_enabled()) then
+                if (fe_enabled() .or. sr_enabled()) then
                   c_send_buf(ix, iy, iz, 1) = real(perlin_out_1d(idx), kind=kind(c_send_buf))
                 end if
                 if (trim(comm_middleware) == 'mct' .or. trim(comm_middleware) == 'gtc-dbg') then
@@ -515,7 +516,7 @@ contains
                 end do
               end do
             end if
-            if (fe_enabled()) then
+            if (fe_enabled() .or. sr_enabled()) then
               do iz = 1, dnn_max
                 do iy = 1, local_nlat
                   do ix = 1, local_nlon
@@ -542,8 +543,8 @@ contains
         call end_log_and_timing(TID_NN_INIT_SEND)
         call GPTLstop("nn_init_members_send")    
       else
-        if (fe_enabled()) then
-          call log_error_root("comm_middleware='fe' requires init_from_nn=.true. (DA side aborts too)")
+        if (fe_enabled() .or. sr_enabled()) then
+          call log_error_root("comm_middleware='"//trim(comm_middleware)//"' requires init_from_nn=.true. (DA side aborts too)")
           call MPI_Abort(MPI_COMM_WORLD, 96, nn_ierr)
         end if
         if (trim(comm_middleware) == 'gt') then
@@ -608,7 +609,7 @@ contains
       if (ts < restart_ts .and. ts /= 1) cycle
 
 
-      if ((.not. decouple_enabled) .and. (.not. fe_enabled()) .and. DIDA_gbar_enabled) then
+      if ((.not. decouple_enabled) .and. (.not. fe_enabled() .and. .not. sr_enabled()) .and. DIDA_gbar_enabled) then
         call GPTLstart("nn_gbar_before_recv_from_letkf")
         call begin_log_and_timing(TID_GBAR_BEFORE_RECV, to_str(ts))
         call MPI_Barrier(MPI_COMM_WORLD, ierr)
@@ -636,7 +637,7 @@ contains
         call GPTLstop("nn_predict")
       end if
 
-      if ((.not. decouple_enabled) .and. (.not. fe_enabled()) .and. DIDA_gbar_enabled) then
+      if ((.not. decouple_enabled) .and. (.not. fe_enabled() .and. .not. sr_enabled()) .and. DIDA_gbar_enabled) then
         call GPTLstart("nn_gbar_before_send_to_letkf")
         call begin_log_and_timing(TID_GBAR_BEFORE_SEND, to_str(ts))
         call MPI_Barrier(MPI_COMM_WORLD, ierr)
@@ -746,7 +747,11 @@ contains
     integer, intent(in) :: gt_tag
     integer, intent(in) :: MPI_NN_GROUP
     ! --- FE recv (engine two-task mode): one full global tensor per cycle ---
-    if (fe_enabled()) then
+    if (sr_enabled()) then
+      data_in = 0.0
+      call sr_nn_get_pairs(MPI_NN_GROUP, data_in, mem_st, local_nmem, nn_model_in_ch, &
+                           "dida/da2nn/ts"//to_str(gt_tag - 6001))
+    else if (fe_enabled()) then
       data_in = 0.0
       if (fe_a2a()) then
         call fe_nn_get_pairs(MPI_NN_GROUP, data_in, mem_st, local_nmem, nn_model_in_ch, &
@@ -790,14 +795,21 @@ contains
       logical :: send_init
       send_init = .false.
       if (present(from_init)) send_init = from_init
-      ! --- FE send (engine two-task mode): init exchange is tag 9002 ---
-      if (fe_enabled()) then
+      ! --- FE/SmartSim send (driver two-task mode): init exchange is tag 9002 ---
+      if (sr_enabled() .or. fe_enabled()) then
         if (.not. send_init) then
           if (nn_model_kind /= NN_MODEL_FUXI) then
             c_send_buf(:,:,:,:) = data_out(:,:,1:dnn_max,:)
           end if
         end if
-        if (fe_a2a()) then
+        if (sr_enabled()) then
+          if (send_init) then
+            call sr_nn_put_pairs(nn_fe_comm, c_send_buf, mem_st, local_nmem, dnn_max, "dida/nn2da/init")
+          else
+            call sr_nn_put_pairs(nn_fe_comm, c_send_buf, mem_st, local_nmem, dnn_max, &
+                                 "dida/nn2da/ts"//to_str(gt_tag - 8001))
+          end if
+        else if (fe_a2a()) then
           if (send_init) then
             call fe_nn_put_pairs(nn_fe_comm, c_send_buf, mem_st, local_nmem, dnn_max, "dida/nn2da/init")
           else

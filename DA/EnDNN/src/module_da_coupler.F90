@@ -45,6 +45,7 @@ module da_coupler
    use grid_transfer  ! grid_transfer 模块提供 gt_* 类型和子程序
    use gtc             ! GTC (C++ grid transfer)
    use fe_coupler      ! FusionEngine tensor-store transport (comm_middleware='fe')
+   use sr_coupler      ! SmartSim/SmartRedis direct transport (comm_middleware='smartsim')
    use iso_c_binding
    use check_nan_mod
    use dida_timing_mod
@@ -593,7 +594,7 @@ contains
       call end_log_and_timing(TID_DAFATM_COUPLING_INIT)
       call GPTLstop("dafatm_coupling_init")
 
-      if ((.not. decouple_enabled) .and. (.not. ai_use_python) .and. (.not. fe_enabled()) .and. DIDA_gbar_enabled) then
+      if ((.not. decouple_enabled) .and. (.not. ai_use_python) .and. (.not. fe_enabled() .and. .not. sr_enabled()) .and. DIDA_gbar_enabled) then
          call GPTLstart("letkf_gbar_before_init_members")
          call begin_log_and_timing(TID_GBAR_BEFORE_INIT)
          call MPI_Barrier(MPI_COMM_WORLD, ierr)
@@ -663,7 +664,7 @@ contains
             call GPTLstop("da_lbar_after_da")
          end if
          
-         if ((.not. decouple_enabled) .and. (.not. ai_use_python) .and. (.not. fe_enabled()) .and. DIDA_gbar_enabled) then
+         if ((.not. decouple_enabled) .and. (.not. ai_use_python) .and. (.not. fe_enabled() .and. .not. sr_enabled()) .and. DIDA_gbar_enabled) then
             call GPTLstart("letkf_gbar_before_send_to_nn")
             call begin_log_and_timing(TID_GBAR_BEFORE_SEND, to_str(ts))
             call MPI_Barrier(MPI_COMM_WORLD, ierr)
@@ -710,7 +711,7 @@ contains
             call GPTLstop("letkf_output")
          end if
          
-         if ((.not. decouple_enabled) .and. (.not. ai_use_python) .and. (.not. fe_enabled()) .and. DIDA_gbar_enabled) then
+         if ((.not. decouple_enabled) .and. (.not. ai_use_python) .and. (.not. fe_enabled() .and. .not. sr_enabled()) .and. DIDA_gbar_enabled) then
             call GPTLstart("letkf_gbar_before_recv_from_nn")
             call begin_log_and_timing(TID_GBAR_BEFORE_RECV, to_str(ts))
             call MPI_Barrier(MPI_COMM_WORLD, ierr)
@@ -760,7 +761,9 @@ contains
       end if
       if (allocated(gtc_dbg_recv_buf)) deallocate (gtc_dbg_recv_buf)
 
-      if (fe_enabled()) then
+      if (sr_enabled()) then
+         call sr_finish(MPI_DA_GROUP)
+      else if (fe_enabled()) then
          ! Rank 0 of the DA task closes the FE client and logs the
          ! transport statistics (puts/gets, pack/put/get/scatter seconds).
          call fe_finish(MPI_DA_GROUP)
@@ -774,9 +777,9 @@ contains
             call end_log_and_timing(TID_LETKF_INIT_RECV)
             call GPTLstop("letkf_init_members_recv")
          else
-            if (fe_enabled()) then
-               call log_error_root("comm_middleware='fe' requires init_from_nn=.true. "// &
-                  "(the perlin/offline init exchange is not ported to the FE transport)")
+            if (fe_enabled() .or. sr_enabled()) then
+               call log_error_root("comm_middleware='"//trim(comm_middleware)//"' requires init_from_nn=.true. "// &
+                  "(the perlin/offline init exchange is not ported to this transport)")
                call MPI_Abort(MPI_DA_GROUP, 96, ierr)
             end if
             if (online_perlin_enabled) then
@@ -950,7 +953,16 @@ contains
       subroutine letkf_recv_from_nn(gt_tag)
          integer, intent(in) :: gt_tag
          ! --- FE recv (engine two-task mode): init exchange is tag 9002 ---
-         if (fe_enabled()) then
+         if (sr_enabled()) then
+            data_from_svr = 0.0
+            if (gt_tag == 9002) then
+               call sr_da_get_pairs(MPI_DA_GROUP, data_from_svr(1:svr_ensemble, 1:dnn_max, 1:local_nlat, 1:local_nlon), &
+                  yst, yed, xst, xed, svr_ensemble, dnn_max, "dida/nn2da/init")
+            else
+               call sr_da_get_pairs(MPI_DA_GROUP, data_from_svr(1:svr_ensemble, 1:dnn_max, 1:local_nlat, 1:local_nlon), &
+                  yst, yed, xst, xed, svr_ensemble, dnn_max, "dida/nn2da/ts"//to_str(gt_tag - 8001))
+            end if
+         else if (fe_enabled()) then
             data_from_svr = 0.0
             if (fe_a2a()) then
                if (gt_tag == 9002) then
@@ -1019,7 +1031,10 @@ contains
       subroutine letkf_send_to_nn(gt_tag)
          integer, intent(in) :: gt_tag
          ! --- FE send (engine two-task mode): one full global tensor per cycle ---
-         if (fe_enabled()) then
+         if (sr_enabled()) then
+            call sr_da_put_pairs(MPI_DA_GROUP, data_to_svr(1:svr_ensemble, 1:dnn_max, 1:local_nlat, 1:local_nlon), &
+               yst, yed, xst, xed, svr_ensemble, dnn_max, "dida/da2nn/ts"//to_str(gt_tag - 6001))
+         else if (fe_enabled()) then
             if (fe_a2a()) then
                call fe_da_put_pairs(MPI_DA_GROUP, data_to_svr(1:svr_ensemble, 1:dnn_max, 1:local_nlat, 1:local_nlon), &
                   yst, yed, xst, xed, svr_ensemble, dnn_max, "dida/da2nn/ts"//to_str(gt_tag - 6001))
@@ -1226,9 +1241,11 @@ contains
                n_start = n_start + da_var_lev(i)
             end do
          else if (trim(comm_middleware) == 'gt' .or. trim(comm_middleware) == 'gtc' &
-                 .or. trim(comm_middleware) == 'fe') then
-            ! 'fe' fills data_from_svr with the same global tensor layout as gtc
-            ! (fe_da_get unpack), so the extraction and halo fill are identical.
+                 .or. trim(comm_middleware) == 'fe' &
+                 .or. trim(comm_middleware) == 'smartsim') then
+            ! 'fe'/'smartsim' fill data_from_svr with the same global tensor
+            ! layout as gtc (fe_da_get/sr_da_get_pairs unpack), so the
+            ! extraction and halo fill are identical.
             n_start = 0
             do i = 1, da_nvar
                do iz = 1, da_var_lev(i)
