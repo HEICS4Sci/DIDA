@@ -30,7 +30,8 @@ module sr_coupler
 
    private
 
-   public :: sr_enabled, sr_role, sr_client_built
+   public :: sr_enabled, sr_role, sr_client_built, sr_a2a
+   public :: sr_da_put, sr_da_get, sr_nn_put, sr_nn_get
    public :: sr_da_put_pairs, sr_da_get_pairs
    public :: sr_nn_put_pairs, sr_nn_get_pairs
    public :: sr_finish, sr_park
@@ -38,7 +39,8 @@ module sr_coupler
    ! Cumulative statistics (rank 0 only), seconds via MPI_Wtime. Kept in the
    ! same spirit as fe_coupler so the A/B collector greps one format.
    integer, save :: sr_nput = 0, sr_nget = 0
-   double precision, save :: sr_t_pack = 0, sr_t_put = 0, sr_t_get = 0
+   double precision, save :: sr_t_pack = 0, sr_t_put = 0, sr_t_get = 0, sr_t_scatter = 0
+   integer, save :: sr_mpi_type = -1
 
 #ifdef WITH_SMARTREDIS
    type(client_type), save :: sr_client
@@ -54,6 +56,18 @@ contains
    logical function sr_enabled()
       sr_enabled = (trim(comm_middleware) == 'smartsim')
    end function sr_enabled
+
+   ! DIDA_SR_A2A=1 selects the per-pair parallel all-to-all exchange that
+   ! mirrors fe_coupler's a2a path. Default off = the rank0-centralized
+   ! whole-global tensor path (also the FE default), so the two transports
+   ! can be compared with the same aggregation scheme.
+   logical function sr_a2a()
+      character(len=8) :: buffer
+      integer :: status
+      sr_a2a = .false.
+      call get_environment_variable('DIDA_SR_A2A', buffer, status=status)
+      if (status == 0 .and. trim(adjustl(buffer)) == '1') sr_a2a = .true.
+   end function sr_a2a
 
    logical function sr_client_built()
 #ifdef WITH_SMARTREDIS
@@ -112,6 +126,34 @@ contains
       call sr_stub_abort(comm, "sr_nn_get_pairs('"//trim(key_prefix)//"')")
    end subroutine sr_nn_get_pairs
 
+   subroutine sr_da_put(comm, tile, yst, yed, xst, xed, nmem, dnn, key)
+      integer, intent(in) :: comm, yst, yed, xst, xed, nmem, dnn
+      xb_type, intent(in) :: tile(nmem, dnn, yed - yst + 1, xed - xst + 1)
+      character(len=*), intent(in) :: key
+      call sr_stub_abort(comm, "sr_da_put('"//trim(key)//"')")
+   end subroutine sr_da_put
+
+   subroutine sr_da_get(comm, tile, yst, yed, xst, xed, nmem, dnn, key)
+      integer, intent(in) :: comm, yst, yed, xst, xed, nmem, dnn
+      xb_type, intent(out) :: tile(nmem, dnn, yed - yst + 1, xed - xst + 1)
+      character(len=*), intent(in) :: key
+      call sr_stub_abort(comm, "sr_da_get('"//trim(key)//"')")
+   end subroutine sr_da_get
+
+   subroutine sr_nn_put(comm, shard, mem_st, lmem, dnn, key)
+      integer, intent(in) :: comm, mem_st, lmem, dnn
+      yb_type, intent(in) :: shard(num_lon, num_lat, dnn, lmem)
+      character(len=*), intent(in) :: key
+      call sr_stub_abort(comm, "sr_nn_put('"//trim(key)//"')")
+   end subroutine sr_nn_put
+
+   subroutine sr_nn_get(comm, shard, mem_st, lmem, dnn, key)
+      integer, intent(in) :: comm, mem_st, lmem, dnn
+      yb_type, intent(out) :: shard(num_lon, num_lat, dnn, lmem)
+      character(len=*), intent(in) :: key
+      call sr_stub_abort(comm, "sr_nn_get('"//trim(key)//"')")
+   end subroutine sr_nn_get
+
    subroutine sr_finish(comm)
       integer, intent(in) :: comm
       if (sr_role() /= '') then
@@ -141,6 +183,82 @@ contains
       if (status == 0) read (buffer, *, iostat=status) seconds
       if (status /= 0 .or. seconds <= 0) seconds = 600
    end function sr_wait_seconds
+
+   subroutine sr_init_types(comm)
+      integer, intent(in) :: comm
+      if (sr_mpi_type >= 0) return
+      if (xb_size == 4 .and. yb_size == 4) then
+         sr_mpi_type = MPI_REAL
+      else if (xb_size == 8 .and. yb_size == 8) then
+         sr_mpi_type = MPI_REAL8
+      else
+         call sr_abort(comm, "mixed xb/yb precisions are not supported")
+      end if
+   end subroutine sr_init_types
+
+   ! Centralized path: only rank 0 owns the SmartRedis client. Non-root ranks
+   ! exchange with it over the task communicator (MPI gather/scatter).
+   subroutine sr_open_root(comm)
+      integer, intent(in) :: comm
+      integer :: rank, ierr
+      integer(kind=enum_kind) :: status
+      call MPI_Comm_rank(comm, rank, ierr)
+      if (rank /= 0) return
+      if (sr_client_open) return
+      status = sr_client%initialize(.false., 'dida-sr')
+      if (status /= SRNoError) then
+         call sr_abort(comm, "root SmartRedis client init failed (SSDB injected by the SmartSim driver?)")
+      end if
+      sr_client_open = .true.
+   end subroutine sr_open_root
+
+   subroutine sr_put_root(comm, buffer, dims, key)
+      integer, intent(in) :: comm
+      xb_type, intent(in) :: buffer(:)
+      integer, intent(in) :: dims(4)
+      character(len=*), intent(in) :: key
+      integer :: rank, ierr
+      integer(kind=enum_kind) :: status
+      double precision :: t0
+      call MPI_Comm_rank(comm, rank, ierr)
+      if (rank /= 0) return
+      call sr_open_root(comm)
+      t0 = MPI_Wtime()
+      status = sr_client%put_tensor(trim(key), buffer, dims)
+      sr_t_put = sr_t_put + (MPI_Wtime() - t0)
+      if (status /= SRNoError) call sr_abort(comm, "put_tensor('"//trim(key)//"') failed")
+      sr_nput = sr_nput + 1
+   end subroutine sr_put_root
+
+   subroutine sr_get_root(comm, buffer, dims, key)
+      integer, intent(in) :: comm
+      xb_type, intent(out) :: buffer(:)
+      integer, intent(in) :: dims(4)
+      character(len=*), intent(in) :: key
+      integer :: rank, tries, ierr
+      integer(kind=enum_kind) :: status
+      logical :: exists
+      double precision :: t0, t_start, remaining
+      call MPI_Comm_rank(comm, rank, ierr)
+      if (rank /= 0) return
+      call sr_open_root(comm)
+      t0 = MPI_Wtime()
+      t_start = t0
+      do
+         remaining = real(sr_wait_seconds(), 8) - (MPI_Wtime() - t_start)
+         if (remaining <= 0) call sr_abort(comm, "root get ('"//trim(key)//"') deadline expired")
+         tries = max(1, int(remaining*1000.0_8/real(SR_POLL_MS)))
+         status = sr_client%poll_key(trim(key), SR_POLL_MS, tries, exists)
+         if (status /= SRNoError) call sr_abort(comm, "poll ('"//trim(key)//"') failed")
+         if (exists) exit
+      end do
+      status = sr_client%unpack_tensor(trim(key), buffer, dims)
+      if (status /= SRNoError) call sr_abort(comm, "unpack ('"//trim(key)//"') failed")
+      status = sr_client%delete_tensor(trim(key))
+      if (status /= SRNoError) call sr_abort(comm, "consume-delete ('"//trim(key)//"') failed")
+      sr_t_get = sr_t_get + (MPI_Wtime() - t0)
+      sr_nget = sr_nget + 1
+   end subroutine sr_get_root
 
    subroutine sr_open_all(comm)
       ! Every rank initializes its own SmartRedis client. The endpoint comes
@@ -535,6 +653,329 @@ contains
       deallocate (shards)
    end subroutine sr_nn_get_pairs
 
+   ! ---- rank0-centralized path (default; mirrors fe_coupler) ----------------
+   ! Rank 0 gathers its side's decomposition into one global tensor, puts it
+   ! under a single key, and the receiving rank 0 gets it and scatters.
+
+   subroutine sr_pack_tile(tile, tile_bounds, nmem, dnn, global_buffer)
+      xb_type, intent(in) :: tile(*)
+      integer, intent(in) :: tile_bounds(4), nmem, dnn
+      xb_type, intent(out) :: global_buffer(*)
+      integer :: m, iz, iy, ix, gy, gx, tile_pos
+      integer(kind=8) :: mspan, zspan, global_pos
+      mspan = int(dnn, 8)*int(num_lat, 8)*int(num_lon, 8)
+      zspan = int(num_lat, 8)*int(num_lon, 8)
+      tile_pos = 0
+      do ix = 1, tile_bounds(4) - tile_bounds(3) + 1
+         gx = tile_bounds(3) + ix - 1
+         do iy = 1, tile_bounds(2) - tile_bounds(1) + 1
+            gy = tile_bounds(1) + iy - 1
+            do iz = 1, dnn
+               do m = 1, nmem
+                  tile_pos = tile_pos + 1
+                  global_pos = int(m - 1, 8)*mspan + int(iz - 1, 8)*zspan &
+                              + int(gy - 1, 8)*int(num_lon, 8) + int(gx - 1, 8) + 1
+                  global_buffer(global_pos) = tile(tile_pos)
+               end do
+            end do
+         end do
+      end do
+   end subroutine sr_pack_tile
+
+   subroutine sr_unpack_tile(tile, tile_bounds, nmem, dnn, global_buffer)
+      xb_type, intent(out) :: tile(*)
+      integer, intent(in) :: tile_bounds(4), nmem, dnn
+      xb_type, intent(in) :: global_buffer(*)
+      integer :: m, iz, iy, ix, gy, gx, tile_pos
+      integer(kind=8) :: mspan, zspan, global_pos
+      mspan = int(dnn, 8)*int(num_lat, 8)*int(num_lon, 8)
+      zspan = int(num_lat, 8)*int(num_lon, 8)
+      tile_pos = 0
+      do ix = 1, tile_bounds(4) - tile_bounds(3) + 1
+         gx = tile_bounds(3) + ix - 1
+         do iy = 1, tile_bounds(2) - tile_bounds(1) + 1
+            gy = tile_bounds(1) + iy - 1
+            do iz = 1, dnn
+               do m = 1, nmem
+                  tile_pos = tile_pos + 1
+                  global_pos = int(m - 1, 8)*mspan + int(iz - 1, 8)*zspan &
+                              + int(gy - 1, 8)*int(num_lon, 8) + int(gx - 1, 8) + 1
+                  tile(tile_pos) = global_buffer(global_pos)
+               end do
+            end do
+         end do
+      end do
+   end subroutine sr_unpack_tile
+
+   subroutine sr_pack_slab(shard, nmem, dnn, slab_buffer, mem_offset)
+      integer, intent(in) :: nmem, dnn
+      yb_type, intent(in) :: shard(num_lon, num_lat, dnn, nmem)
+      integer, intent(in), optional :: mem_offset
+      yb_type, intent(out) :: slab_buffer(*)
+      integer :: im, iz, iy, ix, slab_pos
+      integer(kind=8) :: base, plane, global_pos
+      plane = int(nmem, 8)*int(dnn, 8)
+      base = 0
+      if (present(mem_offset)) base = int(mem_offset - 1, 8)*plane
+      slab_pos = 0
+      do im = 1, nmem
+         do iz = 1, dnn
+            do iy = 1, num_lat
+               do ix = 1, num_lon
+                  slab_pos = slab_pos + 1
+                  if (present(mem_offset)) then
+                     global_pos = base + slab_pos
+                     slab_buffer(global_pos) = shard(ix, iy, iz, im)
+                  else
+                     slab_buffer(slab_pos) = shard(ix, iy, iz, im)
+                  end if
+               end do
+            end do
+         end do
+      end do
+   end subroutine sr_pack_slab
+
+   subroutine sr_place_slab(slab_buffer, mem_st, dnn, global_buffer)
+      integer, intent(in) :: mem_st, dnn
+      yb_type, intent(in) :: slab_buffer(*)
+      yb_type, intent(out) :: global_buffer(*)
+      integer(kind=8) :: base, count, i
+      base = int(mem_st - 1, 8)*int(dnn, 8)*int(num_lat, 8)*int(num_lon, 8) + 1
+      count = int(dnn, 8)*int(num_lat, 8)*int(num_lon, 8)
+      do i = 1, count
+         global_buffer(base + i - 1) = slab_buffer(i)
+      end do
+   end subroutine sr_place_slab
+
+   subroutine sr_extract_slab(global_buffer, mem_st, dnn, slab_buffer)
+      integer, intent(in) :: mem_st, dnn
+      yb_type, intent(in) :: global_buffer(*)
+      yb_type, intent(out) :: slab_buffer(*)
+      integer(kind=8) :: base, count, i
+      base = int(mem_st - 1, 8)*int(dnn, 8)*int(num_lat, 8)*int(num_lon, 8) + 1
+      count = int(dnn, 8)*int(num_lat, 8)*int(num_lon, 8)
+      do i = 1, count
+         slab_buffer(i) = global_buffer(base + i - 1)
+      end do
+   end subroutine sr_extract_slab
+
+   subroutine sr_unpack_slab(slab_buffer, nmem, dnn, shard)
+      integer, intent(in) :: nmem, dnn
+      yb_type, intent(in) :: slab_buffer(*)
+      yb_type, intent(out) :: shard(num_lon, num_lat, dnn, nmem)
+      integer :: im, iz, iy, ix, slab_pos
+      slab_pos = 0
+      do im = 1, nmem
+         do iz = 1, dnn
+            do iy = 1, num_lat
+               do ix = 1, num_lon
+                  slab_pos = slab_pos + 1
+                  shard(ix, iy, iz, im) = slab_buffer(slab_pos)
+               end do
+            end do
+         end do
+      end do
+   end subroutine sr_unpack_slab
+
+   subroutine sr_da_put(comm, tile, yst, yed, xst, xed, nmem, dnn, key)
+      integer, intent(in) :: comm, yst, yed, xst, xed, nmem, dnn
+      xb_type, intent(in) :: tile(nmem, dnn, yed - yst + 1, xed - xst + 1)
+      character(len=*), intent(in) :: key
+      integer :: rank, nprocs, p, ierr
+      integer, allocatable :: bounds(:, :)
+      integer :: tile_count, dims(4)
+      integer(kind=8) :: total
+      double precision :: t0
+      xb_type, allocatable :: global_buffer(:), tile_buffer(:)
+
+      call sr_init_types(comm)
+      call MPI_Comm_rank(comm, rank, ierr)
+      call MPI_Comm_size(comm, nprocs, ierr)
+      allocate (bounds(4, nprocs))
+      bounds = 0
+      bounds(1, rank + 1) = yst
+      bounds(2, rank + 1) = yed
+      bounds(3, rank + 1) = xst
+      bounds(4, rank + 1) = xed
+      call MPI_Allreduce(MPI_IN_PLACE, bounds, 4*nprocs, MPI_INTEGER, MPI_SUM, comm, ierr)
+
+      total = int(nmem, 8)*int(dnn, 8)*int(num_lat, 8)*int(num_lon, 8)
+      dims = [nmem, dnn, num_lat, num_lon]
+      if (rank == 0) allocate (global_buffer(total))
+
+      t0 = MPI_Wtime()
+      if (rank /= 0) then
+         call MPI_Send(tile, size(tile), sr_mpi_type, 0, 7101, comm, ierr)
+      else
+         do p = 0, nprocs - 1
+            if (p == 0) then
+               call sr_pack_tile(tile, bounds(:, 1), nmem, dnn, global_buffer)
+               cycle
+            end if
+            tile_count = nmem*dnn*(bounds(2, p + 1) - bounds(1, p + 1) + 1)* &
+                                (bounds(4, p + 1) - bounds(3, p + 1) + 1)
+            allocate (tile_buffer(tile_count))
+            call MPI_Recv(tile_buffer, tile_count, sr_mpi_type, p, 7101, comm, &
+                          MPI_STATUS_IGNORE, ierr)
+            call sr_pack_tile(tile_buffer, bounds(:, p + 1), nmem, dnn, global_buffer)
+            deallocate (tile_buffer)
+         end do
+      end if
+      sr_t_pack = sr_t_pack + (MPI_Wtime() - t0)
+
+      call sr_put_root(comm, global_buffer, dims, key)
+      if (rank == 0) deallocate (global_buffer)
+      deallocate (bounds)
+   end subroutine sr_da_put
+
+   subroutine sr_da_get(comm, tile, yst, yed, xst, xed, nmem, dnn, key)
+      integer, intent(in) :: comm, yst, yed, xst, xed, nmem, dnn
+      xb_type, intent(out) :: tile(nmem, dnn, yed - yst + 1, xed - xst + 1)
+      character(len=*), intent(in) :: key
+      integer :: rank, nprocs, p, ierr
+      integer, allocatable :: bounds(:, :)
+      integer :: tile_count, dims(4)
+      integer(kind=8) :: total
+      double precision :: t1
+      xb_type, allocatable :: global_buffer(:), tile_buffer(:)
+
+      call sr_init_types(comm)
+      call MPI_Comm_rank(comm, rank, ierr)
+      call MPI_Comm_size(comm, nprocs, ierr)
+      allocate (bounds(4, nprocs))
+      bounds = 0
+      bounds(1, rank + 1) = yst
+      bounds(2, rank + 1) = yed
+      bounds(3, rank + 1) = xst
+      bounds(4, rank + 1) = xed
+      call MPI_Allreduce(MPI_IN_PLACE, bounds, 4*nprocs, MPI_INTEGER, MPI_SUM, comm, ierr)
+
+      total = int(nmem, 8)*int(dnn, 8)*int(num_lat, 8)*int(num_lon, 8)
+      dims = [nmem, dnn, num_lat, num_lon]
+      if (rank == 0) allocate (global_buffer(total))
+
+      call sr_get_root(comm, global_buffer, dims, key)
+
+      t1 = MPI_Wtime()
+      if (rank /= 0) then
+         call MPI_Recv(tile, size(tile), sr_mpi_type, 0, 7101, comm, MPI_STATUS_IGNORE, ierr)
+      else
+         do p = 1, nprocs - 1
+            tile_count = nmem*dnn*(bounds(2, p + 1) - bounds(1, p + 1) + 1)* &
+                                (bounds(4, p + 1) - bounds(3, p + 1) + 1)
+            allocate (tile_buffer(tile_count))
+            call sr_unpack_tile(tile_buffer, bounds(:, p + 1), nmem, dnn, global_buffer)
+            call MPI_Send(tile_buffer, tile_count, sr_mpi_type, p, 7101, comm, ierr)
+            deallocate (tile_buffer)
+         end do
+         call sr_unpack_tile(tile, bounds(:, 1), nmem, dnn, global_buffer)
+      end if
+      sr_t_scatter = sr_t_scatter + (MPI_Wtime() - t1)
+      if (rank == 0) deallocate (global_buffer)
+      deallocate (bounds)
+   end subroutine sr_da_get
+
+   subroutine sr_nn_put(comm, shard, mem_st, lmem, dnn, key)
+      integer, intent(in) :: comm, mem_st, lmem, dnn
+      yb_type, intent(in) :: shard(num_lon, num_lat, dnn, lmem)
+      character(len=*), intent(in) :: key
+      integer :: rank, nprocs, p, ierr
+      integer, allocatable :: shards(:, :)
+      integer :: slab_count, dims(4)
+      integer(kind=8) :: total
+      double precision :: t0
+      yb_type, allocatable :: global_buffer(:), slab_buffer(:)
+
+      call sr_init_types(comm)
+      call MPI_Comm_rank(comm, rank, ierr)
+      call MPI_Comm_size(comm, nprocs, ierr)
+      allocate (shards(2, nprocs))
+      shards = 0
+      shards(1, rank + 1) = mem_st
+      shards(2, rank + 1) = mem_st + lmem - 1
+      call MPI_Allreduce(MPI_IN_PLACE, shards, 2*nprocs, MPI_INTEGER, MPI_SUM, comm, ierr)
+
+      slab_count = lmem*dnn*num_lat*num_lon
+      total = int(svr_ensemble, 8)*int(dnn, 8)*int(num_lat, 8)*int(num_lon, 8)
+      dims = [svr_ensemble, dnn, num_lat, num_lon]
+      if (rank == 0) allocate (global_buffer(total))
+
+      t0 = MPI_Wtime()
+      if (rank /= 0) then
+         allocate (slab_buffer(slab_count))
+         call sr_pack_slab(shard, lmem, dnn, slab_buffer)
+         call MPI_Send(slab_buffer, slab_count, sr_mpi_type, 0, 7102, comm, ierr)
+         deallocate (slab_buffer)
+      else
+         do p = 0, nprocs - 1
+            if (p == 0) then
+               call sr_pack_slab(shard, lmem, dnn, global_buffer, mem_offset=mem_st)
+               cycle
+            end if
+            allocate (slab_buffer((shards(2, p + 1) - shards(1, p + 1) + 1)*dnn*num_lat*num_lon))
+            call MPI_Recv(slab_buffer, size(slab_buffer), sr_mpi_type, p, 7102, comm, &
+                          MPI_STATUS_IGNORE, ierr)
+            call sr_place_slab(slab_buffer, shards(1, p + 1), dnn, global_buffer)
+            deallocate (slab_buffer)
+         end do
+      end if
+      sr_t_pack = sr_t_pack + (MPI_Wtime() - t0)
+
+      call sr_put_root(comm, global_buffer, dims, key)
+      if (rank == 0) deallocate (global_buffer)
+      deallocate (shards)
+   end subroutine sr_nn_put
+
+   subroutine sr_nn_get(comm, shard, mem_st, lmem, dnn, key)
+      integer, intent(in) :: comm, mem_st, lmem, dnn
+      yb_type, intent(out) :: shard(num_lon, num_lat, dnn, lmem)
+      character(len=*), intent(in) :: key
+      integer :: rank, nprocs, p, ierr
+      integer, allocatable :: shards(:, :)
+      integer :: slab_count, dims(4)
+      integer(kind=8) :: total
+      double precision :: t1
+      yb_type, allocatable :: global_buffer(:), slab_buffer(:)
+
+      call sr_init_types(comm)
+      call MPI_Comm_rank(comm, rank, ierr)
+      call MPI_Comm_size(comm, nprocs, ierr)
+      allocate (shards(2, nprocs))
+      shards = 0
+      shards(1, rank + 1) = mem_st
+      shards(2, rank + 1) = mem_st + lmem - 1
+      call MPI_Allreduce(MPI_IN_PLACE, shards, 2*nprocs, MPI_INTEGER, MPI_SUM, comm, ierr)
+
+      slab_count = lmem*dnn*num_lat*num_lon
+      total = int(svr_ensemble, 8)*int(dnn, 8)*int(num_lat, 8)*int(num_lon, 8)
+      dims = [svr_ensemble, dnn, num_lat, num_lon]
+      if (rank == 0) allocate (global_buffer(total))
+
+      call sr_get_root(comm, global_buffer, dims, key)
+
+      t1 = MPI_Wtime()
+      if (rank /= 0) then
+         allocate (slab_buffer(slab_count))
+         call MPI_Recv(slab_buffer, slab_count, sr_mpi_type, 0, 7102, comm, MPI_STATUS_IGNORE, ierr)
+         call sr_unpack_slab(slab_buffer, lmem, dnn, shard)
+         deallocate (slab_buffer)
+      else
+         do p = 1, nprocs - 1
+            allocate (slab_buffer((shards(2, p + 1) - shards(1, p + 1) + 1)*dnn*num_lat*num_lon))
+            call sr_extract_slab(global_buffer, shards(1, p + 1), dnn, slab_buffer)
+            call MPI_Send(slab_buffer, size(slab_buffer), sr_mpi_type, p, 7102, comm, ierr)
+            deallocate (slab_buffer)
+         end do
+         allocate (slab_buffer(slab_count))
+         call sr_extract_slab(global_buffer, shards(1, 1), dnn, slab_buffer)
+         call sr_unpack_slab(slab_buffer, shards(2, 1) - shards(1, 1) + 1, dnn, shard)
+         deallocate (slab_buffer)
+      end if
+      sr_t_scatter = sr_t_scatter + (MPI_Wtime() - t1)
+      if (rank == 0) deallocate (global_buffer)
+      deallocate (shards)
+   end subroutine sr_nn_get
+
    subroutine sr_finish(comm)
       integer, intent(in) :: comm
       integer :: rank, ierr
@@ -548,7 +989,8 @@ contains
       end if
       call log_print_root("[sr] finish role="//trim(sr_role())//" puts="//trim(i2s(sr_nput))// &
          " gets="//trim(i2s(sr_nget))//" t_pack="//trim(r2s(sr_t_pack))// &
-         " t_put="//trim(r2s(sr_t_put))//" t_get="//trim(r2s(sr_t_get)))
+         " t_put="//trim(r2s(sr_t_put))//" t_get="//trim(r2s(sr_t_get))// &
+         " t_scatter="//trim(r2s(sr_t_scatter)))
    end subroutine sr_finish
 
    ! Park: wait until the SmartSim driver publishes the stop key, then exit
@@ -564,21 +1006,22 @@ contains
       call MPI_Barrier(comm, ierr)
       call log_notice_root("[sr] park: work complete, waiting for stop key 'dida/sr/stop'")
       call log_flush()
-      waited = 0.0_8
-      do
-         status = sr_client%poll_key('dida/sr/stop', 1000, 1, exists)
-         if (status == SRNoError .and. exists) then
-            if (rank == 0) then
+      if (rank == 0) then
+         waited = 0.0_8
+         do
+            status = sr_client%poll_key('dida/sr/stop', 1000, 1, exists)
+            if (status == SRNoError .and. exists) then
                status = sr_client%delete_tensor('dida/sr/stop')
+               exit
             end if
-            exit
-         end if
-         call sleep(1)
-         waited = waited + 1.0_8
-         if (mod(waited, 60.0_8) < 0.5_8 .and. rank == 0) then
-            call log_notice_root("[sr] park: still waiting (waited "//trim(r2s(waited))//"s)")
-         end if
-      end do
+            call sleep(1)
+            waited = waited + 1.0_8
+            if (mod(waited, 60.0_8) < 0.5_8) then
+               call log_notice_root("[sr] park: still waiting (waited "//trim(r2s(waited))//"s)")
+            end if
+         end do
+      end if
+      call MPI_Barrier(comm, ierr)
       call sr_finish(comm)
       call log_notice_root("[sr] park: stop key received, exiting cleanly")
       call log_flush()

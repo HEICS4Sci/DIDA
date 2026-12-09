@@ -955,11 +955,19 @@ contains
          ! --- FE recv (engine two-task mode): init exchange is tag 9002 ---
          if (sr_enabled()) then
             data_from_svr = 0.0
-            if (gt_tag == 9002) then
-               call sr_da_get_pairs(MPI_DA_GROUP, data_from_svr(1:svr_ensemble, 1:dnn_max, 1:local_nlat, 1:local_nlon), &
+            if (sr_a2a()) then
+               if (gt_tag == 9002) then
+                  call sr_da_get_pairs(MPI_DA_GROUP, data_from_svr(1:svr_ensemble, 1:dnn_max, 1:local_nlat, 1:local_nlon), &
+                     yst, yed, xst, xed, svr_ensemble, dnn_max, "dida/nn2da/init")
+               else
+                  call sr_da_get_pairs(MPI_DA_GROUP, data_from_svr(1:svr_ensemble, 1:dnn_max, 1:local_nlat, 1:local_nlon), &
+                     yst, yed, xst, xed, svr_ensemble, dnn_max, "dida/nn2da/ts"//to_str(gt_tag - 8001))
+               end if
+            else if (gt_tag == 9002) then
+               call sr_da_get(MPI_DA_GROUP, data_from_svr(1:svr_ensemble, 1:dnn_max, 1:local_nlat, 1:local_nlon), &
                   yst, yed, xst, xed, svr_ensemble, dnn_max, "dida/nn2da/init")
             else
-               call sr_da_get_pairs(MPI_DA_GROUP, data_from_svr(1:svr_ensemble, 1:dnn_max, 1:local_nlat, 1:local_nlon), &
+               call sr_da_get(MPI_DA_GROUP, data_from_svr(1:svr_ensemble, 1:dnn_max, 1:local_nlat, 1:local_nlon), &
                   yst, yed, xst, xed, svr_ensemble, dnn_max, "dida/nn2da/ts"//to_str(gt_tag - 8001))
             end if
          else if (fe_enabled()) then
@@ -1032,8 +1040,13 @@ contains
          integer, intent(in) :: gt_tag
          ! --- FE send (engine two-task mode): one full global tensor per cycle ---
          if (sr_enabled()) then
-            call sr_da_put_pairs(MPI_DA_GROUP, data_to_svr(1:svr_ensemble, 1:dnn_max, 1:local_nlat, 1:local_nlon), &
-               yst, yed, xst, xed, svr_ensemble, dnn_max, "dida/da2nn/ts"//to_str(gt_tag - 6001))
+            if (sr_a2a()) then
+               call sr_da_put_pairs(MPI_DA_GROUP, data_to_svr(1:svr_ensemble, 1:dnn_max, 1:local_nlat, 1:local_nlon), &
+                  yst, yed, xst, xed, svr_ensemble, dnn_max, "dida/da2nn/ts"//to_str(gt_tag - 6001))
+            else
+               call sr_da_put(MPI_DA_GROUP, data_to_svr(1:svr_ensemble, 1:dnn_max, 1:local_nlat, 1:local_nlon), &
+                  yst, yed, xst, xed, svr_ensemble, dnn_max, "dida/da2nn/ts"//to_str(gt_tag - 6001))
+            end if
          else if (fe_enabled()) then
             if (fe_a2a()) then
                call fe_da_put_pairs(MPI_DA_GROUP, data_to_svr(1:svr_ensemble, 1:dnn_max, 1:local_nlat, 1:local_nlon), &
