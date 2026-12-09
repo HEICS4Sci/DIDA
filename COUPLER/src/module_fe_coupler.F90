@@ -759,7 +759,7 @@ contains
       integer, allocatable :: bounds(:, :)
       integer :: layout(1 + 4*FE_MAX_RANKS)
       integer(kind=8) :: dims(4)
-      double precision :: t_start, t_budget, remaining
+      double precision :: t_start, t_budget, remaining, t0
       xb_type, allocatable :: buf(:)
 
       call fe_init_types(comm)
@@ -791,9 +791,10 @@ contains
          allocate (buf(pm*dnn*(yed - yst + 1)*(xed - xst + 1)))
          dims = [int(pm, 8), int(dnn, 8), int(yed - yst + 1, 8), int(xed - xst + 1, 8)]
          remaining = max(0.0_8, t_budget - (MPI_Wtime() - t_start))
+         t0 = MPI_Wtime()
          call fe_client%get_tensor(trim(key_prefix)//'/s'//fe_i2s(p - 1)//'/d'//fe_i2s(rank), &
                                    buf, dims, status, wait=.true., consume=.true., timeout=remaining)
-         fe_t_get = fe_t_get + (MPI_Wtime() - t_start)
+         fe_t_get = fe_t_get + (MPI_Wtime() - t0)
          fe_nget = fe_nget + 1
          if (status /= FS_DATA_OK) then
             call fe_abort(comm, "pair get ('"//trim(key_prefix)//"') failed: "//fe_client%error_message())
@@ -871,7 +872,7 @@ contains
       integer, allocatable :: shards(:, :)
       integer :: layout(1 + 2*FE_MAX_RANKS)
       integer(kind=8) :: dims(4)
-      double precision :: t_start, t_budget, remaining
+      double precision :: t_start, t_budget, remaining, t0
       yb_type, allocatable :: buf(:)
 
       call fe_init_types(comm)
@@ -903,9 +904,10 @@ contains
          allocate (buf(lmem*dnn*yl*xl))
          dims = [int(lmem, 8), int(dnn, 8), int(yl, 8), int(xl, 8)]
          remaining = max(0.0_8, t_budget - (MPI_Wtime() - t_start))
+         t0 = MPI_Wtime()
          call fe_client%get_tensor(trim(key_prefix)//'/s'//fe_i2s(p - 1)//'/d'//fe_i2s(rank), &
                                    buf, dims, status, wait=.true., consume=.true., timeout=remaining)
-         fe_t_get = fe_t_get + (MPI_Wtime() - t_start)
+         fe_t_get = fe_t_get + (MPI_Wtime() - t0)
          fe_nget = fe_nget + 1
          if (status /= FS_DATA_OK) then
             call fe_abort(comm, "pair get ('"//trim(key_prefix)//"') failed: "//fe_client%error_message())
