@@ -305,6 +305,7 @@ contains
       integer, intent(in) :: comm
       integer :: rank, failures, ierr
       integer(kind=enum_kind) :: status
+      call sr_init_probe()
       call MPI_Comm_rank(comm, rank, ierr)
       if (sr_client_open) return
       status = sr_client%initialize(.false., 'dida-sr')
