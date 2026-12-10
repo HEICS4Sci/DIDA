@@ -33,12 +33,31 @@
 module fe_coupler
 
    use mpi
+   use, intrinsic :: iso_c_binding, only: c_int, c_long, c_double
    use coupler_config, only: comm_middleware, num_lat, num_lon, svr_ensemble
    use coupler_log, only: log_print_root, log_error_root, log_notice_root, log_flush
 #ifdef WITH_FE_SDK
    use fusionengine_data, only: data_client, FS_DATA_OK
 #endif
    implicit none
+
+   ! CLOCK_REALTIME probe for the ts1 handoff (DIDA_XFER_PROBE=1). Absolute
+   ! timestamps are comparable across nodes only if the platform clock is sync
+   ! (chrony/NTP); the post-processing checks the offset.
+   type, bind(C) :: fe_timespec
+      integer(c_long) :: tv_sec
+      integer(c_long) :: tv_nsec
+   end type fe_timespec
+
+   interface
+      integer(c_int) function clock_gettime(clk_id, tp) bind(C, name="clock_gettime")
+         import :: c_int, fe_timespec
+         integer(c_int), value :: clk_id
+         type(fe_timespec) :: tp
+      end function clock_gettime
+   end interface
+   integer, parameter :: FE_CLOCK_REALTIME = 0
+   logical, save :: fe_probe = .false.
 
    private
 
@@ -68,6 +87,25 @@ module fe_coupler
    integer, parameter :: FE_TAG_SLABS = 7102
 
 contains
+
+   subroutine fe_init_probe()
+      character(len=8) :: buffer
+      integer :: status
+      call get_environment_variable('DIDA_XFER_PROBE', buffer, status=status)
+      fe_probe = (status == 0 .and. trim(adjustl(buffer)) == '1')
+   end subroutine fe_init_probe
+
+   function fe_wall_now() result(t)
+      type(fe_timespec) :: ts
+      real(c_double) :: t
+      integer(c_int) :: rc
+      rc = clock_gettime(FE_CLOCK_REALTIME, ts)
+      if (rc /= 0) then
+         t = 0.0_c_double
+      else
+         t = real(ts%tv_sec, c_double) + real(ts%tv_nsec, c_double)*1.0e-9_c_double
+      end if
+   end function fe_wall_now
 
    logical function fe_enabled()
       fe_enabled = (trim(comm_middleware) == 'fe')
@@ -115,6 +153,7 @@ contains
    ! Must run on every rank before the first point-to-point exchange.
    subroutine fe_init_types(comm)
       integer, intent(in) :: comm
+      call fe_init_probe()
       if (fe_mpi_type >= 0) return
       if (xb_size == 4 .and. yb_size == 4) then
          fe_mpi_type = MPI_REAL
@@ -704,7 +743,8 @@ contains
       integer, allocatable :: bounds(:, :)
       integer :: layout(1 + 4*FE_MAX_RANKS)
       integer(kind=8) :: dims(4)
-      double precision :: t0
+      double precision :: t0, probe_ps, probe_pe
+      character(len=256) :: probe_key
       xb_type, allocatable :: buf(:)
 
       call fe_init_types(comm)
@@ -735,9 +775,17 @@ contains
          call fe_pack_pair_tile(tile, nmem, dnn, yst, yed, xst, xed, &
                                 fe_peer_table(1, p), fe_peer_table(2, p), buf)
          dims = [int(pm, 8), int(dnn, 8), int(yed - yst + 1, 8), int(xed - xst + 1, 8)]
+         probe_key = trim(key_prefix)//'/s'//fe_i2s(rank)//'/d'//fe_i2s(p - 1)
          t0 = MPI_Wtime()
-         call fe_client%put_tensor(trim(key_prefix)//'/s'//fe_i2s(rank)//'/d'//fe_i2s(p - 1), &
-                                   buf, dims, status)
+         if (fe_probe) probe_ps = fe_wall_now()
+         call fe_client%put_tensor(trim(probe_key), buf, dims, status)
+         if (fe_probe) then
+            probe_pe = fe_wall_now()
+            if (index(key_prefix, 'ts') > 0) then
+               print '(a,a,a,es24.15,a,es24.15)', '[probe] role=da op=put key=', trim(probe_key), &
+                  ' start=', probe_ps, ' end=', probe_pe
+            end if
+         end if
          fe_t_put = fe_t_put + (MPI_Wtime() - t0)
          fe_nput = fe_nput + 1
          if (status /= FS_DATA_OK) then
@@ -759,7 +807,8 @@ contains
       integer, allocatable :: bounds(:, :)
       integer :: layout(1 + 4*FE_MAX_RANKS)
       integer(kind=8) :: dims(4)
-      double precision :: t_start, t_budget, remaining, t0
+      double precision :: t_start, t_budget, remaining, t0, probe_gs, probe_ge
+      character(len=256) :: probe_key
       xb_type, allocatable :: buf(:)
 
       call fe_init_types(comm)
@@ -791,9 +840,18 @@ contains
          allocate (buf(pm*dnn*(yed - yst + 1)*(xed - xst + 1)))
          dims = [int(pm, 8), int(dnn, 8), int(yed - yst + 1, 8), int(xed - xst + 1, 8)]
          remaining = max(0.0_8, t_budget - (MPI_Wtime() - t_start))
+         probe_key = trim(key_prefix)//'/s'//fe_i2s(p - 1)//'/d'//fe_i2s(rank)
          t0 = MPI_Wtime()
-         call fe_client%get_tensor(trim(key_prefix)//'/s'//fe_i2s(p - 1)//'/d'//fe_i2s(rank), &
-                                   buf, dims, status, wait=.true., consume=.true., timeout=remaining)
+         if (fe_probe) probe_gs = fe_wall_now()
+         call fe_client%get_tensor(trim(probe_key), buf, dims, status, wait=.true., consume=.true., &
+                                   timeout=remaining)
+         if (fe_probe) then
+            probe_ge = fe_wall_now()
+            if (index(key_prefix, 'ts') > 0) then
+               print '(a,a,a,es24.15,a,es24.15)', '[probe] role=da op=get key=', trim(probe_key), &
+                  ' start=', probe_gs, ' end=', probe_ge
+            end if
+         end if
          fe_t_get = fe_t_get + (MPI_Wtime() - t0)
          fe_nget = fe_nget + 1
          if (status /= FS_DATA_OK) then
@@ -817,7 +875,8 @@ contains
       integer, allocatable :: shards(:, :)
       integer :: layout(1 + 2*FE_MAX_RANKS)
       integer(kind=8) :: dims(4)
-      double precision :: t0
+      double precision :: t0, probe_ps, probe_pe
+      character(len=256) :: probe_key
       yb_type, allocatable :: buf(:)
 
       call fe_init_types(comm)
@@ -848,9 +907,17 @@ contains
          call fe_pack_pair_shard(shard, dnn, lmem, fe_peer_table(3, p), fe_peer_table(4, p), &
                                  fe_peer_table(1, p), fe_peer_table(2, p), buf)
          dims = [int(lmem, 8), int(dnn, 8), int(yl, 8), int(xl, 8)]
+         probe_key = trim(key_prefix)//'/s'//fe_i2s(rank)//'/d'//fe_i2s(p - 1)
          t0 = MPI_Wtime()
-         call fe_client%put_tensor(trim(key_prefix)//'/s'//fe_i2s(rank)//'/d'//fe_i2s(p - 1), &
-                                   buf, dims, status)
+         if (fe_probe) probe_ps = fe_wall_now()
+         call fe_client%put_tensor(trim(probe_key), buf, dims, status)
+         if (fe_probe) then
+            probe_pe = fe_wall_now()
+            if (index(key_prefix, 'ts') > 0) then
+               print '(a,a,a,es24.15,a,es24.15)', '[probe] role=nn op=put key=', trim(probe_key), &
+                  ' start=', probe_ps, ' end=', probe_pe
+            end if
+         end if
          fe_t_put = fe_t_put + (MPI_Wtime() - t0)
          fe_nput = fe_nput + 1
          if (status /= FS_DATA_OK) then
@@ -872,7 +939,8 @@ contains
       integer, allocatable :: shards(:, :)
       integer :: layout(1 + 2*FE_MAX_RANKS)
       integer(kind=8) :: dims(4)
-      double precision :: t_start, t_budget, remaining, t0
+      double precision :: t_start, t_budget, remaining, t0, probe_gs, probe_ge
+      character(len=256) :: probe_key
       yb_type, allocatable :: buf(:)
 
       call fe_init_types(comm)
@@ -904,9 +972,18 @@ contains
          allocate (buf(lmem*dnn*yl*xl))
          dims = [int(lmem, 8), int(dnn, 8), int(yl, 8), int(xl, 8)]
          remaining = max(0.0_8, t_budget - (MPI_Wtime() - t_start))
+         probe_key = trim(key_prefix)//'/s'//fe_i2s(p - 1)//'/d'//fe_i2s(rank)
          t0 = MPI_Wtime()
-         call fe_client%get_tensor(trim(key_prefix)//'/s'//fe_i2s(p - 1)//'/d'//fe_i2s(rank), &
-                                   buf, dims, status, wait=.true., consume=.true., timeout=remaining)
+         if (fe_probe) probe_gs = fe_wall_now()
+         call fe_client%get_tensor(trim(probe_key), buf, dims, status, wait=.true., consume=.true., &
+                                   timeout=remaining)
+         if (fe_probe) then
+            probe_ge = fe_wall_now()
+            if (index(key_prefix, 'ts') > 0) then
+               print '(a,a,a,es24.15,a,es24.15)', '[probe] role=nn op=get key=', trim(probe_key), &
+                  ' start=', probe_gs, ' end=', probe_ge
+            end if
+         end if
          fe_t_get = fe_t_get + (MPI_Wtime() - t0)
          fe_nget = fe_nget + 1
          if (status /= FS_DATA_OK) then

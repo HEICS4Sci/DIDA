@@ -17,6 +17,7 @@
 module sr_coupler
 
    use mpi
+   use, intrinsic :: iso_c_binding, only: c_int, c_long, c_double
    use coupler_config, only: comm_middleware, num_lat, num_lon, svr_ensemble
    use coupler_log, only: log_print_root, log_error_root, log_notice_root, log_flush
 #ifdef WITH_SMARTREDIS
@@ -27,6 +28,24 @@ module sr_coupler
 #ifdef WITH_SMARTREDIS
 #include "enum_fortran.inc"
 #endif
+
+   ! CLOCK_REALTIME probe for the ts1 handoff (DIDA_XFER_PROBE=1). Absolute
+   ! timestamps are comparable across nodes only if the platform clock is synced
+   ! (chrony/NTP); the post-processing checks the offset.
+   type, bind(C) :: sr_timespec
+      integer(c_long) :: tv_sec
+      integer(c_long) :: tv_nsec
+   end type sr_timespec
+
+   interface
+      integer(c_int) function clock_gettime(clk_id, tp) bind(C, name="clock_gettime")
+         import :: c_int, sr_timespec
+         integer(c_int), value :: clk_id
+         type(sr_timespec) :: tp
+      end function clock_gettime
+   end interface
+   integer, parameter :: SR_CLOCK_REALTIME = 0
+   logical, save :: sr_probe = .false.
 
    private
 
@@ -167,6 +186,25 @@ contains
    end subroutine sr_park
 #else
 
+   subroutine sr_init_probe()
+      character(len=8) :: buffer
+      integer :: status
+      call get_environment_variable('DIDA_XFER_PROBE', buffer, status=status)
+      sr_probe = (status == 0 .and. trim(adjustl(buffer)) == '1')
+   end subroutine sr_init_probe
+
+   function sr_wall_now() result(t)
+      type(sr_timespec) :: ts
+      real(c_double) :: t
+      integer(c_int) :: rc
+      rc = clock_gettime(SR_CLOCK_REALTIME, ts)
+      if (rc /= 0) then
+         t = 0.0_c_double
+      else
+         t = real(ts%tv_sec, c_double) + real(ts%tv_nsec, c_double)*1.0e-9_c_double
+      end if
+   end function sr_wall_now
+
    subroutine sr_abort(comm, message)
       integer, intent(in) :: comm
       character(len=*), intent(in) :: message
@@ -186,6 +224,7 @@ contains
 
    subroutine sr_init_types(comm)
       integer, intent(in) :: comm
+      call sr_init_probe()
       if (sr_mpi_type >= 0) return
       if (xb_size == 4 .and. yb_size == 4) then
          sr_mpi_type = MPI_REAL
@@ -451,7 +490,8 @@ contains
       integer, allocatable :: bounds(:, :)
       integer :: layout(1 + 4*SR_MAX_RANKS)
       integer :: dims(4)
-      double precision :: t0
+      double precision :: t0, probe_ps, probe_pe
+      character(len=256) :: probe_key
       xb_type, allocatable :: buf(:)
 
       call sr_open_all(comm)
@@ -482,9 +522,18 @@ contains
          call sr_pack_pair_tile(tile, nmem, dnn, yed - yst + 1, xed - xst + 1, sr_peer_table(1, p), sr_peer_table(2, p), buf)
          sr_t_pack = sr_t_pack + (MPI_Wtime() - t0)
          dims = [pm, dnn, yed - yst + 1, xed - xst + 1]
+         probe_key = trim(key_prefix)//'/s'//i2s(rank)//'/d'//i2s(p - 1)
          t0 = MPI_Wtime()
-         if (sr_client%put_tensor(trim(key_prefix)//'/s'//i2s(rank)//'/d'//i2s(p - 1), buf, dims) /= SRNoError) then
+         if (sr_probe) probe_ps = sr_wall_now()
+         if (sr_client%put_tensor(trim(probe_key), buf, dims) /= SRNoError) then
             call sr_abort(comm, "pair put ('"//trim(key_prefix)//"') failed")
+         end if
+         if (sr_probe) then
+            probe_pe = sr_wall_now()
+            if (index(key_prefix, 'ts') > 0) then
+               print '(a,a,a,es24.15,a,es24.15)', '[probe] role=da op=put key=', trim(probe_key), &
+                  ' start=', probe_ps, ' end=', probe_pe
+            end if
          end if
          sr_t_put = sr_t_put + (MPI_Wtime() - t0)
          sr_nput = sr_nput + 1
@@ -504,7 +553,8 @@ contains
       integer, allocatable :: bounds(:, :)
       integer :: layout(1 + 4*SR_MAX_RANKS)
       integer :: dims(4)
-      double precision :: t_start, t_budget, t0
+      double precision :: t_start, t_budget, t0, probe_gs, probe_ge
+      character(len=256) :: probe_key
       xb_type, allocatable :: buf(:)
 
       call sr_open_all(comm)
@@ -534,9 +584,17 @@ contains
          if (pm <= 0) cycle
          allocate (buf(pm*dnn*(yed - yst + 1)*(xed - xst + 1)))
          dims = [pm, dnn, yed - yst + 1, xed - xst + 1]
+         probe_key = trim(key_prefix)//'/s'//i2s(p - 1)//'/d'//i2s(rank)
          t0 = MPI_Wtime()
-         call sr_get_pair(comm, trim(key_prefix)//'/s'//i2s(p - 1)//'/d'//i2s(rank), &
-                          buf, dims, t_start, t_budget)
+         if (sr_probe) probe_gs = sr_wall_now()
+         call sr_get_pair(comm, trim(probe_key), buf, dims, t_start, t_budget)
+         if (sr_probe) then
+            probe_ge = sr_wall_now()
+            if (index(key_prefix, 'ts') > 0) then
+               print '(a,a,a,es24.15,a,es24.15)', '[probe] role=da op=get key=', trim(probe_key), &
+                  ' start=', probe_gs, ' end=', probe_ge
+            end if
+         end if
          sr_t_get = sr_t_get + (MPI_Wtime() - t0)
          sr_nget = sr_nget + 1
          call sr_unpack_pair_tile(buf, tile, nmem, dnn, yed - yst + 1, xed - xst + 1, sr_peer_table(1, p), sr_peer_table(2, p))
@@ -556,7 +614,8 @@ contains
       integer, allocatable :: shards(:, :)
       integer :: layout(1 + 2*SR_MAX_RANKS)
       integer :: dims(4)
-      double precision :: t0
+      double precision :: t0, probe_ps, probe_pe
+      character(len=256) :: probe_key
       yb_type, allocatable :: buf(:)
 
       call sr_open_all(comm)
@@ -586,9 +645,18 @@ contains
          call sr_pack_pair_shard(shard, dnn, lmem, sr_peer_table(3, p), sr_peer_table(4, p), &
                                  sr_peer_table(1, p), sr_peer_table(2, p), buf)
          dims = [lmem, dnn, yl, xl]
+         probe_key = trim(key_prefix)//'/s'//i2s(rank)//'/d'//i2s(p - 1)
          t0 = MPI_Wtime()
-         if (sr_client%put_tensor(trim(key_prefix)//'/s'//i2s(rank)//'/d'//i2s(p - 1), buf, dims) /= SRNoError) then
+         if (sr_probe) probe_ps = sr_wall_now()
+         if (sr_client%put_tensor(trim(probe_key), buf, dims) /= SRNoError) then
             call sr_abort(comm, "pair put ('"//trim(key_prefix)//"') failed")
+         end if
+         if (sr_probe) then
+            probe_pe = sr_wall_now()
+            if (index(key_prefix, 'ts') > 0) then
+               print '(a,a,a,es24.15,a,es24.15)', '[probe] role=nn op=put key=', trim(probe_key), &
+                  ' start=', probe_ps, ' end=', probe_pe
+            end if
          end if
          sr_t_put = sr_t_put + (MPI_Wtime() - t0)
          sr_nput = sr_nput + 1
@@ -608,7 +676,8 @@ contains
       integer, allocatable :: shards(:, :)
       integer :: layout(1 + 2*SR_MAX_RANKS)
       integer :: dims(4)
-      double precision :: t_start, t_budget, t0
+      double precision :: t_start, t_budget, t0, probe_gs, probe_ge
+      character(len=256) :: probe_key
       yb_type, allocatable :: buf(:)
 
       call sr_open_all(comm)
@@ -638,9 +707,17 @@ contains
          if (yl <= 0 .or. xl <= 0) cycle
          allocate (buf(lmem*dnn*yl*xl))
          dims = [lmem, dnn, yl, xl]
+         probe_key = trim(key_prefix)//'/s'//i2s(p - 1)//'/d'//i2s(rank)
          t0 = MPI_Wtime()
-         call sr_get_pair(comm, trim(key_prefix)//'/s'//i2s(p - 1)//'/d'//i2s(rank), &
-                          buf, dims, t_start, t_budget)
+         if (sr_probe) probe_gs = sr_wall_now()
+         call sr_get_pair(comm, trim(probe_key), buf, dims, t_start, t_budget)
+         if (sr_probe) then
+            probe_ge = sr_wall_now()
+            if (index(key_prefix, 'ts') > 0) then
+               print '(a,a,a,es24.15,a,es24.15)', '[probe] role=nn op=get key=', trim(probe_key), &
+                  ' start=', probe_gs, ' end=', probe_ge
+            end if
+         end if
          sr_t_get = sr_t_get + (MPI_Wtime() - t0)
          sr_nget = sr_nget + 1
          call sr_unpack_pair_shard(buf, shard, dnn, lmem, sr_peer_table(3, p), sr_peer_table(4, p), &
