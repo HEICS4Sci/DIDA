@@ -68,7 +68,12 @@ def main() -> int:
     if len(nodes) < 2:
         print(f"[sr-driver] need two nodes, got {nodes}", file=sys.stderr)
         return 2
-    da_node, nn_node = nodes[0], nodes[1]
+    da_node = os.environ.get("SR_DA_NODE", nodes[0])
+    nn_node = os.environ.get("SR_NN_NODE", nodes[1])
+    if da_node not in nodes or nn_node not in nodes or da_node == nn_node:
+        print(f"[sr-driver] invalid SR_DA_NODE/SR_NN_NODE {da_node}/{nn_node} "
+              f"for {nodes}", file=sys.stderr)
+        return 2
     ip = local_ip()
 
     times = {"t_wall_start": time.time()}
