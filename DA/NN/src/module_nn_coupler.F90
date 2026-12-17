@@ -42,6 +42,7 @@ module nn_coupler
   use mpi
   use fengwu_fortran
   use fuxi_fortran
+  use gtc                  ! GTC (C++ grid transfer): native bindings and the FusionEngine transport
   use fe_coupler
   use dida_timing_mod
   implicit none
@@ -93,6 +94,10 @@ module nn_coupler
 
   ! fe 交换通信域：nn_init 保存（nn_send_to_letkf 无 comm 哑元，从模块变量取）
   integer :: nn_fe_comm = -1
+
+  ! GTC over FusionEngine (comm_middleware='fe', DIDA_FE_EXCHANGE=gtc3): one
+  ! handle per NN rank with its own data client and its actions of both plans.
+  type(c_ptr), save :: c_gtc3_nn_ptr = c_null_ptr
 
 contains
 
@@ -208,6 +213,7 @@ contains
     if (fe_enabled()) then
       ! FE transport stages sends through the same buffer shape as GTC.
       allocate(c_send_buf(local_nlon, local_nlat, dnn_max, local_nmem))
+      if (fe_gtc3() .and. .not. decouple_enabled) call nn_gtc3_init(MPI_NN_GROUP)
     end if
     call end_log_and_timing(TID_NN_COMM_INIT)
     call GPTLstop("nn_comm_init")
@@ -745,10 +751,17 @@ contains
   subroutine nn_recv_from_letkf(gt_tag, MPI_NN_GROUP)
     integer, intent(in) :: gt_tag
     integer, intent(in) :: MPI_NN_GROUP
+    integer :: status
     ! --- FE recv (engine two-task mode): one full global tensor per cycle ---
     if (fe_enabled()) then
       data_in = 0.0
-      if (fe_a2a()) then
+      if (fe_gtc3()) then
+        ! DA -> NN over the reversed 3stage chains: this rank takes its own
+        ! last hop. data_in is the model buffer or c_send_buf; the transport
+        ! checks its extents against the registered shard.
+        call gtc_fe_run_shard(c_gtc3_nn_ptr, GTC_FE_PLAN_D2N, GTC_FE_EVENT_CYCLE, gt_tag - 6001, data_in, status)
+        call nn_gtc3_check(status, "DA->NN exchange (tag "//to_str(gt_tag)//")")
+      else if (fe_a2a()) then
         call fe_nn_get_pairs(MPI_NN_GROUP, data_in, mem_st, local_nmem, nn_model_in_ch, &
                              "dida/da2nn/ts"//to_str(gt_tag - 6001))
       else
@@ -788,6 +801,7 @@ contains
       integer, intent(in) :: gt_tag
       logical, intent(in), optional :: from_init
       logical :: send_init
+      integer :: status
       send_init = .false.
       if (present(from_init)) send_init = from_init
       ! --- FE send (engine two-task mode): init exchange is tag 9002 ---
@@ -797,7 +811,16 @@ contains
             c_send_buf(:,:,:,:) = data_out(:,:,1:dnn_max,:)
           end if
         end if
-        if (fe_a2a()) then
+        if (fe_gtc3()) then
+          ! NN -> DA over the 3stage chains: this rank packs its member shard
+          ! for every DA tile it overlaps.
+          if (send_init) then
+            call gtc_fe_run_shard(c_gtc3_nn_ptr, GTC_FE_PLAN_N2D, GTC_FE_EVENT_INIT, 0, c_send_buf, status)
+          else
+            call gtc_fe_run_shard(c_gtc3_nn_ptr, GTC_FE_PLAN_N2D, GTC_FE_EVENT_CYCLE, gt_tag - 8001, c_send_buf, status)
+          end if
+          call nn_gtc3_check(status, "NN->DA exchange (tag "//to_str(gt_tag)//")")
+        else if (fe_a2a()) then
           if (send_init) then
             call fe_nn_put_pairs(nn_fe_comm, c_send_buf, mem_st, local_nmem, dnn_max, "dida/nn2da/init")
           else
@@ -910,6 +933,55 @@ contains
       end select
     end if
   end subroutine nn_final
+
+  ! ---- GTC over FusionEngine (DIDA_FE_EXCHANGE=gtc3) -----------------------
+
+  ! The handshake blocks until every rank of both tasks registered its box and
+  ! DA rank 0 paired all edges. The grid is this rank's shard: the whole grid,
+  ! all levels and its member range (the box gtc_grid_create gets natively).
+  subroutine nn_gtc3_init(comm)
+    integer, intent(in) :: comm
+    integer :: rank, nprocs, da_procs, nn_procs, n_init, n_cycles, status
+    call fe_gtc_sizes(comm, da_procs, nn_procs)
+    call fe_gtc_sequence(n_init, n_cycles)
+    if (n_init /= 1) then
+      call fe_abort(comm, "comm_middleware='fe' with DIDA_FE_EXCHANGE=gtc3 requires "// &
+        "init_from_nn=.true. and init_enabled=.true. (the initial I/O exchange is not ported)")
+    end if
+    call MPI_Comm_rank(comm, rank, nn_ierr)
+    call MPI_Comm_size(comm, nprocs, nn_ierr)
+    call log_notice("[gtc3] NN handshake: shard x=["//to_str(lon_st)//","//to_str(lon_ed)//"] "// &
+      "y=["//to_str(lat_st)//","//to_str(lat_ed)//"] z=1,"//to_str(dnn_max)//" w=["// &
+      to_str(mem_st)//","//to_str(mem_ed)//"] D="//to_str(da_procs)//" N="//to_str(nn_procs))
+    c_gtc3_nn_ptr = gtc_fe_create(GTC_FE_ROLE_NN, rank, nprocs, da_procs, nn_procs, DA_Color, NN_Color, &
+      lon_st, lon_ed, lat_st, lat_ed, 1, dnn_max, mem_st, mem_ed, yb_size, n_init, n_cycles, status)
+    if (status /= 0) call fe_abort(comm, "gtc3 NN handshake failed (status "//to_str(status)// &
+      "): "//gtc_fe_error(c_gtc3_nn_ptr))
+  end subroutine nn_gtc3_init
+
+  ! A nonzero transport status ends this task: the engine stops the whole
+  ! coupled group, so no peer waits for a message that will never come.
+  subroutine nn_gtc3_check(status, where)
+    integer, intent(in) :: status
+    character(len=*), intent(in) :: where
+    if (status == 0) return
+    call fe_abort(nn_fe_comm, "gtc3 "//where//" failed (status "//to_str(status)//"): "// &
+      gtc_fe_error(c_gtc3_nn_ptr))
+  end subroutine nn_gtc3_check
+
+  ! Every NN rank publishes its final confirmation and releases its own data
+  ! client. DA rank 0 collects the confirmations, so the DA task cannot succeed
+  ! before each NN rank got here. Called before fe_park.
+  subroutine nn_gtc3_close(comm)
+    integer, intent(in) :: comm
+    integer :: status
+    if (.not. c_associated(c_gtc3_nn_ptr)) return
+    status = gtc_fe_final(c_gtc3_nn_ptr)
+    call nn_gtc3_check(status, "final confirmation")
+    status = gtc_fe_destroy(c_gtc3_nn_ptr)
+    c_gtc3_nn_ptr = c_null_ptr                    ! the handle is gone: no gtc_fe_error after this
+    if (status /= 0) call fe_abort(comm, "gtc3 shutdown reported status "//to_str(status))
+  end subroutine nn_gtc3_close
 
   function to_lower_str(s) result(out)
     character(len=*), intent(in) :: s

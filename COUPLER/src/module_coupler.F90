@@ -19,7 +19,7 @@ module coupler_mod
 contains
   subroutine init_coupler_config(file_path)
     use coupler_log
-    use fe_coupler, only: fe_sdk_built, fe_role
+    use fe_coupler, only: fe_sdk_built, fe_role, fe_exchange_check
     implicit none
 
     character(*), intent(in) :: file_path
@@ -48,6 +48,11 @@ contains
 &           "(two engine-launched tasks), got: '"//trim(fe_role())//"'")
         call MPI_Abort(MPI_COMM_WORLD, 1, ierr)
       end if
+      ! DIDA_FE_EXCHANGE (root / a2a / gtc3): validate the switch here, on
+      ! every rank, before any exchange: an unknown value or one that
+      ! contradicts DIDA_FE_A2A=1 would otherwise leave one task on another
+      ! protocol than the other.
+      call fe_exchange_check(MPI_COMM_WORLD)
     end if
     if (trim(da_proc_partition) /= 'lat_contiguous' .and. trim(da_proc_partition) /= 'lon_contiguous') then
       call log_error_root("da_proc_partition must be 'lat_contiguous' or 'lon_contiguous', got: '"//trim(da_proc_partition)//"'")

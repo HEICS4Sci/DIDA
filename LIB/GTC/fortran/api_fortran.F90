@@ -132,6 +132,43 @@ module gtc
       character(c_char), intent(in) :: layout(*)
     end subroutine gtc_trans_run_i64
 
+    ! ---- FusionEngine transport (DIDA_FE_EXCHANGE=gtc3): two MPI tasks without
+    ! a common communicator exchange through the Engine's native put/get ----
+
+    type(c_ptr) function gtc_fe_create_c(role, rank, nprocs, da_procs, nn_procs, da_color, nn_color, &
+        xst, xed, yst, yed, zst, zed, wst, wed, type_code, n_init, n_cycles, status) &
+        bind(C, name="gtc_fe_create")
+      import :: c_ptr, c_int
+      integer(c_int), value :: role, rank, nprocs, da_procs, nn_procs, da_color, nn_color
+      integer(c_int), value :: xst, xed, yst, yed, zst, zed, wst, wed
+      integer(c_int), value :: type_code, n_init, n_cycles
+      integer(c_int), intent(out) :: status
+    end function gtc_fe_create_c
+
+    type(c_ptr) function gtc_fe_error_c(fe) bind(C, name="gtc_fe_error")
+      import :: c_ptr
+      type(c_ptr), value :: fe
+    end function gtc_fe_error_c
+
+    integer(c_int) function gtc_fe_run_c(fe, plan, event_kind, seq, layout, dims, buffer) &
+        bind(C, name="gtc_fe_run")
+      import :: c_ptr, c_int
+      type(c_ptr), value :: fe
+      integer(c_int), value :: plan, event_kind, seq, layout
+      integer(c_int), intent(in) :: dims(4)
+      type(c_ptr), value :: buffer
+    end function gtc_fe_run_c
+
+    integer(c_int) function gtc_fe_final(fe) bind(C, name="gtc_fe_final")
+      import :: c_ptr, c_int
+      type(c_ptr), value :: fe
+    end function gtc_fe_final
+
+    integer(c_int) function gtc_fe_destroy(fe) bind(C, name="gtc_fe_destroy")
+      import :: c_ptr, c_int
+      type(c_ptr), value :: fe
+    end function gtc_fe_destroy
+
   end interface
 
 interface gtc_trans_run
@@ -147,6 +184,32 @@ end interface
 interface gtc_trans_mstage_set_style
   module procedure gtc_trans_mstage_set_style_int_wrap
   module procedure gtc_trans_mstage_set_style_str_wrap
+end interface
+
+! ---- FusionEngine transport (DIDA_FE_EXCHANGE=gtc3) ----
+! Roles, plans and events as in include/gtc_fe.h. Every rank of both tasks calls
+! the same events in the same order: INIT (NN -> DA initial members) when
+! init_from_nn is set, then D2N(1), N2D(1), ..., D2N(T).
+integer, parameter :: GTC_FE_OK = 0
+integer, parameter :: GTC_FE_ROLE_DA = 0
+integer, parameter :: GTC_FE_ROLE_NN = 1
+integer, parameter :: GTC_FE_PLAN_N2D = 0
+integer, parameter :: GTC_FE_PLAN_D2N = 1
+integer, parameter :: GTC_FE_EVENT_INIT = 1
+integer, parameter :: GTC_FE_EVENT_CYCLE = 2
+
+! One exchange event. tile is the DA-side (w, z, y, x) array and shard the
+! NN-side (x, y, z, w) array; both must be contiguous with the extents of the
+! box this rank registered. The strides are taken from the actual extents, so a
+! non-contiguous section is rejected by its shape instead of being sent wrong.
+interface gtc_fe_run_tile
+  module procedure gtc_fe_run_tile_r4
+  module procedure gtc_fe_run_tile_r8
+end interface
+
+interface gtc_fe_run_shard
+  module procedure gtc_fe_run_shard_r4
+  module procedure gtc_fe_run_shard_r8
 end interface
 
 contains
@@ -219,5 +282,83 @@ contains
     integer, intent(in) :: style
     call gtc_trans_mstage_set_style_int(transfer, style)
   end subroutine
+
+  ! ---- FusionEngine transport (DIDA_FE_EXCHANGE=gtc3) ----
+
+  ! Blocking handshake. status is a GTC_FE_* code (include/gtc_fe.h); a failed
+  ! handle still carries gtc_fe_error() and must be released by gtc_fe_destroy().
+  function gtc_fe_create(role, rank, nprocs, da_procs, nn_procs, da_color, nn_color, xst, xed, yst, yed, zst, zed, wst, wed, elem_size, n_init, n_cycles, status) result(ptr)
+    integer, intent(in) :: role, rank, nprocs, da_procs, nn_procs, da_color, nn_color
+    integer, intent(in) :: xst, xed, yst, yed, zst, zed, wst, wed
+    integer, intent(in) :: elem_size, n_init, n_cycles
+    integer, intent(out) :: status
+    type(c_ptr) :: ptr
+    integer :: type_code
+    type_code = 1                        ! float32
+    if (elem_size == 8) type_code = 2    ! float64
+    ptr = gtc_fe_create_c(int(role, c_int), int(rank, c_int), int(nprocs, c_int), &
+                          int(da_procs, c_int), int(nn_procs, c_int), int(da_color, c_int), int(nn_color, c_int), &
+                          int(xst, c_int), int(xed, c_int), int(yst, c_int), int(yed, c_int), &
+                          int(zst, c_int), int(zed, c_int), int(wst, c_int), int(wed, c_int), &
+                          int(type_code, c_int), int(n_init, c_int), int(n_cycles, c_int), status)
+  end function gtc_fe_create
+
+  function gtc_fe_error(fe) result(message)
+    type(c_ptr), intent(in) :: fe
+    character(len=:), allocatable :: message
+    character(kind=c_char), pointer :: chars(:)
+    integer :: length, index
+    if (.not. c_associated(fe)) then
+      message = 'gtc_fe: null handle'
+      return
+    end if
+    call c_f_pointer(gtc_fe_error_c(fe), chars, [1024])
+    length = 0
+    do index = 1, 1024
+      if (chars(index) == c_null_char) exit
+      length = length + 1
+    end do
+    allocate (character(len=length) :: message)
+    do index = 1, length
+      message(index:index) = chars(index)
+    end do
+  end function gtc_fe_error
+
+  ! Layout 0 is the DA tile (w, z, y, x), layout 1 the NN shard (x, y, z, w).
+  subroutine gtc_fe_run_tile_r4(fe, plan, event_kind, seq, tile, status)
+    type(c_ptr), intent(in) :: fe
+    integer, intent(in) :: plan, event_kind, seq
+    real(4), contiguous, target, intent(inout) :: tile(:,:,:,:)
+    integer, intent(out) :: status
+    status = gtc_fe_run_c(fe, int(plan, c_int), int(event_kind, c_int), int(seq, c_int), 0_c_int, &
+                          int([size(tile, 1), size(tile, 2), size(tile, 3), size(tile, 4)], c_int), c_loc(tile))
+  end subroutine gtc_fe_run_tile_r4
+
+  subroutine gtc_fe_run_tile_r8(fe, plan, event_kind, seq, tile, status)
+    type(c_ptr), intent(in) :: fe
+    integer, intent(in) :: plan, event_kind, seq
+    real(8), contiguous, target, intent(inout) :: tile(:,:,:,:)
+    integer, intent(out) :: status
+    status = gtc_fe_run_c(fe, int(plan, c_int), int(event_kind, c_int), int(seq, c_int), 0_c_int, &
+                          int([size(tile, 1), size(tile, 2), size(tile, 3), size(tile, 4)], c_int), c_loc(tile))
+  end subroutine gtc_fe_run_tile_r8
+
+  subroutine gtc_fe_run_shard_r4(fe, plan, event_kind, seq, shard, status)
+    type(c_ptr), intent(in) :: fe
+    integer, intent(in) :: plan, event_kind, seq
+    real(4), contiguous, target, intent(inout) :: shard(:,:,:,:)
+    integer, intent(out) :: status
+    status = gtc_fe_run_c(fe, int(plan, c_int), int(event_kind, c_int), int(seq, c_int), 1_c_int, &
+                          int([size(shard, 1), size(shard, 2), size(shard, 3), size(shard, 4)], c_int), c_loc(shard))
+  end subroutine gtc_fe_run_shard_r4
+
+  subroutine gtc_fe_run_shard_r8(fe, plan, event_kind, seq, shard, status)
+    type(c_ptr), intent(in) :: fe
+    integer, intent(in) :: plan, event_kind, seq
+    real(8), contiguous, target, intent(inout) :: shard(:,:,:,:)
+    integer, intent(out) :: status
+    status = gtc_fe_run_c(fe, int(plan, c_int), int(event_kind, c_int), int(seq, c_int), 1_c_int, &
+                          int([size(shard, 1), size(shard, 2), size(shard, 3), size(shard, 4)], c_int), c_loc(shard))
+  end subroutine gtc_fe_run_shard_r8
 
 end module gtc

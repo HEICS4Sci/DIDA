@@ -234,6 +234,9 @@ program dida
         if (GPTLpr_summary_enabled) then
           call GPTLpr_summary_file(MPI_COMM_WORLD, "dida-nn.summary")
         end if
+        ! gtc3: every NN rank publishes its final confirmation and releases
+        ! its data client before parking; DA rank 0 collects them.
+        call nn_gtc3_close(atm_groupmember%atm_subcomm)
         call fe_park(atm_groupmember%atm_subcomm)
       end if
     end if

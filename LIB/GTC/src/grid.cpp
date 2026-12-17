@@ -34,6 +34,25 @@ gtc_grid *gtc_grid_create(MPI_Comm comm, int my_color,
     MPI_Allgather(my_data, GATHER_SIZE, MPI_INT,
                   all_data, GATHER_SIZE, MPI_INT, comm);
 
+    gtc_grid_finish(grid, all_data, world_size);
+
+    free(all_data);
+    return grid;
+}
+
+/* MPI-free part of gtc_grid_create: the overlap list against the other color
+ * plus the all_colors / all_grids tables. all_data holds world_size rows of
+ * {color, xst, xed, yst, yed, zst, zed, wst, wed}; the FusionEngine transport
+ * (src/trans_fe.cpp) calls it with a table read from the data plane. */
+void gtc_grid_finish(gtc_grid *grid, const int *all_data, int world_size)
+{
+    const int GATHER_SIZE = 9;
+    int my_color = grid->my_color;
+    int xst = grid->xst, xed = grid->xed;
+    int yst = grid->yst, yed = grid->yed;
+    int zst = grid->zst, zed = grid->zed;
+    int wst = grid->wst, wed = grid->wed;
+
     int cnt = 0;
     for (int i = 0; i < world_size; i++) {
         int base = i * GATHER_SIZE;
@@ -101,9 +120,6 @@ gtc_grid *gtc_grid_create(MPI_Comm comm, int my_color,
     grid->all_grids = (int *)malloc(world_size * 8 * sizeof(int));
     for (int i = 0; i < world_size; i++)
         memcpy(&grid->all_grids[i * 8], &all_data[i * GATHER_SIZE + 1], 8 * sizeof(int));
-
-    free(all_data);
-    return grid;
 }
 
 gtc_grid *gtc_grid_create_f(int fcomm, int my_color,

@@ -11,6 +11,17 @@
 !   dida/nn2da/ts<n>   NN  -> DA  per cycle (not on the last cycle)
 !   dida/nn2da/init    NN  -> DA  initial members (legacy 9002 exchange)
 !
+! DIDA_FE_EXCHANGE selects how the two tasks exchange (fe_exchange()):
+!   root (default)  rank 0 of each side gathers its field and swaps whole
+!                   global tensors through the data plane (path above)
+!   a2a             one key per (source, destination) rank pair, every rank is
+!                   its own client (legacy DIDA_FE_A2A=1)
+!   gtc3            GTC's default 3stage grouping over the same put/get: the
+!                   GTC library (LIB/GTC/src/trans_fe*.cpp) rebuilds the native
+!                   chains from a published grid table and every rank forwards
+!                   its own hops; this module only parses the switch
+! Unset, DIDA_FE_EXCHANGE keeps the legacy choice (DIDA_FE_A2A=1 -> a2a).
+!
 ! Layout: each tensor is the full global field (svr_ensemble, dnn,
 ! num_lat, num_lon) in Fortran order. Rank 0 of each side owns the client
 ! (the runner injects FUSIONENGINE_DATA_* into the launcher environment,
@@ -33,8 +44,9 @@
 module fe_coupler
 
    use mpi
-   use coupler_config, only: comm_middleware, num_lat, num_lon, svr_ensemble
-   use coupler_log, only: log_print_root, log_error_root, log_notice_root, log_flush
+   use coupler_config, only: comm_middleware, num_lat, num_lon, svr_ensemble, &
+      init_enabled, init_from_nn, decouple_enabled, da_start_time, end_time, da_in_seconds
+   use coupler_log, only: log_print_root, log_error_root, log_notice_root, log_notice, log_flush
 #ifdef WITH_FE_SDK
    use fusionengine_data, only: data_client, FS_DATA_OK
 #endif
@@ -43,9 +55,18 @@ module fe_coupler
    private
 
    public :: fe_enabled, fe_role, fe_sdk_built, fe_a2a
+   public :: fe_exchange, fe_exchange_name, fe_exchange_check, fe_gtc3
+   public :: fe_gtc_sequence, fe_gtc_sizes, fe_abort
+   public :: FE_EXCH_ROOT, FE_EXCH_A2A, FE_EXCH_GTC3
    public :: fe_da_put, fe_da_get, fe_nn_put, fe_nn_get
    public :: fe_da_put_pairs, fe_da_get_pairs, fe_nn_put_pairs, fe_nn_get_pairs
    public :: fe_finish, fe_park
+
+   ! fe_exchange() values (see the module header). FE_EXCH_INVALID comes with a
+   ! message in fe_exchange_text and is turned into an abort by fe_exchange_check.
+   integer, parameter :: FE_EXCH_ROOT = 0, FE_EXCH_A2A = 1, FE_EXCH_GTC3 = 2, FE_EXCH_INVALID = -1
+   integer, save :: fe_exchange_mode = FE_EXCH_INVALID
+   character(len=256), save :: fe_exchange_text = ''
 
 #ifdef WITH_FE_SDK
    type(data_client), save :: fe_client
@@ -73,17 +94,137 @@ contains
       fe_enabled = (trim(comm_middleware) == 'fe')
    end function fe_enabled
 
-   ! DIDA_FE_A2A=1 selects the per-pair key parallel all-to-all exchange
-   ! (every rank talks to the data plane itself; one small tensor per
-   ! (source, destination) rank pair) instead of the rank0-centralized
-   ! whole-global tensor path. Default off = the verified centralized path.
+   ! Legacy switch, kept for callers: true on the per-pair a2a path.
    logical function fe_a2a()
-      character(len=8) :: buffer
-      integer :: status
-      fe_a2a = .false.
-      call get_environment_variable('DIDA_FE_A2A', buffer, status=status)
-      if (status == 0 .and. trim(adjustl(buffer)) == '1') fe_a2a = .true.
+      fe_a2a = (fe_exchange() == FE_EXCH_A2A)
    end function fe_a2a
+
+   ! Exchange mode under comm_middleware='fe', parsed once. FE_EXCH_INVALID
+   ! means DIDA_FE_EXCHANGE is not one of root/a2a/gtc3 or contradicts
+   ! DIDA_FE_A2A=1; the reason is in fe_exchange_text and every rank aborts on
+   ! it in fe_exchange_check before the first data message.
+   integer function fe_exchange() result(mode)
+      if (fe_exchange_mode /= FE_EXCH_INVALID) then
+         mode = fe_exchange_mode
+         return
+      end if
+      call fe_exchange_parse(mode, fe_exchange_text)
+      if (len_trim(fe_exchange_text) > 0) mode = FE_EXCH_INVALID
+      fe_exchange_mode = mode
+   end function fe_exchange
+
+   logical function fe_gtc3()
+      fe_gtc3 = (fe_exchange() == FE_EXCH_GTC3)
+   end function fe_gtc3
+
+   pure function fe_exchange_name(mode) result(name)
+      integer, intent(in) :: mode
+      character(len=8) :: name
+      select case (mode)
+      case (FE_EXCH_ROOT)
+         name = 'root'
+      case (FE_EXCH_A2A)
+         name = 'a2a'
+      case (FE_EXCH_GTC3)
+         name = 'gtc3'
+      case default
+         name = 'invalid'
+      end select
+   end function fe_exchange_name
+
+   ! With DIDA_FE_EXCHANGE unset or blank the legacy selection stands:
+   ! DIDA_FE_A2A=1 means a2a, otherwise root. An explicit value must be one of
+   ! root, a2a, gtc3 and must not contradict DIDA_FE_A2A=1.
+   subroutine fe_exchange_parse(mode, message)
+      integer, intent(out) :: mode
+      character(len=*), intent(out) :: message
+      character(len=256) :: requested, legacy
+      integer :: status_requested, status_legacy
+      logical :: legacy_a2a
+      message = ''
+      mode = FE_EXCH_ROOT
+      call get_environment_variable('DIDA_FE_A2A', legacy, status=status_legacy)
+      legacy_a2a = (status_legacy == 0 .and. trim(adjustl(legacy)) == '1')
+      if (legacy_a2a) mode = FE_EXCH_A2A
+      call get_environment_variable('DIDA_FE_EXCHANGE', requested, status=status_requested)
+      if (status_requested == 1) return                   ! not set
+      if (status_requested /= 0) then
+         write (message, '(a,i0)') 'DIDA_FE_EXCHANGE cannot be read (status ', status_requested, ')'
+         return
+      end if
+      if (len_trim(adjustl(requested)) == 0) return       ! blank: legacy selection
+      select case (trim(adjustl(requested)))
+      case ('root')
+         mode = FE_EXCH_ROOT
+      case ('a2a')
+         mode = FE_EXCH_A2A
+      case ('gtc3')
+         mode = FE_EXCH_GTC3
+      case default
+         message = "DIDA_FE_EXCHANGE='"//trim(adjustl(requested))//"' is not one of root, a2a, gtc3"
+         return
+      end select
+      if (legacy_a2a .and. mode /= FE_EXCH_A2A) then
+         if (mode == FE_EXCH_GTC3) then
+            message = 'DIDA_FE_EXCHANGE=gtc3 conflicts with DIDA_FE_A2A=1: unset DIDA_FE_A2A'
+         else
+            message = 'DIDA_FE_EXCHANGE=root conflicts with DIDA_FE_A2A=1'
+         end if
+      end if
+   end subroutine fe_exchange_parse
+
+   ! Runs on every rank at configuration time: aborts on an unusable switch
+   ! and logs the mode this rank will actually run.
+   subroutine fe_exchange_check(comm)
+      integer, intent(in) :: comm
+      integer :: mode
+      mode = fe_exchange()
+      if (mode == FE_EXCH_INVALID) call fe_abort(comm, fe_exchange_text)
+      call log_notice("[fe] exchange="//trim(fe_exchange_name(mode))//" role="//trim(fe_role())// &
+                      " (DIDA_FE_EXCHANGE selects root, a2a or gtc3)")
+   end subroutine fe_exchange_check
+
+   ! Number of events the gtc3 transport has to run on every rank of both
+   ! tasks: one NN -> DA exchange for the initial members when NN provides
+   ! them, then DA -> NN in every cycle and NN -> DA in all but the last one.
+   ! The cycle count uses the same calendar arithmetic as dafatm_coupling and
+   ! nn_run (the datetime module), so both tasks declare the same sequence.
+   subroutine fe_gtc_sequence(n_init, n_cycles)
+      use datetime
+      integer, intent(out) :: n_init, n_cycles
+      type(datetime_type) :: first_time, last_time
+      type(timedelta_type) :: span
+      integer :: seconds
+      n_init = 0
+      n_cycles = 0
+      if (decouple_enabled) return
+      if (init_enabled .and. init_from_nn) n_init = 1
+      first_time = create_datetime(year=da_start_time(1), month=da_start_time(2), day=da_start_time(3), hour=da_start_time(4), minute=da_start_time(5))
+      last_time = create_datetime(year=end_time(1), month=end_time(2), day=end_time(3), hour=end_time(4), minute=end_time(5))
+      span = last_time - first_time
+      seconds = span%days*86400 + span%hours*3600 + span%minutes*60 + span%seconds
+      if (seconds > 0 .and. da_in_seconds > 0) n_cycles = ceiling(real(seconds, 8)/real(da_in_seconds, 8))
+   end subroutine fe_gtc_sequence
+
+   ! The two task sizes the launcher announces (submit_lingsheng.sh writes
+   ! them from the namelist). gtc3 numbers its ranks DA i -> i, NN j -> D + j,
+   ! so both have to be present; the transport then checks each task's size.
+   subroutine fe_gtc_sizes(comm, da_procs, nn_procs)
+      integer, intent(in) :: comm
+      integer, intent(out) :: da_procs, nn_procs
+      character(len=32) :: da_text, nn_text
+      integer :: da_status, nn_status, ios
+      call get_environment_variable('DIDA_DA_STRIDE', da_text, status=da_status)
+      call get_environment_variable('DIDA_AI_TOTAL', nn_text, status=nn_status)
+      read (da_text, *, iostat=ios) da_procs
+      if (da_status /= 0 .or. ios /= 0 .or. da_procs < 1) then
+         call fe_abort(comm, "DIDA_FE_EXCHANGE=gtc3 needs a positive DIDA_DA_STRIDE (DA task ranks) in the environment")
+      end if
+      read (nn_text, *, iostat=ios) nn_procs
+      if (nn_status /= 0 .or. ios /= 0 .or. nn_procs < 1) then
+         call fe_abort(comm, "DIDA_FE_EXCHANGE=gtc3 needs a positive DIDA_AI_TOTAL (NN task ranks) in the environment")
+      end if
+   end subroutine fe_gtc_sizes
 
    logical function fe_sdk_built()
 #ifdef WITH_FE_SDK

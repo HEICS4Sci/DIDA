@@ -20,6 +20,11 @@ gtc_grid *gtc_grid_create_f(int fcomm, int my_color,
 void gtc_grid_destroy(gtc_grid *grid);
 int  gtc_grid_num_overlaps(gtc_grid *grid);
 int  gtc_grid_overlap_rank(gtc_grid *grid, int idx);
+/* MPI-free part of gtc_grid_create (src/grid.cpp): the overlap list against the
+ * other color plus the all_colors / all_grids tables, from world_size rows of
+ * {color, xst, xed, yst, yed, zst, zed, wst, wed}. grid must already carry
+ * my_color, my_rank and the eight bounds. */
+void gtc_grid_finish(gtc_grid *grid, const int *all_data, int world_size);
 
 /* ---- Trans ---- */
 /* mode: "naive", "2stage", or "mstage" */
