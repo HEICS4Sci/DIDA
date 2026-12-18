@@ -4,6 +4,7 @@
  * destroy). Not part of the Fortran-facing API in gtc_fe.h. */
 
 #include <cstdint>
+#include <cstdio>
 #include <string>
 #include <vector>
 
@@ -57,6 +58,23 @@ double now_seconds();
 /* Records "message" on the handle, prints it and returns code; the first code
  * sticks, later calls only extend the text. */
 int fail(gtc_fe *fe, int code, const char *fmt, ...);
+
+#ifdef WITH_FE_SDK
+/* Wall-clock "YYYY-MM-DD HH:MM:SS.mmm" in local time, for the log lines below:
+   the coupler's own region lines carry the same stamp, so the two interleave. */
+void log_stamp(char *buffer, size_t size);
+#endif
+
+/* Every diagnostic line of the transport starts with its wall-clock time. */
+#define GTC3_LOG(...)                                        \
+    do {                                                     \
+        char stamp_[40];                                     \
+        gtc_fe_detail::log_stamp(stamp_, sizeof stamp_);     \
+        fprintf(stderr, "[gtc3 %s] ", stamp_);               \
+        fprintf(stderr, __VA_ARGS__);                        \
+        fputc('\n', stderr);                                 \
+        fflush(stderr);                                      \
+    } while (0)
 
 #ifdef WITH_FE_SDK
 const int REG_LEN = 25;        /* reg/<gid>, one f64 per field */

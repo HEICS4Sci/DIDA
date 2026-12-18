@@ -57,6 +57,18 @@ int fail(gtc_fe *fe, int code, const char *fmt, ...)
 
 #ifdef WITH_FE_SDK
 
+void log_stamp(char *buffer, size_t size)
+{
+    struct timespec ts;
+    struct tm local_time;
+    clock_gettime(CLOCK_REALTIME, &ts);
+    localtime_r(&ts.tv_sec, &local_time);
+    snprintf(buffer, size, "%04d-%02d-%02d %02d:%02d:%02d.%03ld",
+             local_time.tm_year + 1900, local_time.tm_mon + 1, local_time.tm_mday,
+             local_time.tm_hour, local_time.tm_min, local_time.tm_sec,
+             (long)(ts.tv_nsec / 1000000));
+}
+
 /* ---- small utilities ------------------------------------------------------ */
 
 bool env_int(const char *name, long long *out)
@@ -677,14 +689,14 @@ int build_plan(gtc_fe *fe, const std::vector<int> &colors, const std::vector<int
 
     long long send_elems = 0, recv_elems = 0;
     gtc_plan_volume(fe->plan, GTC_FE_PLAN_N2D, &send_elems, &recv_elems);
-    fprintf(stderr, "[gtc3] ready role=%s rank=%d gid=%d host=%s D=%d N=%d events=%d sync=%s "
-                    "cross_pairs=%lld actions=%zu n2d_send_elems=%lld n2d_recv_elems=%lld "
-                    "key_first=%.1fMiB key_steady=%.1fMiB max_msg=%.1fMiB\n",
-            fe->role == GTC_FE_ROLE_DA ? "da" : "nn", fe->rank, fe->gid, fe->host_name,
-            fe->da_procs, fe->nn_procs, fe->n_events,
-            fe->sync_mode == GTC_FE_SYNC_STAGE ? "stage" : "event", fe->cross_pairs, rows->size(),
-            send_elems, recv_elems, *first_use / 1048576.0, *steady / 1048576.0,
-            largest_frame / 1048576.0);
+    GTC3_LOG("ready role=%s rank=%d gid=%d host=%s D=%d N=%d events=%d sync=%s "
+             "cross_pairs=%lld actions=%zu n2d_send_elems=%lld n2d_recv_elems=%lld "
+             "key_first=%.1fMiB key_steady=%.1fMiB max_msg=%.1fMiB",
+             fe->role == GTC_FE_ROLE_DA ? "da" : "nn", fe->rank, fe->gid, fe->host_name,
+             fe->da_procs, fe->nn_procs, fe->n_events,
+             fe->sync_mode == GTC_FE_SYNC_STAGE ? "stage" : "event", fe->cross_pairs, rows->size(),
+             send_elems, recv_elems, *first_use / 1048576.0, *steady / 1048576.0,
+             largest_frame / 1048576.0);
     return GTC_FE_OK;
 }
 
@@ -761,11 +773,11 @@ int da0_pair(gtc_fe *fe, const std::vector<edge_row> &own, uint64_t table_digest
                         "the nodes)", (unsigned long long)it->first,
                         (it->second + static_bytes) / 1048576.0, capacity / 1048576.0);
         if ((double)(node_steady[it->first] + static_bytes) > capacity)
-            fprintf(stderr, "[gtc3] warning: node %016llx will need %.1f MiB once every key owns "
-                            "both slots but its shared-memory pool holds %.1f MiB; later cycles "
-                            "then pay for storage reclamation (raise FE_POOL_MIB)\n",
-                    (unsigned long long)it->first,
-                    (node_steady[it->first] + static_bytes) / 1048576.0, capacity / 1048576.0);
+            GTC3_LOG("warning: node %016llx will need %.1f MiB once every key owns "
+                     "both slots but its shared-memory pool holds %.1f MiB; later cycles "
+                     "then pay for storage reclamation (raise FE_POOL_MIB)",
+                     (unsigned long long)it->first,
+                     (node_steady[it->first] + static_bytes) / 1048576.0, capacity / 1048576.0);
     }
     return GTC_FE_OK;
 }
@@ -970,10 +982,9 @@ gtc_fe *gtc_fe_create(int role, int rank, int size, int da_procs, int nn_procs,
                 }
             }
             if (!rc)
-                fprintf(stderr,
-                        "[gtc3] start role=%s rank=%d gid=%d host=%s node=%d wait=%.0fs setup=%.3fs\n",
-                        fe->role == GTC_FE_ROLE_DA ? "da" : "nn", fe->rank, fe->gid, fe->host_name,
-                        fe->node_index, fe->wait_seconds, now_seconds() - begin);
+                GTC3_LOG("start role=%s rank=%d gid=%d host=%s node=%d wait=%.0fs setup=%.3fs",
+                         fe->role == GTC_FE_ROLE_DA ? "da" : "nn", fe->rank, fe->gid,
+                         fe->host_name, fe->node_index, fe->wait_seconds, now_seconds() - begin);
         }
     }
 #else

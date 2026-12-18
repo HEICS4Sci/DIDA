@@ -218,10 +218,9 @@ int run_event(gtc_fe *fe, gtc_trans_mstage *sm, T *data, const int strides[4], i
         get += t3 - t2;
         sync += t4 - t3;
         if (fe->verbose)
-            fprintf(stderr, "[gtc3]   gid=%d %s stage %d pack=%.3f put=%.3f get=%.3f sync=%.3f "
-                            "fwd+unpack=%.3f\n",
-                    me, PLAN_NAME[plan], s, t1 - t0, t2 - t1, t3 - t2, t4 - t3,
-                    now_seconds() - t4);
+            GTC3_LOG("stage gid=%d %s stage %d pack=%.3f put=%.3f get=%.3f sync=%.3f fwd+unpack=%.3f",
+                     me, PLAN_NAME[plan], s, t1 - t0, t2 - t1, t3 - t2, t4 - t3,
+                     now_seconds() - t4);
     }
     if (fe->sync_mode == GTC_FE_SYNC_EVENT) {
         const double t5 = now_seconds();
@@ -236,10 +235,13 @@ int run_event(gtc_fe *fe, gtc_trans_mstage *sm, T *data, const int strides[4], i
     fe->t_fwd += fwd;
     fe->t_unpack += unpack;
     fe->t_sync += sync;
-    fprintf(stderr, "[gtc3] event %d plan=%s gid=%d host=%s run=%.3f pack=%.3f put=%.3f get=%.3f "
-                    "sync=%.3f fwd=%.3f unpack=%.3f puts=%lld gets=%lld\n",
-            event_index, PLAN_NAME[plan], me, fe->host_name, now_seconds() - event_begin, pack, put,
-            get, sync, fwd, unpack, puts, gets);
+    /* run is this rank's span from entering the event to its last completion
+     * confirmation; on the side that arrives first it mostly contains the wait
+     * for the other task, so the sender's ranks bound the transfer itself. */
+    GTC3_LOG("event %d plan=%s gid=%d host=%s run=%.3f pack=%.3f put=%.3f get=%.3f "
+             "sync=%.3f fwd=%.3f unpack=%.3f puts=%lld gets=%lld",
+             event_index, PLAN_NAME[plan], me, fe->host_name, now_seconds() - event_begin, pack,
+             put, get, sync, fwd, unpack, puts, gets);
     return GTC_FE_OK;
 }
 
@@ -320,11 +322,14 @@ int gtc_fe_final(gtc_fe *fe)
     if (fe->role == GTC_FE_ROLE_NN) {
         const double done[FINAL_LEN] = {MAGIC, VERSION, (double)fe->gid, (double)fe->events_done};
         snprintf(key, sizeof key, GTC_FE_KEY("final/%d"), fe->gid);
+        GTC3_LOG("final publish gid=%d events=%d", fe->gid, fe->events_done);
         const int rc = put_record(fe, key, done, FINAL_LEN);
         if (rc) return rc;
+        GTC3_LOG("final published gid=%d", fe->gid);
     } else if (fe->gid == 0) {
         /* The last tree_finish proved that every exchange was consumed. This
          * proves that every NN rank also finished its own work. */
+        GTC3_LOG("final wait for %d NN ranks", fe->nn_procs);
         for (int j = 0; j < fe->nn_procs; j++) {
             const int gid = fe->da_procs + j;
             double done[FINAL_LEN] = {0};
@@ -337,8 +342,7 @@ int gtc_fe_final(gtc_fe *fe)
                 (int)done[3] != fe->n_events)
                 return fail(fe, GTC_FE_E_PROTO, "malformed final of gid %d", gid);
         }
-        fprintf(stderr, "[gtc3] final: all %d NN ranks confirmed %d events\n", fe->nn_procs,
-                fe->n_events);
+        GTC3_LOG("final: all %d NN ranks confirmed %d events", fe->nn_procs, fe->n_events);
     }
     fe->final_done = true;
 #endif
@@ -350,13 +354,13 @@ int gtc_fe_destroy(gtc_fe *fe)
     if (!fe) return GTC_FE_E_ARG;
     const int code = fe->failed;
 #ifdef WITH_FE_SDK
-    fprintf(stderr, "[gtc3] finish role=%s rank=%d gid=%d host=%s events=%d puts=%lld gets=%lld "
-                    "put_mb=%.1f get_mb=%.1f t_pack=%.3f t_put=%.3f t_get=%.3f t_fwd=%.3f "
-                    "t_unpack=%.3f t_sync=%.3f status=%d\n",
-            fe->role == GTC_FE_ROLE_DA ? "da" : "nn", fe->rank, fe->gid, fe->host_name,
-            fe->events_done, fe->n_put, fe->n_get, fe->bytes_put / 1048576.0,
-            fe->bytes_get / 1048576.0, fe->t_pack, fe->t_put, fe->t_get, fe->t_fwd, fe->t_unpack,
-            fe->t_sync, code);
+    GTC3_LOG("finish role=%s rank=%d gid=%d host=%s events=%d puts=%lld gets=%lld "
+             "put_mb=%.1f get_mb=%.1f t_pack=%.3f t_put=%.3f t_get=%.3f t_fwd=%.3f "
+             "t_unpack=%.3f t_sync=%.3f status=%d",
+             fe->role == GTC_FE_ROLE_DA ? "da" : "nn", fe->rank, fe->gid, fe->host_name,
+             fe->events_done, fe->n_put, fe->n_get, fe->bytes_put / 1048576.0,
+             fe->bytes_get / 1048576.0, fe->t_pack, fe->t_put, fe->t_get, fe->t_fwd,
+             fe->t_unpack, fe->t_sync, code);
     gtc_plan_release(&fe->plan);
     gtc_plan_clear(&fe->plan);
     if (fe->client) fs_data_close(fe->client);
