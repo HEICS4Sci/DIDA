@@ -133,6 +133,7 @@ namespace {
 const int DA_COLOR = 10000;
 const int NN_COLOR = 10001;
 const int TEST_WRONG_VALUE = -100;   /* local status: a received element is off */
+const int TEST_DEAD = -101;         /* local status: the rank died where the fault asked for */
 
 /* What a case must prove. OK: every rank ends with status 0. FAIL_FAST: the
  * ranks named by the fault stop with a status other than 0 and TIMEOUT without
@@ -147,7 +148,8 @@ enum Fault {
     NEVER_REGISTERS,      /* NN rank 0 never calls gtc_fe_create               */
     OVERLAPPING_BOXES,    /* NN rank 1 claims the members of NN rank 0         */
     VALUE_CAP_TOO_SMALL,  /* FUSIONENGINE_DATA_MAX_VALUE_BYTES below a frame   */
-    POOL_TOO_SMALL        /* the node pool cannot hold the first writes        */
+    POOL_TOO_SMALL,       /* the node pool cannot hold the first writes        */
+    DIES_AT_EVENT         /* one NN rank leaves for good between two events   */
 };
 
 struct Case {
@@ -179,6 +181,7 @@ const Case CASES[] = {
     {"value cap", 4, 4, 32, 24, 5, 6, 4, 1, 1, GTC_FE_SYNC_STAGE, FAIL_FAST, VALUE_CAP_TOO_SMALL},
     {"pool too small", 4, 4, 32, 24, 5, 6, 4, 1, 1, GTC_FE_SYNC_STAGE, FAIL_FAST, POOL_TOO_SMALL},
     {"missing rank", 4, 4, 32, 24, 5, 6, 4, 1, 1, GTC_FE_SYNC_STAGE, TIMEOUT, NEVER_REGISTERS},
+    {"rank dies mid-exchange", 4, 4, 32, 24, 5, 6, 4, 1, 1, GTC_FE_SYNC_STAGE, TIMEOUT, DIES_AT_EVENT},
 };
 
 struct Box {
@@ -347,6 +350,13 @@ int rank_main(const Case &c, int gid, const std::vector<Box> &da, const std::vec
             seq = k / 2 + 1;
             tag = down ? 10 + seq : 100 + seq;
         }
+        if (c.fault == DIES_AT_EVENT && gid == c.da + 3 && e == 1) {
+            /* It leaves for good after the handshake, while its peers are
+             * about to wait for its messages. */
+            gtc_fe_destroy(fe);
+            *where = "injected death before event 1";
+            return TEST_DEAD;
+        }
         /* N2D: NN sends, DA receives. D2N: DA sends, NN receives. */
         const bool sends = (plan == GTC_FE_PLAN_N2D) ? !is_da : is_da;
         if (sends) {
@@ -424,7 +434,8 @@ bool must_fail_fast(const Case &c, int gid)
 {
     switch (c.fault) {
         case NO_FAULT:
-        case NEVER_REGISTERS: return false;      /* nobody can fail before a deadline */
+        case NEVER_REGISTERS:
+        case DIES_AT_EVENT: return false;      /* nobody can fail before a deadline */
         case EVENT_AFTER_END: return gid == 3;   /* the rank that asked for one more */
         case WRONG_NEXT_EVENT: return gid == 0;  /* the rank that skipped an event */
         default: return true;                    /* every rank sees DA0's verdict or its own */

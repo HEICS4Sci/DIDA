@@ -256,6 +256,7 @@ using gtc_fe_detail::FINAL_LEN;
 using gtc_fe_detail::fail_after;
 using gtc_fe_detail::get_record;
 using gtc_fe_detail::MAGIC;
+using gtc_fe_detail::env_int;
 using gtc_fe_detail::PLAN_NAME;
 using gtc_fe_detail::put_record;
 using gtc_fe_detail::run_event;
@@ -289,6 +290,18 @@ int gtc_fe_run(gtc_fe *fe, int plan, int event_kind, int seq, int layout, const 
                     want_plan == GTC_FE_PLAN_D2N ? "d2n" : "n2d",
                     want_kind == GTC_FE_EVENT_INIT ? "init" : "cycle", want_seq, fe->n_init,
                     fe->n_cycles);
+    /* Test hook for the group-reclaim check, never set otherwise:
+     * DIDA_FE_GTC3_TEST_ABORT=<gid> makes that rank die on entering the event
+     * whose index is DIDA_FE_GTC3_TEST_ABORT_AT (default 1, the second one),
+     * after the handshake, while its peers are inside the exchange. */
+    long long test_gid = -1, test_at = 1;
+    if (env_int("DIDA_FE_GTC3_TEST_ABORT", &test_gid) && test_gid == fe->gid) {
+        (void)env_int("DIDA_FE_GTC3_TEST_ABORT_AT", &test_at);
+        if (fe->events_done == (int)test_at) {
+            GTC3_LOG("TEST ABORT: injected failure at event %d", fe->events_done);
+            abort();
+        }
+    }
     int strides[4];
     int rc = strides_for(fe, layout, dims, strides);
     if (rc) return rc;

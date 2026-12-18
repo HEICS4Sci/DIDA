@@ -104,6 +104,8 @@ int put_record(gtc_fe *fe, const char *key, const double *record, int len);
 int get_record(gtc_fe *fe, const char *key, double *record, int len, int consume);
 uint32_t low32(uint64_t value);
 uint32_t high32(uint64_t value);
+/* Integer environment variable; false when unset or not a plain integer. */
+bool env_int(const char *name, long long *out);
 /* Event index -> (plan, kind, step): INIT first when the NN side provides the
  * initial members, then D2N(1), N2D(1), D2N(2), ... , D2N(T). */
 void expected_event(const gtc_fe *fe, int index, int *plan, int *kind, int *seq);
