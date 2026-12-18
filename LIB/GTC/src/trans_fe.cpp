@@ -682,6 +682,7 @@ int build_plan(gtc_fe *fe, const std::vector<int> &colors, const std::vector<int
         ready[8] = (double)*first_use;
         ready[9] = (double)*steady;
         ready[10] = (double)largest_frame;
+        ready[11] = (double)EDGE_ROWS;          /* DA0 reads the shards with this size */
         snprintf(prefix, sizeof prefix, GTC_FE_KEY("ready/%d"), fe->gid);
         rc = put_record(fe, prefix, ready, READY_LEN);
         if (rc) return rc;
@@ -720,14 +721,15 @@ int da0_pair(gtc_fe *fe, const std::vector<edge_row> &own, uint64_t table_digest
             return fail_after(fe, rc,
                                "ready missing: that rank may have died or rejected the grid table", g);
         const long long count = (long long)ready[3];
+        const long long edge_rows = (long long)ready[11];     /* the writer's shard size */
         if (ready[0] != MAGIC || (int)ready[1] != VERSION || (int)ready[2] != g ||
-            count < 0 || count > MAX_ROWS)
+            count < 0 || count > MAX_ROWS || edge_rows < 1 || edge_rows > 65536)
             return fail(fe, GTC_FE_E_PROTO, "ready of gid %d is malformed", g);
         if (low32(table_digest) != (uint32_t)ready[6] || high32(table_digest) != (uint32_t)ready[7])
             return fail(fe, GTC_FE_E_PROTO, "gid %d built its plan from a different grid table", g);
         std::vector<int> flat;
         snprintf(prefix, sizeof prefix, GTC_FE_KEY("edges/%d/"), g);
-        rc = fetch_shards(fe, prefix, EDGE_COLS, EDGE_ROWS, count, 1, &flat);
+        rc = fetch_shards(fe, prefix, EDGE_COLS, (int)edge_rows, count, 1, &flat);
         if (rc) return fail_after(fe, rc, "edge table unreadable", g);
         std::vector<edge_row> rows;
         for (long long i = 0; i < count; i++) {
@@ -837,9 +839,13 @@ int handshake(gtc_fe *fe)
             (int)man[13] != fe->sync_mode || (int)man[14] != fe->n_events ||
             (int)man[15] != fe->type_code)
             return fail(fe, GTC_FE_E_PROTO, "the manifest disagrees with this rank's configuration");
-        if ((int)man[9] != table_shards)
+        /* The shard size is the writer's choice: take it from the manifest. */
+        const int manifest_rows = (int)man[8];
+        if (manifest_rows < 1 || manifest_rows > 4096)
+            return fail(fe, GTC_FE_E_PROTO, "malformed manifest shard size");
+        if (shard_count(world, manifest_rows) != (int)man[9])
             return fail(fe, GTC_FE_E_PROTO, "malformed manifest shard count");
-        rc = fetch_shards(fe, GTC_FE_KEY("grid/0/"), TABLE_COLS, TABLE_ROWS, world, 0, &table);
+        rc = fetch_shards(fe, GTC_FE_KEY("grid/0/"), TABLE_COLS, manifest_rows, world, 0, &table);
         if (rc) return rc;
         table_digest = digest_ints(FNV_BASIS, table.data(), table.size());
         if (low32(table_digest) != (uint32_t)man[10] || high32(table_digest) != (uint32_t)man[11])

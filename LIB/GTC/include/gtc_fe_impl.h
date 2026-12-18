@@ -85,9 +85,19 @@ const int TOKEN_LEN = 4;       /* up/<gid>, go/<gid> */
 const int FINAL_LEN = 4;       /* final/<gid> */
 const int WHY_LEN = 150;       /* DA0's failure text, 7 ASCII chars per f64 */
 const int TABLE_COLS = 9;      /* color + xst xed yst yed zst zed wst wed */
-const int TABLE_ROWS = 64;     /* grid table rows per shard */
 const int EDGE_COLS = 8;       /* plan stage dir me peer src dst count */
-const int EDGE_ROWS = 256;     /* edge rows per shard */
+/* Rows per shard of the published tables. DA0 states both in its manifest and
+   ready records and every reader takes them from there, so the compile-time
+   values only have to agree with the writer; the mock test lowers them to
+   force many shards. */
+#ifndef GTC3_TABLE_ROWS
+#define GTC3_TABLE_ROWS 64      /* grid table rows per shard */
+#endif
+#ifndef GTC3_EDGE_ROWS
+#define GTC3_EDGE_ROWS 256     /* edge rows per shard */
+#endif
+const int TABLE_ROWS = GTC3_TABLE_ROWS;
+const int EDGE_ROWS = GTC3_EDGE_ROWS;
 const long long MAX_ROWS = 4000000;      /* sanity bound on one rank's action count */
 const long long FRAME_HEADER = 32;       /* fs_array_size of a 1-D frame */
 const uint64_t FNV_BASIS = 1469598103934665603ULL;
