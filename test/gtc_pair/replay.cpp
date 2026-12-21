@@ -1,0 +1,137 @@
+// Replay just the 4 exchanges of the 16+16 KP case. No model or assimilation.
+#include "gtc.h"
+#include "gtc_fe.h"
+#include "fusionengine_data.h"
+#include <algorithm>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <sched.h>
+#include <unistd.h>
+#include <vector>
+
+namespace {
+constexpr int D=10000, N=10001, block=64*32*69, count=16*block;
+
+void require(bool ok, const char *msg) {
+    if (!ok) {
+        fprintf(stderr,"REPLAY ERROR %s\n",msg);
+        MPI_Abort(MPI_COMM_WORLD,2);
+        std::abort();
+    }
+}
+
+void probe(int rank, int seq) {
+    cpu_set_t cpus;
+    CPU_ZERO(&cpus);
+    const int cpu = 38*rank;
+    char path[120], host[256]={};
+    snprintf(path,sizeof path,"/sys/devices/system/cpu/cpu%d/node%d",cpu,rank);
+    require(!sched_getaffinity(0,sizeof cpus,&cpus) && CPU_COUNT(&cpus)==1 &&
+            CPU_ISSET(cpu,&cpus) && sched_getcpu()==cpu && !access(path,F_OK) &&
+            !gethostname(host,sizeof host-1),"affinity");
+    host[strcspn(host,".")]=0;
+    fprintf(stderr,"[placement] %d %s %d %d\n",seq,host,cpu,rank);
+}
+
+// Each (event,member,z,y,x) maps to a distinct, exactly representable f32.
+// DA has contiguous w,z,y,x and NN has x,y,z,w. SDK input uses the same
+// peer blocks as fe_pack_pair_tile / fe_pack_pair_shard, outside the call.
+void pattern(std::vector<float>& buf, int rank, bool da, bool sdk, int seq, bool fill) {
+    for (int peer=0;peer<16;peer++) {
+        const int tile=da?rank:peer, member=da?peer:rank;
+        for (int i=0;i<block;i++) {
+            const int x=tile%4*64+i/(32*69), y=tile/4*32+(i/69)%32, z=i%69;
+            const int spatial=x+256*(y+128*z);
+            const int pos=sdk?peer*block+i:(da?16*i+member:spatial);
+            const unsigned bits=0x3f000000u+spatial+count*(member+16*seq);
+            float v;
+            std::memcpy(&v,&bits,sizeof v);
+            if (fill) buf[pos]=v;
+            else require(buf[pos]==v,"incorrect received value");
+        }
+    }
+}
+}
+
+int main(int argc,char **argv) {
+    MPI_Init(&argc,&argv);
+    require(argc==3,"role and implementation required");
+    const bool da=!strcmp(argv[1],"da"), mpi=!strcmp(argv[2],"mpi"), sdk=!strcmp(argv[2],"sdk");
+    int world,rank;
+    MPI_Comm_rank(MPI_COMM_WORLD,&rank);
+    MPI_Comm_size(MPI_COMM_WORLD,&world);
+    require(world==(mpi?32:16) && (!mpi || da==(rank<16)),"incorrect rank mapping");
+    rank%=16;
+    MPI_Comm task;
+    MPI_Comm_split(MPI_COMM_WORLD,da,rank,&task);
+    probe(rank,0);
+    const int x=da?1+64*(rank%4):1, y=da?1+32*(rank/4):1, w=da?1:rank+1;
+    const int xe=da?x+63:256, ye=da?y+31:128, we=da?16:w;
+    int dims[]={da?16:256,da?69:128,da?32:69,da?64:1};
+    int64_t counts[16];
+    std::fill(counts,counts+16,block);
+    std::vector<float> buf(count);
+    gtc_fe *fe=nullptr;
+    gtc_grid *grid=nullptr;
+    gtc_trans *n2d=nullptr,*d2n=nullptr;
+    fs_data_client *client=nullptr;
+    double begin=MPI_Wtime();
+    if (mpi) {
+        grid=gtc_grid_create(MPI_COMM_WORLD,da?D:N,x,xe,y,ye,1,69,w,we);
+        n2d=gtc_trans_create(grid,"mstage",N,D);
+        d2n=gtc_trans_create(grid,"mstage",D,N);
+        for (auto t : {n2d,d2n})
+            gtc_trans_mstage_set_style(t,"3stage+fastsetup+ondemandbuffer+color:10000+window:8");
+        gtc_trans_setup(n2d);
+        gtc_trans_setup_revert(d2n,n2d);
+    } else if (sdk) {
+        require(!fs_data_open_from_env(0,&client),"open SDK");
+    } else {
+        int status;
+        fe=gtc_fe_create(da?GTC_FE_ROLE_DA:GTC_FE_ROLE_NN,rank,16,16,16,D,N,
+                         x,xe,y,ye,1,69,w,we,GTC_FE_TYPE_F32,1,2,&status);
+        require(fe && !status,fe?gtc_fe_error(fe):"open bridge");
+    }
+    fprintf(stderr,"[init] %.9f\n",MPI_Wtime()-begin);
+    for (int i=0;i<4;i++) {
+        const bool down=i%2, tx=da==down;
+        if (tx) pattern(buf,rank,da,sdk,i,true);
+        else std::fill(buf.begin(),buf.end(),0.f);
+        MPI_Barrier(task);
+        if (mpi) {
+            gtc_trans_run_f32(down?d2n:n2d,buf.data(),da?"w:z:y:x":"x:y:z:w");
+        } else if (sdk) {
+            fs_alltoallv_info a={};
+            begin=MPI_Wtime();
+            const int status=fs_data_alltoallv_f32(client,tx?FS_A2AV_SEND:FS_A2AV_RECV,
+                            buf.data(),buf.size(),16,counts,nullptr,FS_A2AV_GTC3,180.,&a);
+            require(!status,fs_data_error_message(client));
+            fprintf(stderr,"[fe-native] %lld %d %lld %lld %lld %lld %lld %.9f\n",
+                    (long long)a.sequence,int(tx),(long long)a.generation,(long long)a.stages,
+                    (long long)a.reused,(long long)a.sent_frames,(long long)a.received_frames,
+                    MPI_Wtime()-begin);
+        } else {
+            const int status=gtc_fe_run(fe,down?GTC_FE_PLAN_D2N:GTC_FE_PLAN_N2D,
+                         i?GTC_FE_EVENT_CYCLE:GTC_FE_EVENT_INIT,(i+1)/2,
+                         da?GTC_FE_LAYOUT_WZYX:GTC_FE_LAYOUT_XYZW,dims,buf.data());
+            require(!status,gtc_fe_error(fe));
+        }
+        probe(rank,i+1);
+        if (!tx) pattern(buf,rank,da,sdk,i,false);
+        fprintf(stderr,"[checked] %d %d\n",i+1,tx?0:count);
+    }
+    if (fe) {
+        require(!gtc_fe_final(fe),"bridge final");
+        require(!gtc_fe_destroy(fe),"bridge close");
+    }
+    if (client) fs_data_close(client);
+    if (grid) {
+        gtc_trans_destroy(d2n);
+        gtc_trans_destroy(n2d);
+        gtc_grid_destroy(grid);
+    }
+    MPI_Comm_free(&task);
+    MPI_Finalize();
+    return 0;
+}
