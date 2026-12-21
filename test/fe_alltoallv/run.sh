@@ -58,6 +58,7 @@ for arm in "${arms[@]}"; do
     printf 'export BENCH_ROOT=%q FE_PYTHON=%q\n' "$HOME/gtc3-exp" "$FE_PYTHON"
     printf 'export PYTHONPATH=%q\n' "$FE_HOME/src:$FE_HOME"
   } >>dida_job.env
+  printf 'export FE_APP_ARGS="$FE_APP_ARGS --mpiexec %s/mpiexec.sh"\n' "$here" >>fe-worker-env.sh
   date +%s.%N >begin
   rc=0
   printf -v command 'env CCS_JOB_ID=%q CCS_ALLOC_FILE=%q bash %q' \
