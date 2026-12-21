@@ -50,7 +50,38 @@ dsub() { [[ "${!#}" == "$PWD/fe-node-launch.sh" && -x "${!#}" ]]; }
 export -f dsub
 # A Latin square gives each transport each position exactly once.
 arms=(r1/bridge r1/mpi r1/sdk r2/mpi r2/sdk r2/bridge r3/sdk r3/bridge r3/mpi)
-mkdir r1 r2 r3
+all_arms=("${arms[@]}")
+# After a failed batch audit, a separately verified first round can be
+# followed by rounds 2 and 3 on the same physical placement. Keep both runs.
+if [[ -n ${3:-} ]]; then
+  prior=$3
+  [[ $prior == /* && -s $prior/r1/audit.json ]]
+  cmp nodes "$prior/nodes"
+  cmp threads "$prior/threads"
+  for i in 0 1 2; do
+    all_arms[i]=$prior/${arms[i]}
+    [[ $(cat "${all_arms[i]}/rc") == 0 && -s ${all_arms[i]}/after.json ]]
+  done
+  printf '%s\n' "$prior" >prior
+  arms=("${arms[@]:3}")
+else
+  mkdir r1
+fi
+mkdir r2 r3
+audit() {
+  # A sampler can still be flushing the final JSON file over the shared FS.
+  # Keep hard failures fatal. A completed non-passing audit is never retried.
+  local out=$1
+  shift
+  for attempt in 1 2 3; do
+    if "$FE_PYTHON" "$HOME/gtc3-exp/probe.py" check --baseline "$baseline" --out "$out" "$@"; then
+      return 0
+    fi
+    if [[ -e $out ]]; then return 1; fi
+    sleep 5
+  done
+  return 1
+}
 calibrate() {
   timeout 70 "$FE_PYTHON" "$here/clocks.py" "$run" >"$1" ||
     timeout 70 "$FE_PYTHON" "$here/clocks.py" "$run" >"$1"
@@ -125,9 +156,8 @@ for trial in "${arms[@]}"; do
   if [[ $trial == r1/sdk || $trial == r2/bridge || $trial == r3/mpi ]]; then
     round=${trial%/*}
     cd "$run"
-    "$FE_PYTHON" "$HOME/gtc3-exp/probe.py" check --baseline "$baseline" \
-      --out "$round/audit.json" "$round"/{mpi,bridge,sdk}
+    audit "$round/audit.json" "$round"/{mpi,bridge,sdk}
   fi
 done
 cd "$run"
-"$FE_PYTHON" "$HOME/gtc3-exp/probe.py" check --baseline "$baseline" --out audit.json "${arms[@]}"
+audit audit.json "${all_arms[@]}"
