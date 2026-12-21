@@ -1,82 +1,79 @@
-# DIDA live alltoallv test on LingSheng
+# Native FE alltoallv in DIDA on LingSheng
 
-This experiment uses the 100 km, 16-member FengWu two-cycle case. DA and NN
-are separate native MPI programs, each with 16 ranks. FE places one program
-on each of two whole nodes. The programs keep the original FE native SDK
-for layout metadata. Field transfers use one persistent Python adapter per
-native rank when `DIDA_FE_EXCHANGE=alltoallv`. The default path is unchanged.
+This experiment runs two 100 km FengWu cycles with a 16-member ensemble.
+DA and NN are two MPI executables within one CoupledTask. Each task has
+16 ranks on its own node. The same DIDA binary and SHM backend serve all arms.
+
+| Directory | DIDA_FE_EXCHANGE | DIDA_FE_ALGORITHM | Field exchange |
+| --- | --- | --- | --- |
+| direct | alltoallv | direct | Native FE direct transfers |
+| gtc3 | alltoallv | gtc3 | Native FE three-stage forwarding |
+| a2a | a2a | ignored | One FE put/get pair per nonempty intersection |
+
+The gtc3 arm uses the FE routing algorithm. The separate DIDA switch
+`DIDA_FE_EXCHANGE=gtc3` selects the GTC library and is outside this comparison.
 
 ## Data path
 
-1. DIDA obtains the peer decomposition from the same metadata as the
-   per-pair path. It packs each peer's intersection in the existing Fortran
-   element order. Counts are in elements, offsets are prefix sums.
-2. The rank wrapper starts the adapter before entering MPI. The original
-   process becomes `dida.exe` and keeps its CPU affinity and MPI identity.
-   A private Unix socket carries six int64 fields (rank, size, TX flag,
-   element width, peers, elements), int64 peer counts and the local field.
-   The child acknowledges the element count and sends back a received field.
-3. The adapter reconstructs the SHM connection and CoupledTask scope from
-   the native environment. Program-mode ranks have no automatic collective
-   binding in FE ffa934d. The adapter uses FE's internal task_data_clients
-   with role sizes from the namelist launcher, validating them against MPI.
-   It calls the public `client.alltoallv` with `direct` or `gtc3`. The test
-   reads internal plan objects solely to check stage count and reuse.
-4. Every rank logs the peer counts and SHA-256 of each slice. The test checks
-   the counts, hashes and generation sequence 1, 2, 1, 2. The final cycle
-   ends at DA to NN. The follower parks until FE stops it.
+DIDA publishes the two decompositions using ordinary FE metadata keys and
+computes intersections locally. For each direction the Fortran coupler packs
+one flat buffer, supplies the element counts in peer rank order and invokes
+`fe_client%alltoallv` once per rank. The SDK owns group discovery, offsets,
+plan reuse and completion. Each rank retains its client until shutdown.
+The rank wrapper directly execs dida.exe in all arms. Python launches FE,
+samples process affinity and checks results. No Python adapter handles fields.
 
-This is a Linux integration test, with SHM, a fixed two-task layout and a
-32-peer limit inherited from the DIDA pair path. The adapter adds process
-startup, socket copies and hash computation. Its timings cannot be used as
-native collective SDK measurements. Only the call to alltoallv is timed by
-the child. A receiver can spend much of it waiting for the producer.
+## Reproducing the run
 
-## Pinned inputs
-
-- DIDA base 3e05b7b under `~/DIDA-master`, including `kp.sourceme`,
-  the two-cycle FE namelist and the available 100 km input/model files.
-- The separate DIDA build root `~/DIDA-master/build-fe-a2av-ffa934d`
-  contains the updated COUPLER tree. The unchanged source directories,
-  compile script, configuration and test/scripts come from the base tree.
-  Keep the normal DIDA build and original executable intact. Stage this
-  test directory at `~/DIDA-master/test/fe_alltoallv`.
-- Under `~/FusionEngine-a2av-ffa934d` the runtime subdirectory contains
-  FE ffa934d. The launch subdirectory contains the coupled example
-  `examples/dida_lingsheng` from 97744ae with `launch/src` linked to
-  `runtime/src`. The native SDK under `~/gtc3-exp/.runs/fe-sdk` also comes
-  from 97744ae. The native transport sources match the new runtime.
-- The scripts use `~/fusionengine-gate-venv/bin/python`,
-  `~/gtc3-exp/probe.py` and the original two-cycle native GTC output from
-  `~/gtc3-exp/run-2626224-two/gtc-r1/letkf_output_nc_to_bin`.
-
-## Running the staged case
-
-Stage only committed files from the development checkout, preserving LF.
-Run these commands on the login node. The build and tests execute in Donau
-allocations. Wait for the build job to succeed before submitting the run.
+1. Prepare a clean FE source export under `~/FE-native-01`. On a compute
+   node with the KP toolchain, run the native SDK build script with
+   `--output-dir "$HOME/FE-native-01/.runs/fe-sdk"` and
+   `--hiredis-source "$HOME/gtc3-exp/hiredis"`. Use the same compiler
+   family for this library and DIDA. Keep the existing gate venv and
+   `gtc3-exp/probe.py` available to the job.
+2. Locally run `python prepare_launch.py /path/to/FusionEngine launch.tar`.
+   The coupled launcher comes from FE 97744ae. The script lowers NN's requested
+   memory by 1 MiB to break the scheduler tie and place DA first. All runs have
+   identical memory requests. Upload the archive and extract into
+   `~/FE-native-01/launch`. Link its `src` to the current FE source tree.
+3. Under `~/DIDA-master/build-fe-native01`, stage the committed DIDA
+   COUPLER and test/fe_alltoallv directories with the same remaining source,
+   libraries and test scripts as the KP installation. The namelist and fixed
+   reference directory are specified in run.sh. Keep existing build trees
+   separate. Build with `DIDA_FE_AUDIT=ON` for per-slice SHA-256 checks.
+   This option links libcrypto and adds work outside the SDK timers.
+4. Submit from the new test/fe_alltoallv directory. For the second command
+   supply an idle pair of 608-core nodes verified with `dnode -l` to be in the
+   same topology unit. Check that build.out contains BUILD_OK first.
 
 ```bash
-cd ~/DIDA-master/test/fe_alltoallv
+cd ~/DIDA-master/build-fe-native01/test/fe_alltoallv
 source ~/DIDA-master/kp.sourceme
 dsub -q q_hpcapp -nn 1 --mpi hmpi -R 'cpu=36;mem=60G' --replica 1 \
-  -n fe-a2av-build -oo "$PWD/build.out" -eo "$PWD/build.err" "$PWD/build.sh"
+  -n native-build -oo "$PWD/build.out" -eo "$PWD/build.err" bash "$PWD/build.sh"
 ```
 
 ```bash
-cd ~/DIDA-master/test/fe_alltoallv
 source ~/DIDA-master/kp.sourceme
 tag=$(date +%H%M%S)
-dsub -x job -q q_hpcapp -nn 2 --mpi hmpi -R 'cpu=580;mem=200G' --replica 2 \
-  -n fe-dida-a2av -oo "$PWD/$tag.out" -eo "$PWD/$tag.err" "$PWD/run.sh"
+dsub -x job -q q_hpcapp -nn 2 -nl "${PAIR:?set the two approved nodes}" \
+  --mpi hmpi -R 'cpu=580;mem=200G' --replica 2 -n fe-native3 \
+  -oo "$PWD/$tag.out" -eo "$PWD/$tag.err" "$PWD/run.sh"
 ```
 
-The launch script reads only the granted nodes. The batch shell may be on
-the service CPUs, so both FE replicas start on the allocation's SSH tree.
-The HMPI wrapper checks the FE hostfile against local interfaces before
-using isolated launch. This only works when each MPI world fits one node.
+## Acceptance
 
-Check `djob -l JOB_ID` for both exit codes, then read `run-JOB_ID/audit.json`
-and `run-JOB_ID/exchanges.json`. Each arm must also have a successful FE
-cleanup in `fe-diagnostics.json`. A placement mismatch invalidates timing
-comparisons even if the files and all transmitted slices are correct.
+The allocation's SSH tree starts the coordinator on compute CPUs. HMPI is
+restricted to the local host of each FE task. DA runs on the first sorted host,
+NN on the second. Local rank r must have NUMA domain r and CPUs
+38r through 38r+35. The wrapper rejects a mismatch before exec. The external
+probe checks the sampled OpenMP thread placement in all nine trials.
+
+The three serial rotations put each algorithm in each position once. Check
+both Donau exit codes, all nine launch return codes, the job's audit.json and
+each round's fields-JOBID.json. Each arm must have clean FE shutdown, 64
+bitwise-matching output files, four exchanges of 144703488 bytes each, and
+1024 matching send/receive SHA-256 pairs. Both collective methods must use
+generations 1, 2, 1, 2. The per-rank [fe-native] and [fe-pairs] timers include
+waiting for peers. A put may return before the peer consumes its key.
+Compare complete DIDA phases as well as the measured SDK calls.
