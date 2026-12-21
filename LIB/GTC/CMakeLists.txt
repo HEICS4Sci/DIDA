@@ -28,6 +28,10 @@ set(gtc_files
   src/trans_fe_run.cpp
 )
 add_library(gtc ${gtc_files})
+option(DIDA_GTC_TRACE "Trace stage times and peer volumes for GTC transport comparisons" OFF)
+if (DIDA_GTC_TRACE)
+  target_compile_definitions(gtc PRIVATE DIDA_GTC_TRACE)
+endif()
 target_compile_options(gtc PRIVATE -O3 -g -Wall -fPIC)
 target_include_directories(gtc PUBLIC ./include ./src)
 

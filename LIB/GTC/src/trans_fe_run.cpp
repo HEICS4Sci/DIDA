@@ -124,6 +124,9 @@ int run_event(gtc_fe *fe, gtc_trans_mstage *sm, T *data, const int strides[4], i
     const double event_begin = now_seconds();
     double pack = 0, put = 0, get = 0, fwd = 0, unpack = 0, sync = 0;
     long long puts = 0, gets = 0;
+#ifdef DIDA_GTC_TRACE
+    double move[3] = {}, io[3] = {}, waits[3] = {}, final = 0;
+#endif
 
     for (int s = 0; s < sm->num_stages; s++) {
         const gtc_mstage_stage_info &st = sm->stages[s];
@@ -213,6 +216,11 @@ int run_event(gtc_fe *fe, gtc_trans_mstage *sm, T *data, const int strides[4], i
                 fwd += now_seconds() - a;
             }
         }
+#ifdef DIDA_GTC_TRACE
+        move[s] = (t1 - t0) + (now_seconds() - t4);
+        io[s] = t3 - t1;
+        waits[s] = t4 - t3;
+#endif
         pack += t1 - t0;
         put += t2 - t1;
         get += t3 - t2;
@@ -227,8 +235,20 @@ int run_event(gtc_fe *fe, gtc_trans_mstage *sm, T *data, const int strides[4], i
         const int rc = tree_finish(fe, event_index, sm->num_stages - 1);
         if (rc) return rc;
         sync += now_seconds() - t5;
+#ifdef DIDA_GTC_TRACE
+        final = now_seconds() - t5;
+#endif
     }
 
+#ifdef DIDA_GTC_TRACE
+    fprintf(stderr, "[gtc-time] 0 %.9f %.9f\n", now_seconds() - event_begin, final);
+    for (int s = 0; s < sm->num_stages; ++s) {
+        fprintf(stderr, "[gtc-stage] %d %.9f %.9f %.9f 1\n", s, move[s], io[s], waits[s]);
+        for (const auto &peer : sm->stages[s].send_peers)
+            fprintf(stderr, "[gtc-link] %d %d %d %zu\n", s, me, peer.peer_rank,
+                    peer.total_count * sizeof(T));
+    }
+#endif
     fe->t_pack += pack;
     fe->t_put += put;
     fe->t_get += get;

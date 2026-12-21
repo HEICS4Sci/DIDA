@@ -213,6 +213,10 @@ template<typename T> void gtc_trans_mstage_run(gtc_trans* t, MPI_Comm comm, T* d
     gtc_grid* g          = t->grid;
     gtc_trans_mstage* sm = t->sm;
 
+#ifdef DIDA_GTC_TRACE
+    const double begin = MPI_Wtime();
+    double move[3] = {}, io[3] = {};
+#endif
     allocate_buffers(sm, sizeof(T));
 
     for (int s = 0; s < sm->num_stages; s++) {
@@ -221,6 +225,9 @@ template<typename T> void gtc_trans_mstage_run(gtc_trans* t, MPI_Comm comm, T* d
         T* sbuf   = (T*)sm->send_bufs[s];
         T* rbuf   = (T*)sm->recv_bufs[s];
 
+#ifdef DIDA_GTC_TRACE
+        const double pack_begin = MPI_Wtime();
+#endif
         /* Prepare send buffer */
         for (int i = 0; i < (int)st.sends.size(); i++) {
             const auto& act = st.sends[i];
@@ -234,6 +241,9 @@ template<typename T> void gtc_trans_mstage_run(gtc_trans* t, MPI_Comm comm, T* d
             }
         }
 
+#ifdef DIDA_GTC_TRACE
+        const double io_begin = MPI_Wtime();
+#endif
 #if 1
         int total_reqs = (int)sm->stages[s].send_peers.size() + (int)sm->stages[s].recv_peers.size();
         std::vector<MPI_Request> reqs(total_reqs);
@@ -287,6 +297,9 @@ template<typename T> void gtc_trans_mstage_run(gtc_trans* t, MPI_Comm comm, T* d
         }
 #endif
 
+#ifdef DIDA_GTC_TRACE
+        const double io_end = MPI_Wtime();
+#endif
         /* Process received data */
         for (int i = 0; i < (int)st.recvs.size(); i++) {
             const auto& act = st.recvs[i];
@@ -299,9 +312,26 @@ template<typename T> void gtc_trans_mstage_run(gtc_trans* t, MPI_Comm comm, T* d
                 memcpy((T*)sm->fwd_bufs[act.fwd_recv.fwd_buf_idx], &rbuf[st.recv_buf_offsets[i]], act.payload_count * sizeof(T));
             }
         }
+#ifdef DIDA_GTC_TRACE
+        if (s < 3) {
+            io[s] = io_end - io_begin;
+            move[s] = (io_begin - pack_begin) + (MPI_Wtime() - io_end);
+        }
+#endif
     }
 
     deallocate_buffers(sm);
+#ifdef DIDA_GTC_TRACE
+    if (sm->num_stages == 3) {
+        fprintf(stderr, "[gtc-time] 0 %.9f 0\n", MPI_Wtime() - begin);
+        for (int s = 0; s < 3; ++s) {
+            fprintf(stderr, "[gtc-stage] %d %.9f %.9f 0 1\n", s, move[s], io[s]);
+            for (const auto &peer : sm->stages[s].send_peers)
+                fprintf(stderr, "[gtc-link] %d %d %d %zu\n", s, g->my_rank,
+                        peer.peer_rank, peer.total_count * sizeof(T));
+        }
+    }
+#endif
 }
 
 template void gtc_trans_mstage_run<float>(gtc_trans*, MPI_Comm, float*, const int[4]);
