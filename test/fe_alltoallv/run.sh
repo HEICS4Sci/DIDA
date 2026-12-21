@@ -1,0 +1,58 @@
+#!/bin/bash
+# Run the 100 km two-cycle smoke in one Donau job. Use the existing
+# coupled launcher from FE 97744ae, importing the runtime from ffa934d.
+set -eo pipefail
+: "${CCS_JOB_ID:?submit via dsub}" "${CCS_ALLOC_FILE:?no allocation}"
+export DIDA_ROOT=$HOME/DIDA-master
+source "$DIDA_ROOT/kp.sourceme"
+set -u
+here=$DIDA_ROOT/test/fe_alltoallv
+export FE_HOME=$HOME/FusionEngine-a2av-ffa934d/launch
+export FE_PYTHON=$HOME/fusionengine-gate-venv/bin/python
+export FE_SDK_ROOT=$HOME/gtc3-exp/.runs/fe-sdk
+export FE_DIDA_BUILD=$DIDA_ROOT/build-fe-a2av-ffa934d/build
+export FE_NODES=2 FE_CPUS_PER_RANK=36 FE_DSUB_CPUS=580 FE_REPLICA_MODE=domain
+export FE_POOL_MIB=4096 FE_MODE=coupled FE_TASK_TIMEOUT=600
+export FUSIONENGINE_REGISTER_TIMEOUT=240 FUSIONENGINE_RPC_TIMEOUT=120
+export DIDA_WRAPPER_SRC=$here/rank.sh
+nl=$DIDA_ROOT/test/namelists/L1/L1-100km-cfengwu-C2-smoke-2c-fe.input
+baseline=$HOME/gtc3-exp/run-2626224-two/gtc-r1/letkf_output_nc_to_bin
+run=$here/run-$CCS_JOB_ID
+mkdir "$run"
+cd "$run"
+cp "$CCS_ALLOC_FILE" allocation
+awk 'NF {print $1}' allocation | sort -u >nodes
+cat nodes
+[[ $(wc -l <nodes) == 2 ]]
+sha256sum "$nl" "$FE_DIDA_BUILD/dida.exe" "$FE_HOME/src/fusionengine/dataexchange/collectives.py" "$here/adapter.py"
+# Reuse the staging portion of submit_lingsheng, never schedule a nested job.
+dsub() { [[ "${!#}" == "$PWD/fe-node-launch.sh" && -x "${!#}" ]]; }
+export -f dsub
+arms=(direct gtc3 a2a)
+for arm in "${arms[@]}"; do
+  dir=$run/$arm
+  echo "$(date -Ins) BEGIN $arm"
+  mkdir "$dir"
+  cd "$dir"
+  bash "$FE_HOME/examples/dida_lingsheng/submit_lingsheng.sh" "$dir" "$nl" >prepare.log 2>&1 || {
+    tail -20 prepare.log; exit 2
+  }
+  mkdir -p evidence ranklogs
+  mode=alltoallv
+  if [[ $arm == a2a ]]; then mode=a2a; fi
+  {
+    printf 'export DIDA_FE_EXCHANGE=%q DIDA_FE_ALGORITHM=%q\n' "$mode" "$arm"
+    printf 'export BENCH_ROOT=%q FE_PYTHON=%q\n' "$HOME/gtc3-exp" "$FE_PYTHON"
+    printf 'export PYTHONPATH=%q\n' "$FE_HOME/src:$FE_HOME"
+  } >>dida_job.env
+  date +%s.%N >begin
+  rc=0
+  bash ./fe-node-launch.sh >log.out 2>log.err || rc=$?
+  date +%s.%N >end
+  echo "$rc" >rc
+  echo "$(date -Ins) END $arm rc=$rc"
+  if (( rc )); then tail -15 log.err; exit "$rc"; fi
+done
+cd "$run"
+"$FE_PYTHON" "$HOME/gtc3-exp/probe.py" check --baseline "$baseline" --out audit.json "${arms[@]}"
+"$FE_PYTHON" "$here/verify.py" "$run"
