@@ -24,6 +24,19 @@ cp "$CCS_ALLOC_FILE" allocation
 awk 'NF {print $1}' allocation | sort -u >nodes
 cat nodes
 [[ $(wc -l <nodes) == 2 ]]
+# Under Donau the batch shell may see only the service CPUs. With a
+# whole-node grant start the coordinator as a compute process through
+# the allocation's SSH tree, the same way FE starts the other replica.
+primary=$(head -1 nodes)
+[[ $primary =~ ^cn[0-9]+$ && $CCS_JOB_ID =~ ^[0-9]+$ ]]
+awk '$2 < 580 {exit 1}' allocation
+echo "batch $(hostname -s) $(grep Cpus_allowed_list /proc/self/status)"
+ssh-keyscan -T 5 -t ed25519,rsa "$primary" > "$run/primary.keys" 2>/dev/null
+test -s "$run/primary.keys"
+coordinator=(ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$run/primary.keys" "$primary")
+"${coordinator[@]}" 'hostname -s; grep Cpus_allowed_list /proc/self/status; nproc' >coordinator.txt
+cat coordinator.txt
+[[ $(head -1 coordinator.txt) == "$primary" && $(tail -1 coordinator.txt) -ge 577 ]]
 sha256sum "$nl" "$FE_DIDA_BUILD/dida.exe" "$FE_HOME/src/fusionengine/dataexchange/collectives.py" "$here/adapter.py"
 # Reuse the staging portion of submit_lingsheng, never schedule a nested job.
 dsub() { [[ "${!#}" == "$PWD/fe-node-launch.sh" && -x "${!#}" ]]; }
@@ -47,7 +60,9 @@ for arm in "${arms[@]}"; do
   } >>dida_job.env
   date +%s.%N >begin
   rc=0
-  bash ./fe-node-launch.sh >log.out 2>log.err || rc=$?
+  printf -v command 'env CCS_JOB_ID=%q CCS_ALLOC_FILE=%q bash %q' \
+    "$CCS_JOB_ID" "$run/allocation" "$dir/fe-node-launch.sh"
+  "${coordinator[@]}" "$command" >log.out 2>log.err || rc=$?
   date +%s.%N >end
   echo "$rc" >rc
   echo "$(date -Ins) END $arm rc=$rc"
