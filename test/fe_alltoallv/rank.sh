@@ -20,7 +20,7 @@ case "$DIDA_FE_ROLE" in
   nn) expected=$DIDA_NN_HOST ;;
   *) exit 2 ;;
 esac
-if [[ $(hostname -s) != "$expected" || $numa != "$rank" || $mask != "$((38*rank))-$((38*rank+35))" ]]; then
+if [[ $(hostname -s) != "$expected" || $numa != "$rank" || $mask != "$((38*rank))-$((38*rank+OMP_NUM_THREADS-1))" ]]; then
   echo "Unexpected placement: $DIDA_FE_ROLE rank=$rank $(hostname -s) expected=$expected numa=$numa mask=$mask" >&2
   exit 2
 fi

@@ -6,12 +6,15 @@ set -eo pipefail
 export DIDA_ROOT=$HOME/DIDA-master
 source "$DIDA_ROOT/kp.sourceme"
 set -u
-here=$DIDA_ROOT/build-fe-gtc-clock01/test/gtc_pair
+here=$(cd "$(dirname "$0")" && pwd -P)
+threads=${1:-36}
+[[ $threads == 36 || $threads == 24 ]]
+grant=$((threads*16+4))
 export FE_HOME=$HOME/FE-gtc-clock01/launch
 export FE_PYTHON=$HOME/fusionengine-gate-venv/bin/python
 export FE_SDK_ROOT=$HOME/FE-gtc-clock01/.runs/fe-sdk
 export FE_DIDA_BUILD=$DIDA_ROOT/build-fe-gtc-clock01/build
-export FE_NODES=2 FE_CPUS_PER_RANK=36 FE_DSUB_CPUS=580 FE_REPLICA_MODE=domain
+export FE_NODES=2 FE_CPUS_PER_RANK=$threads FE_DSUB_CPUS=$grant FE_REPLICA_MODE=domain
 export FE_POOL_MIB=4096 FE_MODE=coupled FE_TASK_TIMEOUT=600
 export FUSIONENGINE_REGISTER_TIMEOUT=240 FUSIONENGINE_RPC_TIMEOUT=120
 export DIDA_WRAPPER_SRC=$here/../fe_alltoallv/rank.sh
@@ -26,18 +29,19 @@ awk 'NF {print $1}' allocation | sort -u >nodes
 cat nodes
 [[ $(wc -l <nodes) == 2 ]]
 # Under Donau the batch shell may see only the service CPUs. With a
-# whole-node grant start the coordinator as a compute process through
+# sufficiently large grant start the coordinator as a compute process through
 # the allocation's SSH tree, the same way FE starts the other replica.
 primary=$(head -1 nodes)
 [[ $primary =~ ^cn[0-9]+$ && $CCS_JOB_ID =~ ^[0-9]+$ ]]
-awk '$2 < 580 {exit 1}' allocation
+awk -v required="$grant" '$2 < required {exit 1}' allocation
+printf '%s\n' "$threads" >threads
 echo "batch $(hostname -s) $(grep Cpus_allowed_list /proc/self/status)"
 ssh-keyscan -T 5 -t ed25519,rsa "$primary" "$(tail -1 nodes)" > "$run/primary.keys" 2>/dev/null
 test -s "$run/primary.keys"
 coordinator=(ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$run/primary.keys" "$primary")
 "${coordinator[@]}" 'hostname -s; grep Cpus_allowed_list /proc/self/status; nproc' >coordinator.txt
 cat coordinator.txt
-[[ $(head -1 coordinator.txt) == "$primary" && $(tail -1 coordinator.txt) -ge 577 ]]
+[[ $(head -1 coordinator.txt) == "$primary" && $(tail -1 coordinator.txt) -ge $((grant-3)) ]]
 sha256sum "$native_nl" "$nl" "$FE_DIDA_BUILD/dida.exe" "$FE_HOME/src/fusionengine/dataexchange/collectives.py" "$here/../fe_alltoallv/rank.sh" "$FE_HOME/examples/dida_lingsheng/app.py" "$FE_SDK_ROOT"/lib/*.a
 # Reuse the staging portion of submit_lingsheng, never schedule a nested job.
 dsub() { [[ "${!#}" == "$PWD/fe-node-launch.sh" && -x "${!#}" ]]; }
@@ -87,10 +91,10 @@ for trial in "${arms[@]}"; do
   rc=0
   (
     if [[ $arm == mpi ]]; then
-      export DIDA_ROOT=$here/../..
+      export DIDA_ROOT=$FE_DIDA_BUILD/..
       export atm_ensemble_total=16 ai_use_python=false ai_share_process=false
       export num_proc_ai=16 num_proc_da=16 num_proc=32 ai_model_name=fengwu
-      export OMP_NUM_THREADS=36 ntasks_per_node_da=16 ntasks_per_node_ai=16
+      export OMP_NUM_THREADS=$threads ntasks_per_node_da=16 ntasks_per_node_ai=16
       export num_nodes_da=1 num_nodes_ai=1 num_nodes=2
     fi
     "${command[@]}"
