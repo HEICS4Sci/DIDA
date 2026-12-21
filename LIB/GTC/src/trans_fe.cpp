@@ -981,6 +981,9 @@ gtc_fe *gtc_fe_create(int role, int rank, int size, int da_procs, int nn_procs,
             else {
                 try {
                     rc = handshake(fe);
+#ifdef DIDA_GTC_TRACE
+                    fprintf(stderr, "[gtc-setup] %.9f %.9f\n", begin, now_seconds());
+#endif
                 } catch (const std::exception &error) {
                     rc = fail(fe, GTC_FE_E_MEMORY, "handshake raised %s", error.what());
                 } catch (...) {

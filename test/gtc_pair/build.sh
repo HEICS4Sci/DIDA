@@ -4,7 +4,7 @@ set -eo pipefail
 : "${CCS_JOB_ID:?dsub required}"
 source "$HOME/DIDA-master/kp.sourceme"
 root=$(cd "$(dirname "$0")/../.." && pwd -P)
-fe=$HOME/FE-gtc-pair01
+fe=$HOME/FE-gtc-clock01
 sdk=$fe/.runs/fe-sdk
 cd "$fe"
 "$HOME/fusionengine-gate-venv/bin/python" setup.py build_ext --inplace
@@ -17,4 +17,6 @@ test -x build/noshared_libraries/numa_15/dida.exe
 nm build/dida.exe | grep ' T fs_data_alltoallv_f32$'
 strings build/dida.exe | grep -F 'FE_COMPARE_DIDA_GTC'
 sha256sum build/dida.exe "$sdk"/lib/*.a
+nm build/dida.exe | grep ' T fs_gtc_trace_emit$'
+strings build/dida.exe | grep -F '[gtc-clock]'
 echo GTC_PAIR_BUILD_OK

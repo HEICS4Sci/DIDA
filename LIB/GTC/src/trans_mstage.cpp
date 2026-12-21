@@ -1,4 +1,7 @@
 #include <algorithm>
+#ifdef DIDA_GTC_TRACE
+#include <ctime>
+#endif
 #include <cassert>
 #include <cmath>
 #include <map>
@@ -214,8 +217,13 @@ template<typename T> void gtc_trans_mstage_run(gtc_trans* t, MPI_Comm comm, T* d
     gtc_trans_mstage* sm = t->sm;
 
 #ifdef DIDA_GTC_TRACE
-    const double begin = MPI_Wtime();
-    double move[3] = {}, io[3] = {};
+    const auto mono = []() {
+        struct timespec ts;
+        clock_gettime(CLOCK_MONOTONIC, &ts);
+        return ts.tv_sec + ts.tv_nsec * 1e-9;
+    };
+    const double begin = mono();
+    double move[3] = {}, io[3] = {}, post[3] = {}, wait[3] = {}, io_start[3] = {};
 #endif
     allocate_buffers(sm, sizeof(T));
 
@@ -226,7 +234,7 @@ template<typename T> void gtc_trans_mstage_run(gtc_trans* t, MPI_Comm comm, T* d
         T* rbuf   = (T*)sm->recv_bufs[s];
 
 #ifdef DIDA_GTC_TRACE
-        const double pack_begin = MPI_Wtime();
+        const double pack_begin = mono();
 #endif
         /* Prepare send buffer */
         for (int i = 0; i < (int)st.sends.size(); i++) {
@@ -242,7 +250,7 @@ template<typename T> void gtc_trans_mstage_run(gtc_trans* t, MPI_Comm comm, T* d
         }
 
 #ifdef DIDA_GTC_TRACE
-        const double io_begin = MPI_Wtime();
+        const double io_begin = mono();
 #endif
 #if 1
         int total_reqs = (int)sm->stages[s].send_peers.size() + (int)sm->stages[s].recv_peers.size();
@@ -256,6 +264,9 @@ template<typename T> void gtc_trans_mstage_run(gtc_trans* t, MPI_Comm comm, T* d
             MPI_Isend(&sbuf[pg.buf_offset], pg.total_count * (int)sizeof(T), MPI_BYTE, pg.peer_rank, 8310 + s, comm, &reqs[nreqs++]);
             // MPI_Send(&sbuf[pg.buf_offset], pg.total_count * (int)sizeof(T), MPI_BYTE, pg.peer_rank, 8310 + s, comm);
         }
+#ifdef DIDA_GTC_TRACE
+        if (s < 3) post[s] = mono() - io_begin;
+#endif
         if (nreqs > 0)
             MPI_Waitall(nreqs, reqs.data(), MPI_STATUSES_IGNORE);
 #else
@@ -298,7 +309,11 @@ template<typename T> void gtc_trans_mstage_run(gtc_trans* t, MPI_Comm comm, T* d
 #endif
 
 #ifdef DIDA_GTC_TRACE
-        const double io_end = MPI_Wtime();
+        const double io_end = mono();
+        if (s < 3) {
+            io_start[s] = io_begin;
+            wait[s] = io_end - io_begin - post[s];
+        }
 #endif
         /* Process received data */
         for (int i = 0; i < (int)st.recvs.size(); i++) {
@@ -315,7 +330,7 @@ template<typename T> void gtc_trans_mstage_run(gtc_trans* t, MPI_Comm comm, T* d
 #ifdef DIDA_GTC_TRACE
         if (s < 3) {
             io[s] = io_end - io_begin;
-            move[s] = (io_begin - pack_begin) + (MPI_Wtime() - io_end);
+            move[s] = (io_begin - pack_begin) + (mono() - io_end);
         }
 #endif
     }
@@ -323,9 +338,12 @@ template<typename T> void gtc_trans_mstage_run(gtc_trans* t, MPI_Comm comm, T* d
     deallocate_buffers(sm);
 #ifdef DIDA_GTC_TRACE
     if (sm->num_stages == 3) {
-        fprintf(stderr, "[gtc-time] 0 %.9f 0\n", MPI_Wtime() - begin);
+        const double end = mono();
+        fprintf(stderr, "[gtc-time] 0 %.9f 0\n", end - begin);
+        fprintf(stderr, "[gtc-clock] %.9f %.9f %.9f\n", begin, end, end);
         for (int s = 0; s < 3; ++s) {
             fprintf(stderr, "[gtc-stage] %d %.9f %.9f 0 1\n", s, move[s], io[s]);
+            fprintf(stderr, "[gtc-mpi] %d %.9f %.9f %.9f\n", s, io_start[s], post[s], wait[s]);
             for (const auto &peer : sm->stages[s].send_peers)
                 fprintf(stderr, "[gtc-link] %d %d %d %zu\n", s, g->my_rank,
                         peer.peer_rank, peer.total_count * sizeof(T));

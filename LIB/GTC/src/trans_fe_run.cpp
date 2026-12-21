@@ -16,6 +16,10 @@
 #include <cstdio>
 #include <cstring>
 
+#if defined(DIDA_GTC_TRACE) && defined(WITH_FE_SDK)
+extern "C" void fs_gtc_trace_emit(fs_data_client *) __attribute__((weak));
+#endif
+
 namespace gtc_fe_detail {
 
 #ifdef WITH_FE_SDK
@@ -126,6 +130,7 @@ int run_event(gtc_fe *fe, gtc_trans_mstage *sm, T *data, const int strides[4], i
     long long puts = 0, gets = 0;
 #ifdef DIDA_GTC_TRACE
     double move[3] = {}, io[3] = {}, waits[3] = {}, final = 0;
+    double complete_begin = 0;
 #endif
 
     for (int s = 0; s < sm->num_stages; s++) {
@@ -232,6 +237,9 @@ int run_event(gtc_fe *fe, gtc_trans_mstage *sm, T *data, const int strides[4], i
     }
     if (fe->sync_mode == GTC_FE_SYNC_EVENT) {
         const double t5 = now_seconds();
+#ifdef DIDA_GTC_TRACE
+        complete_begin = t5;
+#endif
         const int rc = tree_finish(fe, event_index, sm->num_stages - 1);
         if (rc) return rc;
         sync += now_seconds() - t5;
@@ -241,7 +249,12 @@ int run_event(gtc_fe *fe, gtc_trans_mstage *sm, T *data, const int strides[4], i
     }
 
 #ifdef DIDA_GTC_TRACE
-    fprintf(stderr, "[gtc-time] 0 %.9f %.9f\n", now_seconds() - event_begin, final);
+    const double done = now_seconds();
+    if (complete_begin != 0) final = done - complete_begin;
+    fprintf(stderr, "[gtc-time] 0 %.9f %.9f\n", done - event_begin, final);
+    fprintf(stderr, "[gtc-clock] %.9f %.9f %.9f\n", event_begin,
+            complete_begin != 0 ? complete_begin : done, done);
+    if (fs_gtc_trace_emit) fs_gtc_trace_emit(fe->client);
     for (int s = 0; s < sm->num_stages; ++s) {
         fprintf(stderr, "[gtc-stage] %d %.9f %.9f %.9f 1\n", s, move[s], io[s], waits[s]);
         for (const auto &peer : sm->stages[s].send_peers)
