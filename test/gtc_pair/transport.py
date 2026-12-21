@@ -30,6 +30,16 @@ def receive(stream, timeout=120):
     return json.loads(value)
 
 
+def follower_parked():
+    # DIDA writes this marker only after all NN ranks have finalized their
+    # exchange and entered the task barrier. Replay ranks return normally.
+    path = Path("ranklogs/rank_nn_0.log")
+    summary = Path("dida-nn.summary")
+    return (summary.is_file() and summary.stat().st_size > 0 and path.is_file() and
+            "[fe] park: work complete, waiting for engine termination" in
+            path.read_text(errors="replace"))
+
+
 def worker(index):
     from fusionengine.dataexchange.references import DataConnectionInfo
     from fusionengine.dataexchange.shared_memory import server
@@ -90,9 +100,21 @@ def worker(index):
                                           stderr=subprocess.STDOUT,start_new_session=True)
                     try:
                         until=time.monotonic()+900
+                        done=parked=False
                         while proc.poll() is None:
-                            if time.monotonic()>until or select.select([sys.stdin],[],[],.25)[0]:
-                                raise RuntimeError("DIDA run timed out or partner exited")
+                            if time.monotonic()>until:
+                                raise RuntimeError("DIDA run timed out")
+                            if select.select([sys.stdin],[],[],.25)[0]:
+                                if index!=1 or done or receive(sys.stdin)!="main-complete":
+                                    raise RuntimeError("Unexpected worker control message")
+                                done=True
+                            if done and follower_parked():
+                                # Only this launcher's own parked NN mpirun.
+                                # Let HMPI terminate its ranks and collect them.
+                                proc.terminate()
+                                proc.wait(60)
+                                parked=True
+                                break
                     finally:
                         if proc.poll() is None:
                             proc.terminate()
@@ -101,7 +123,7 @@ def worker(index):
                             except subprocess.TimeoutExpired:
                                 proc.kill()
                                 proc.wait()
-                send(sys.stdout,dict(rc=proc.returncode,host=host,role=role,service_cpu=allowed[-1]))
+                send(sys.stdout,dict(rc=proc.returncode,host=host,role=role,service_cpu=allowed[-1],parked=parked))
                 if receive(sys.stdin,930)!="stop":
                     raise RuntimeError("Missing stop")
             finally:
@@ -141,6 +163,7 @@ def run():
                 raise RuntimeError("SHM not ready")
         for p in jobs:
             send(p.stdin,"start")
+        application=(work/"dida_env.sh").is_file()
         waiting={p.stdout:p for p in jobs}
         status={}
         while waiting:
@@ -150,8 +173,13 @@ def run():
             for f in active:
                 result=receive(f)
                 print(result,flush=True)
-                if result["rc"]:
+                if application and result["role"]=="nn":
+                    if not result["parked"] or "da" not in status:
+                        raise RuntimeError("NN did not park after a successful main")
+                elif result["rc"] or result["parked"]:
                     raise RuntimeError("DIDA rank group failed")
+                elif application:
+                    send(jobs[1].stdin,"main-complete")
                 status[result["role"]]=result
                 waiting.pop(f)
         for p in jobs:
