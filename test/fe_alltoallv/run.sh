@@ -1,16 +1,16 @@
 #!/bin/bash
 # Run the 100 km two-cycle smoke in one Donau job. Use the existing
-# coupled launcher from FE 97744ae, importing the runtime from ffa934d.
+# coupled launcher from FE 97744ae with the current native FE build.
 set -eo pipefail
 : "${CCS_JOB_ID:?submit via dsub}" "${CCS_ALLOC_FILE:?no allocation}"
 export DIDA_ROOT=$HOME/DIDA-master
 source "$DIDA_ROOT/kp.sourceme"
 set -u
-here=$DIDA_ROOT/test/fe_alltoallv
-export FE_HOME=$HOME/FusionEngine-a2av-ffa934d/launch
+here=$DIDA_ROOT/build-fe-native01/test/fe_alltoallv
+export FE_HOME=$HOME/FE-native-01/launch
 export FE_PYTHON=$HOME/fusionengine-gate-venv/bin/python
-export FE_SDK_ROOT=$HOME/gtc3-exp/.runs/fe-sdk
-export FE_DIDA_BUILD=$DIDA_ROOT/build-fe-a2av-ffa934d/build
+export FE_SDK_ROOT=$HOME/FE-native-01/.runs/fe-sdk
+export FE_DIDA_BUILD=$DIDA_ROOT/build-fe-native01/build
 export FE_NODES=2 FE_CPUS_PER_RANK=36 FE_DSUB_CPUS=580 FE_REPLICA_MODE=domain
 export FE_POOL_MIB=4096 FE_MODE=coupled FE_TASK_TIMEOUT=600
 export FUSIONENGINE_REGISTER_TIMEOUT=240 FUSIONENGINE_RPC_TIMEOUT=120
@@ -37,14 +37,16 @@ coordinator=(ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHosts
 "${coordinator[@]}" 'hostname -s; grep Cpus_allowed_list /proc/self/status; nproc' >coordinator.txt
 cat coordinator.txt
 [[ $(head -1 coordinator.txt) == "$primary" && $(tail -1 coordinator.txt) -ge 577 ]]
-sha256sum "$nl" "$FE_DIDA_BUILD/dida.exe" "$FE_HOME/src/fusionengine/dataexchange/collectives.py" "$here/adapter.py"
+sha256sum "$nl" "$FE_DIDA_BUILD/dida.exe" "$FE_HOME/src/fusionengine/dataexchange/collectives.py" "$here/rank.sh" "$FE_HOME/examples/dida_lingsheng/app.py" "$FE_SDK_ROOT"/lib/*.a
 # Reuse the staging portion of submit_lingsheng, never schedule a nested job.
 dsub() { [[ "${!#}" == "$PWD/fe-node-launch.sh" && -x "${!#}" ]]; }
 export -f dsub
-arms=(direct gtc3 a2a)
-for arm in "${arms[@]}"; do
-  dir=$run/$arm
-  echo "$(date -Ins) BEGIN $arm"
+arms=(r1/direct r1/gtc3 r1/a2a r2/gtc3 r2/a2a r2/direct r3/a2a r3/direct r3/gtc3)
+mkdir r1 r2 r3
+for trial in "${arms[@]}"; do
+  arm=${trial#*/}
+  dir=$run/$trial
+  echo "$(date -Ins) BEGIN $trial"
   mkdir "$dir"
   cd "$dir"
   bash "$FE_HOME/examples/dida_lingsheng/submit_lingsheng.sh" "$dir" "$nl" >prepare.log 2>&1 || {
@@ -54,6 +56,7 @@ for arm in "${arms[@]}"; do
   mode=alltoallv
   if [[ $arm == a2a ]]; then mode=a2a; fi
   {
+    printf 'export DIDA_DA_HOST=%q DIDA_NN_HOST=%q\n' "$primary" "$(tail -1 "$run/nodes")"
     printf 'export DIDA_FE_EXCHANGE=%q DIDA_FE_ALGORITHM=%q\n' "$mode" "$arm"
     printf 'export BENCH_ROOT=%q FE_PYTHON=%q\n' "$HOME/gtc3-exp" "$FE_PYTHON"
     printf 'export PYTHONPATH=%q\n' "$FE_HOME/src:$FE_HOME"
@@ -66,9 +69,11 @@ for arm in "${arms[@]}"; do
   "${coordinator[@]}" "$command" >log.out 2>log.err || rc=$?
   date +%s.%N >end
   echo "$rc" >rc
-  echo "$(date -Ins) END $arm rc=$rc"
+  echo "$(date -Ins) END $trial rc=$rc"
   if (( rc )); then tail -15 log.err; exit "$rc"; fi
 done
 cd "$run"
 "$FE_PYTHON" "$HOME/gtc3-exp/probe.py" check --baseline "$baseline" --out audit.json "${arms[@]}"
-"$FE_PYTHON" "$here/verify.py" "$run"
+for round in r1 r2 r3; do
+  "$FE_PYTHON" "$here/check_fields.py" "$run/$round" "$baseline"
+done

@@ -27,11 +27,10 @@ def main(root, reference):
         data = manifest(arm / "letkf_output_nc_to_bin")
         require(data == baseline, f"{name} output differs from native GTC")
         out["products"][name] = data
-        if name != "a2a":
-            out["events"][name] = verify(root, name)
-            print(name, "4 exchanges, 1024 verified slices, 64 files, clean shutdown")
-        else:
-            print(name, "64 files, clean shutdown")
+        out["events"][name] = verify(root, name)
+        require([e["digest"] for e in out["events"][name]] ==
+                [e["digest"] for e in out["events"]["direct"]], f"Field mismatch in {name}")
+        print(name, "4 exchanges, 1024 verified slices, 64 files, clean shutdown")
     path = root / f"fields-{job}.json"
     with path.open("x") as stream:
         json.dump(out, stream, indent=2)
