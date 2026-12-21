@@ -8,6 +8,8 @@ source "$DIDA_ROOT/kp.sourceme"
 set -u
 here=$(cd "$(dirname "$0")" && pwd -P)
 threads=${1:-36}
+launch_mode=${2:-coupled}
+[[ $launch_mode == coupled || $launch_mode == transport ]]
 [[ $threads == 36 || $threads == 24 ]]
 grant=$((threads*16+4))
 export FE_HOME=$HOME/FE-gtc-clock01/launch
@@ -88,6 +90,9 @@ for trial in "${arms[@]}"; do
     printf -v launch 'env CCS_JOB_ID=%q CCS_ALLOC_FILE=%q bash %q' \
       "$CCS_JOB_ID" "$run/allocation" "$dir/fe-node-launch.sh"
     command=("${coordinator[@]}" "$launch")
+    if [[ $launch_mode == transport ]]; then
+      command=("$FE_PYTHON" "$here/transport.py")
+    fi
   fi
   mkdir -p evidence ranklogs
   calibrate before.json
