@@ -81,6 +81,10 @@ for trial in "${arms[@]}"; do
       printf 'export PYTHONPATH=%q\n' "$FE_HOME/src:$FE_HOME"
     } >>dida_job.env
     printf 'export FE_APP_ARGS="$FE_APP_ARGS --mpiexec %s/mpiexec.sh"\n' "$here/../fe_alltoallv" >>fe-worker-env.sh
+    # Leave headroom for FE control and data services on the shared allocation.
+    if (( threads == 24 )); then
+      printf 'export FE_APP_ARGS="$FE_APP_ARGS --mem-per-node-gib 128"\n' >>fe-worker-env.sh
+    fi
     printf -v launch 'env CCS_JOB_ID=%q CCS_ALLOC_FILE=%q bash %q' \
       "$CCS_JOB_ID" "$run/allocation" "$dir/fe-node-launch.sh"
     command=("${coordinator[@]}" "$launch")
