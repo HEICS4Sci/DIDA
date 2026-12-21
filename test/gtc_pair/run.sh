@@ -6,11 +6,11 @@ set -eo pipefail
 export DIDA_ROOT=$HOME/DIDA-master
 source "$DIDA_ROOT/kp.sourceme"
 set -u
-here=$DIDA_ROOT/build-fe-gtcpair01/test/gtc_pair
-export FE_HOME=$HOME/FE-gtc-pair01/launch
+here=$DIDA_ROOT/build-fe-gtc-clock01/test/gtc_pair
+export FE_HOME=$HOME/FE-gtc-clock01/launch
 export FE_PYTHON=$HOME/fusionengine-gate-venv/bin/python
-export FE_SDK_ROOT=$HOME/FE-gtc-pair01/.runs/fe-sdk
-export FE_DIDA_BUILD=$DIDA_ROOT/build-fe-gtcpair01/build
+export FE_SDK_ROOT=$HOME/FE-gtc-clock01/.runs/fe-sdk
+export FE_DIDA_BUILD=$DIDA_ROOT/build-fe-gtc-clock01/build
 export FE_NODES=2 FE_CPUS_PER_RANK=36 FE_DSUB_CPUS=580 FE_REPLICA_MODE=domain
 export FE_POOL_MIB=4096 FE_MODE=coupled FE_TASK_TIMEOUT=600
 export FUSIONENGINE_REGISTER_TIMEOUT=240 FUSIONENGINE_RPC_TIMEOUT=120
@@ -32,7 +32,7 @@ primary=$(head -1 nodes)
 [[ $primary =~ ^cn[0-9]+$ && $CCS_JOB_ID =~ ^[0-9]+$ ]]
 awk '$2 < 580 {exit 1}' allocation
 echo "batch $(hostname -s) $(grep Cpus_allowed_list /proc/self/status)"
-ssh-keyscan -T 5 -t ed25519,rsa "$primary" > "$run/primary.keys" 2>/dev/null
+ssh-keyscan -T 5 -t ed25519,rsa "$primary" "$(tail -1 nodes)" > "$run/primary.keys" 2>/dev/null
 test -s "$run/primary.keys"
 coordinator=(ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$run/primary.keys" "$primary")
 "${coordinator[@]}" 'hostname -s; grep Cpus_allowed_list /proc/self/status; nproc' >coordinator.txt
@@ -42,9 +42,13 @@ sha256sum "$native_nl" "$nl" "$FE_DIDA_BUILD/dida.exe" "$FE_HOME/src/fusionengin
 # Reuse the staging portion of submit_lingsheng, never schedule a nested job.
 dsub() { [[ "${!#}" == "$PWD/fe-node-launch.sh" && -x "${!#}" ]]; }
 export -f dsub
-# MPI and SDK switch order. The other two paths are diagnostic controls.
-arms=(r1/mpi r1/sdk r1/stock r2/sdk r2/mpi r2/bridge)
-mkdir r1 r2
+# A Latin square gives each transport each position exactly once.
+arms=(r1/bridge r1/mpi r1/sdk r2/mpi r2/sdk r2/bridge r3/sdk r3/bridge r3/mpi)
+mkdir r1 r2 r3
+calibrate() {
+  timeout 70 "$FE_PYTHON" "$here/clocks.py" "$run" >"$1" ||
+    timeout 70 "$FE_PYTHON" "$here/clocks.py" "$run" >"$1"
+}
 for trial in "${arms[@]}"; do
   arm=${trial#*/}
   dir=$run/$trial
@@ -78,6 +82,7 @@ for trial in "${arms[@]}"; do
     command=("${coordinator[@]}" "$launch")
   fi
   mkdir -p evidence ranklogs
+  calibrate before.json
   date +%s.%N >begin
   rc=0
   (
@@ -94,6 +99,22 @@ for trial in "${arms[@]}"; do
   echo "$rc" >rc
   echo "$(date -Ins) END $trial rc=$rc"
   if (( rc )); then tail -15 log.err; exit "$rc"; fi
+  calibrate after.json
+  for role in da nn; do
+    for ((rank=0;rank<16;rank++)); do
+      log=ranklogs/rank_${role}_$rank.log
+      [[ $(grep -c '^\[gtc-clock\]' "$log") == 4 ]] || { echo "Incomplete trace $log"; exit 4; }
+      if [[ $arm != mpi ]]; then
+        grep -q '^\[gtc-op\]' "$log" || { echo "Missing transport trace $log"; exit 4; }
+      fi
+    done
+  done
+  if [[ $trial == r1/sdk || $trial == r2/bridge || $trial == r3/mpi ]]; then
+    round=${trial%/*}
+    cd "$run"
+    "$FE_PYTHON" "$HOME/gtc3-exp/probe.py" check --baseline "$baseline" \
+      --out "$round/audit.json" "$round"/{mpi,bridge,sdk}
+  fi
 done
 cd "$run"
 "$FE_PYTHON" "$HOME/gtc3-exp/probe.py" check --baseline "$baseline" --out audit.json "${arms[@]}"
