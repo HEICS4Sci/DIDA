@@ -17,7 +17,7 @@
 !   a2a             one key per (source, destination) rank pair, every rank is
 !                   its own client (legacy DIDA_FE_A2A=1)
 !   alltoallv       reuse a2a layouts and packers, then make one collective
-!                   per rank through the local Python adapter (SHM only)
+!                   per rank through the native FusionEngine data client
 !   gtc3            GTC's default 3stage grouping over the same put/get: the
 !                   GTC library (LIB/GTC/src/trans_fe*.cpp) rebuilds the native
 !                   chains from a published grid table and every rank forwards
@@ -50,7 +50,8 @@ module fe_coupler
       init_enabled, init_from_nn, decouple_enabled, da_start_time, end_time, da_in_seconds
    use coupler_log, only: log_print_root, log_error_root, log_notice_root, log_notice, log_flush
 #ifdef WITH_FE_SDK
-   use fusionengine_data, only: data_client, FS_DATA_OK
+   use fusionengine_data, only: data_client, FS_DATA_OK, alltoallv_info, FS_A2AV_RECV, FS_A2AV_SEND, &
+      FS_A2AV_GTC3, FS_A2AV_DIRECT, FS_A2AV_AUTO
 #endif
    implicit none
 
@@ -77,6 +78,8 @@ module fe_coupler
    integer, parameter :: FE_MAX_RANKS = 32
    integer, save :: fe_peer_table(4, FE_MAX_RANKS) = 0
    integer, save :: fe_peer_nproc = 0
+   integer, save :: fe_round = 0
+   double precision, save :: fe_pair_time = 0.0_8
 #endif
 
    ! MPI type matching the exchange precision (xb_type/yb_type are the same
@@ -717,6 +720,9 @@ contains
       integer, intent(in) :: comm
       integer :: rank, status, failures, ierr
       call MPI_Comm_rank(comm, rank, ierr)
+      fe_round = fe_round + 1
+      fe_pair_time = 0.0_8
+      if (fe_client_open) return
       status = -1
       call fe_client%open(status)
       failures = 0
@@ -725,6 +731,7 @@ contains
       if (failures /= 0) then
          call fe_abort(comm, "per-rank data client open failed (DIDA_FE_A2A=1)")
       end if
+      fe_client_open = .true.
    end subroutine fe_open_all
 
    subroutine fe_publish_layout(comm, key, layout)
@@ -843,36 +850,73 @@ contains
       end do
    end subroutine fe_unpack_pair_shard
 
-   ! Displacements are implicit prefix sums, in elements (not bytes).
-   ! The MPI rank stays in dida.exe. Its local adapter owns a persistent
-   ! Python client, including both directions' cached communication plans.
-   subroutine fe_batch(comm, sending, counts, buf)
-      use iso_c_binding, only: c_int, c_int64_t, c_ptr, c_loc
-      integer, intent(in) :: comm
+   ! Optional, identical per-peer audit for native collectives and pair keys.
+   subroutine fe_trace_slice(comm, sending, peer, values)
+      use iso_c_binding, only: c_int, c_size_t, c_ptr, c_loc
+      integer, intent(in) :: comm, peer
       logical, intent(in) :: sending
-      integer(c_int64_t), intent(in) :: counts(:)
-      xb_type, target, contiguous :: buf(:)
-      integer :: rank, nprocs, ierr, status
-      double precision :: t0
+      xb_type, intent(in), contiguous, target :: values(:)
+#ifdef DIDA_FE_AUDIT
+      integer :: rank, ierr
       interface
-         integer(c_int) function exchange(r, n, tx, width, peers, lens, data, total) bind(C, name='dida_fe_alltoallv')
-            import c_int, c_int64_t, c_ptr
-            integer(c_int), value :: r, n, tx, width, peers
-            integer(c_int64_t), intent(in) :: lens(*)
+         subroutine trace(seq, rank, tx, peer, data, bytes) bind(C, name='dida_trace_slice')
+            import c_int, c_ptr, c_size_t
+            integer(c_int), value :: seq, rank, tx, peer
             type(c_ptr), value :: data
-            integer(c_int64_t), value :: total
-         end function
+            integer(c_size_t), value :: bytes
+         end subroutine
       end interface
       call MPI_Comm_rank(comm, rank, ierr)
-      call MPI_Comm_size(comm, nprocs, ierr)
+      call trace(fe_round, rank, merge(1, 0, sending), peer, c_loc(values), size(values, kind=c_size_t)*xb_size)
+#endif
+   end subroutine fe_trace_slice
+
+   subroutine fe_trace_pairs(sending)
+      logical, intent(in) :: sending
+      print '(a,3(1x,i0),1x,f15.8)', '[fe-pairs]', fe_round, merge(1,0,sending), fe_peer_nproc, fe_pair_time
+   end subroutine fe_trace_pairs
+
+   ! One persistent client per rank. Counts and prefix displacements are
+   ! expressed in elements. The SDK derives the group from the FE runner.
+   subroutine fe_batch(comm, sending, counts, buf)
+      integer, intent(in) :: comm
+      logical, intent(in) :: sending
+      integer(kind=8), intent(in), contiguous :: counts(:)
+      xb_type, contiguous, intent(inout) :: buf(:)
+      type(alltoallv_info) :: info
+      integer :: status, algorithm, p
+      integer(kind=8) :: pos
+      character(len=24) :: strategy
+      double precision :: t0, elapsed
+      call get_environment_variable('DIDA_FE_ALGORITHM', strategy)
+      select case (trim(strategy))
+      case ('gtc3')
+         algorithm = FS_A2AV_GTC3
+      case ('direct')
+         algorithm = FS_A2AV_DIRECT
+      case ('auto', '')
+         algorithm = FS_A2AV_AUTO
+      case default
+         call fe_abort(comm, "DIDA_FE_ALGORITHM must be auto, direct or gtc3")
+         return
+      end select
       t0 = MPI_Wtime()
-      status = exchange(rank, nprocs, merge(1, 0, sending), xb_size, size(counts), counts, c_loc(buf), size(buf, kind=8))
-      if (status /= 0) call fe_abort(comm, "alltoallv adapter failed, check rank log and launcher")
+      call fe_client%alltoallv(merge(FS_A2AV_SEND, FS_A2AV_RECV, sending), buf, counts, status, &
+                               algorithm=algorithm, timeout=real(fe_wait_seconds(),8), info=info)
+      elapsed = MPI_Wtime() - t0
+      if (status /= FS_DATA_OK) call fe_abort(comm, "native alltoallv: "//fe_client%error_message())
+      print '(a,7(1x,i0),1x,f15.8)', '[fe-native]', info%sequence, merge(1,0,sending), info%generation, &
+         info%stages, info%reused, info%sent_frames, info%received_frames, elapsed
+      pos = 1
+      do p = 1, size(counts)
+         if (counts(p)>0) call fe_trace_slice(comm, sending, p-1, buf(pos:pos+counts(p)-1))
+         pos = pos + counts(p)
+      end do
       if (sending) then
-         fe_t_put = fe_t_put + (MPI_Wtime() - t0)
+         fe_t_put = fe_t_put + elapsed
          fe_nput = fe_nput + 1
       else
-         fe_t_get = fe_t_get + (MPI_Wtime() - t0)
+         fe_t_get = fe_t_get + elapsed
          fe_nget = fe_nget + 1
       end if
    end subroutine fe_batch
@@ -979,7 +1023,9 @@ contains
          t0 = MPI_Wtime()
          call fe_client%put_tensor(trim(key_prefix)//'/s'//fe_i2s(rank)//'/d'//fe_i2s(p - 1), &
                                    buf, dims, status)
-         fe_t_put = fe_t_put + (MPI_Wtime() - t0)
+         t0 = MPI_Wtime() - t0
+         fe_t_put = fe_t_put + t0
+         fe_pair_time = fe_pair_time + t0
          fe_nput = fe_nput + 1
          if (status /= FS_DATA_OK) then
             call fe_abort(comm, "pair put ('"//trim(key_prefix)//"') failed: "//fe_client%error_message())
@@ -987,8 +1033,10 @@ contains
          if (rank == 0 .and. p == 1) then
             print '(a,i4,a,es22.14)', '[fe] chk pair-put s0/d0 pm=', pm, ' sum=', sum(real(buf, 8))
          end if
+         call fe_trace_slice(comm, .true., p-1, buf)
          deallocate (buf)
       end do
+      call fe_trace_pairs(.true.)
       deallocate (bounds)
    end subroutine fe_da_put_pairs
 
@@ -1000,7 +1048,7 @@ contains
       integer, allocatable :: bounds(:, :)
       integer :: layout(1 + 4*FE_MAX_RANKS)
       integer(kind=8) :: dims(4)
-      double precision :: t_start, t_budget, remaining
+      double precision :: t_start, t_budget, remaining, t0
       xb_type, allocatable :: buf(:)
 
       call fe_init_types(comm)
@@ -1036,9 +1084,12 @@ contains
          allocate (buf(pm*dnn*(yed - yst + 1)*(xed - xst + 1)))
          dims = [int(pm, 8), int(dnn, 8), int(yed - yst + 1, 8), int(xed - xst + 1, 8)]
          remaining = max(0.0_8, t_budget - (MPI_Wtime() - t_start))
+         t0 = MPI_Wtime()
          call fe_client%get_tensor(trim(key_prefix)//'/s'//fe_i2s(p - 1)//'/d'//fe_i2s(rank), &
                                    buf, dims, status, wait=.true., consume=.true., timeout=remaining)
-         fe_t_get = fe_t_get + (MPI_Wtime() - t_start)
+         t0 = MPI_Wtime() - t0
+         fe_t_get = fe_t_get + t0
+         fe_pair_time = fe_pair_time + t0
          fe_nget = fe_nget + 1
          if (status /= FS_DATA_OK) then
             call fe_abort(comm, "pair get ('"//trim(key_prefix)//"') failed: "//fe_client%error_message())
@@ -1048,8 +1099,10 @@ contains
          if (rank == 0 .and. p == 1) then
             print '(a,i4,a,es22.14)', '[fe] chk pair-get s0/d0 pm=', pm, ' sum=', sum(real(buf, 8))
          end if
+         call fe_trace_slice(comm, .false., p-1, buf)
          deallocate (buf)
       end do
+      call fe_trace_pairs(.false.)
       deallocate (bounds)
    end subroutine fe_da_get_pairs
 
@@ -1099,7 +1152,9 @@ contains
          t0 = MPI_Wtime()
          call fe_client%put_tensor(trim(key_prefix)//'/s'//fe_i2s(rank)//'/d'//fe_i2s(p - 1), &
                                    buf, dims, status)
-         fe_t_put = fe_t_put + (MPI_Wtime() - t0)
+         t0 = MPI_Wtime() - t0
+         fe_t_put = fe_t_put + t0
+         fe_pair_time = fe_pair_time + t0
          fe_nput = fe_nput + 1
          if (status /= FS_DATA_OK) then
             call fe_abort(comm, "pair put ('"//trim(key_prefix)//"') failed: "//fe_client%error_message())
@@ -1107,8 +1162,10 @@ contains
          if (rank == 0 .and. p == 1) then
             print '(a,i4,a,es22.14)', '[fe] chk pair-put s0/d0 lmem=', lmem, ' sum=', sum(real(buf, 8))
          end if
+         call fe_trace_slice(comm, .true., p-1, buf)
          deallocate (buf)
       end do
+      call fe_trace_pairs(.true.)
       deallocate (shards)
    end subroutine fe_nn_put_pairs
 
@@ -1120,7 +1177,7 @@ contains
       integer, allocatable :: shards(:, :)
       integer :: layout(1 + 2*FE_MAX_RANKS)
       integer(kind=8) :: dims(4)
-      double precision :: t_start, t_budget, remaining
+      double precision :: t_start, t_budget, remaining, t0
       yb_type, allocatable :: buf(:)
 
       call fe_init_types(comm)
@@ -1156,9 +1213,12 @@ contains
          allocate (buf(lmem*dnn*yl*xl))
          dims = [int(lmem, 8), int(dnn, 8), int(yl, 8), int(xl, 8)]
          remaining = max(0.0_8, t_budget - (MPI_Wtime() - t_start))
+         t0 = MPI_Wtime()
          call fe_client%get_tensor(trim(key_prefix)//'/s'//fe_i2s(p - 1)//'/d'//fe_i2s(rank), &
                                    buf, dims, status, wait=.true., consume=.true., timeout=remaining)
-         fe_t_get = fe_t_get + (MPI_Wtime() - t_start)
+         t0 = MPI_Wtime() - t0
+         fe_t_get = fe_t_get + t0
+         fe_pair_time = fe_pair_time + t0
          fe_nget = fe_nget + 1
          if (status /= FS_DATA_OK) then
             call fe_abort(comm, "pair get ('"//trim(key_prefix)//"') failed: "//fe_client%error_message())
@@ -1168,8 +1228,10 @@ contains
          if (rank == 0 .and. p == 1) then
             print '(a,i4,a,es22.14)', '[fe] chk pair-get s0/d0 lmem=', lmem, ' sum=', sum(real(buf, 8))
          end if
+         call fe_trace_slice(comm, .false., p-1, buf)
          deallocate (buf)
       end do
+      call fe_trace_pairs(.false.)
       deallocate (shards)
    end subroutine fe_nn_get_pairs
 

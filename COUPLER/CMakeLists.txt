@@ -20,13 +20,18 @@ set (source_files
      src/module_fe_coupler.F90
     )
 
-if (WITH_FE_SDK)
-  list(APPEND source_files src/fe_alltoallv.c)
+option(DIDA_FE_AUDIT "Log per-peer payload SHA-256 for FE validation" OFF)
+if (WITH_FE_SDK AND DIDA_FE_AUDIT)
+  list(APPEND source_files src/fe_trace.c)
+  add_definitions(-DDIDA_FE_AUDIT)
 endif ()
 add_library(coupler ${source_files})
 target_link_libraries(coupler mct fortran_container fortran_string ${MPI_Fortran_LIBRARIES})
 
 if (WITH_FE_SDK)
+  if (DIDA_FE_AUDIT)
+    target_link_libraries(coupler crypto)
+  endif ()
   if (NOT FE_SDK_ROOT)
     message(FATAL_ERROR "WITH_FE_SDK=ON requires FE_SDK_ROOT=<engine SDK build output> (contains include/ and lib/libfusionengine_data.a)")
   endif ()
