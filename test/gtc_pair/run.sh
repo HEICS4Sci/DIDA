@@ -1,0 +1,99 @@
+#!/bin/bash
+# Run the 100 km two-cycle smoke in one Donau job. Use the existing
+# coupled launcher from FE 97744ae with the current native FE build.
+set -eo pipefail
+: "${CCS_JOB_ID:?submit via dsub}" "${CCS_ALLOC_FILE:?no allocation}"
+export DIDA_ROOT=$HOME/DIDA-master
+source "$DIDA_ROOT/kp.sourceme"
+set -u
+here=$DIDA_ROOT/build-fe-gtcpair01/test/gtc_pair
+export FE_HOME=$HOME/FE-gtc-pair01/launch
+export FE_PYTHON=$HOME/fusionengine-gate-venv/bin/python
+export FE_SDK_ROOT=$HOME/FE-gtc-pair01/.runs/fe-sdk
+export FE_DIDA_BUILD=$DIDA_ROOT/build-fe-gtcpair01/build
+export FE_NODES=2 FE_CPUS_PER_RANK=36 FE_DSUB_CPUS=580 FE_REPLICA_MODE=domain
+export FE_POOL_MIB=4096 FE_MODE=coupled FE_TASK_TIMEOUT=600
+export FUSIONENGINE_REGISTER_TIMEOUT=240 FUSIONENGINE_RPC_TIMEOUT=120
+export DIDA_WRAPPER_SRC=$here/../fe_alltoallv/rank.sh
+nl=$here/../namelists/L1/L1-100km-cfengwu-C2-smoke-2c-fe.input
+native_nl=${nl%-fe.input}.input
+baseline=$HOME/gtc3-exp/run-2626224-two/gtc-r1/letkf_output_nc_to_bin
+run=$here/run-$CCS_JOB_ID
+mkdir "$run"
+cd "$run"
+cp "$CCS_ALLOC_FILE" allocation
+awk 'NF {print $1}' allocation | sort -u >nodes
+cat nodes
+[[ $(wc -l <nodes) == 2 ]]
+# Under Donau the batch shell may see only the service CPUs. With a
+# whole-node grant start the coordinator as a compute process through
+# the allocation's SSH tree, the same way FE starts the other replica.
+primary=$(head -1 nodes)
+[[ $primary =~ ^cn[0-9]+$ && $CCS_JOB_ID =~ ^[0-9]+$ ]]
+awk '$2 < 580 {exit 1}' allocation
+echo "batch $(hostname -s) $(grep Cpus_allowed_list /proc/self/status)"
+ssh-keyscan -T 5 -t ed25519,rsa "$primary" > "$run/primary.keys" 2>/dev/null
+test -s "$run/primary.keys"
+coordinator=(ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$run/primary.keys" "$primary")
+"${coordinator[@]}" 'hostname -s; grep Cpus_allowed_list /proc/self/status; nproc' >coordinator.txt
+cat coordinator.txt
+[[ $(head -1 coordinator.txt) == "$primary" && $(tail -1 coordinator.txt) -ge 577 ]]
+sha256sum "$native_nl" "$nl" "$FE_DIDA_BUILD/dida.exe" "$FE_HOME/src/fusionengine/dataexchange/collectives.py" "$here/../fe_alltoallv/rank.sh" "$FE_HOME/examples/dida_lingsheng/app.py" "$FE_SDK_ROOT"/lib/*.a
+# Reuse the staging portion of submit_lingsheng, never schedule a nested job.
+dsub() { [[ "${!#}" == "$PWD/fe-node-launch.sh" && -x "${!#}" ]]; }
+export -f dsub
+# MPI and SDK switch order. The other two paths are diagnostic controls.
+arms=(r1/mpi r1/sdk r1/stock r2/sdk r2/mpi r2/bridge)
+mkdir r1 r2
+for trial in "${arms[@]}"; do
+  arm=${trial#*/}
+  dir=$run/$trial
+  echo "$(date -Ins) BEGIN $trial"
+  mkdir "$dir"
+  cd "$dir"
+  if [[ $arm == mpi ]]; then
+    cp "$native_nl" namelists.input
+    cp "$here"/../submit/{kp.sh,kp-rankfile.sh} .
+    cp "$here/mpi-rank.sh" kp-numa-launch.sh
+    for f in kp-ai.sh kp-letkf.sh; do cp "$here/mpi-entry.sh" "$f"; done
+    chmod +x ./*.sh
+    command=(bash ./kp.sh)
+  else
+    bash "$FE_HOME/examples/dida_lingsheng/submit_lingsheng.sh" "$dir" "$nl" >prepare.log 2>&1 || {
+      tail -20 prepare.log; exit 2
+    }
+    mode=alltoallv
+    mirror=0
+    if [[ $arm == sdk ]]; then mirror=1; fi
+    if [[ $arm == bridge ]]; then mode=gtc3; fi
+    {
+      printf 'export DIDA_DA_HOST=%q DIDA_NN_HOST=%q\n' "$primary" "$(tail -1 "$run/nodes")"
+      printf 'export DIDA_FE_EXCHANGE=%q DIDA_FE_ALGORITHM=gtc3 FE_COMPARE_DIDA_GTC=%q DIDA_FE_GTC3_SYNC=event\n' "$mode" "$mirror"
+      printf 'export BENCH_ROOT=%q FE_PYTHON=%q\n' "$HOME/gtc3-exp" "$FE_PYTHON"
+      printf 'export PYTHONPATH=%q\n' "$FE_HOME/src:$FE_HOME"
+    } >>dida_job.env
+    printf 'export FE_APP_ARGS="$FE_APP_ARGS --mpiexec %s/mpiexec.sh"\n' "$here/../fe_alltoallv" >>fe-worker-env.sh
+    printf -v launch 'env CCS_JOB_ID=%q CCS_ALLOC_FILE=%q bash %q' \
+      "$CCS_JOB_ID" "$run/allocation" "$dir/fe-node-launch.sh"
+    command=("${coordinator[@]}" "$launch")
+  fi
+  mkdir -p evidence ranklogs
+  date +%s.%N >begin
+  rc=0
+  (
+    if [[ $arm == mpi ]]; then
+      export DIDA_ROOT=$here/../..
+      export atm_ensemble_total=16 ai_use_python=false ai_share_process=false
+      export num_proc_ai=16 num_proc_da=16 num_proc=32 ai_model_name=fengwu
+      export OMP_NUM_THREADS=36 ntasks_per_node_da=16 ntasks_per_node_ai=16
+      export num_nodes_da=1 num_nodes_ai=1 num_nodes=2
+    fi
+    "${command[@]}"
+  ) >log.out 2>log.err || rc=$?
+  date +%s.%N >end
+  echo "$rc" >rc
+  echo "$(date -Ins) END $trial rc=$rc"
+  if (( rc )); then tail -15 log.err; exit "$rc"; fi
+done
+cd "$run"
+"$FE_PYTHON" "$HOME/gtc3-exp/probe.py" check --baseline "$baseline" --out audit.json "${arms[@]}"
