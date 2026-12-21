@@ -20,6 +20,9 @@ set (source_files
      src/module_fe_coupler.F90
     )
 
+if (WITH_FE_SDK)
+  list(APPEND source_files src/fe_alltoallv.c)
+endif ()
 add_library(coupler ${source_files})
 target_link_libraries(coupler mct fortran_container fortran_string ${MPI_Fortran_LIBRARIES})
 

@@ -16,6 +16,8 @@
 !                   global tensors through the data plane (path above)
 !   a2a             one key per (source, destination) rank pair, every rank is
 !                   its own client (legacy DIDA_FE_A2A=1)
+!   alltoallv       reuse a2a layouts and packers, then make one collective
+!                   per rank through the local Python adapter (SHM only)
 !   gtc3            GTC's default 3stage grouping over the same put/get: the
 !                   GTC library (LIB/GTC/src/trans_fe*.cpp) rebuilds the native
 !                   chains from a published grid table and every rank forwards
@@ -64,7 +66,7 @@ module fe_coupler
 
    ! fe_exchange() values (see the module header). FE_EXCH_INVALID comes with a
    ! message in fe_exchange_text and is turned into an abort by fe_exchange_check.
-   integer, parameter :: FE_EXCH_ROOT = 0, FE_EXCH_A2A = 1, FE_EXCH_GTC3 = 2, FE_EXCH_INVALID = -1
+   integer, parameter :: FE_EXCH_ROOT = 0, FE_EXCH_A2A = 1, FE_EXCH_GTC3 = 2, FE_EXCH_ALLTOALLV = 3, FE_EXCH_INVALID = -1
    integer, save :: fe_exchange_mode = FE_EXCH_INVALID
    character(len=256), save :: fe_exchange_text = ''
 
@@ -94,13 +96,13 @@ contains
       fe_enabled = (trim(comm_middleware) == 'fe')
    end function fe_enabled
 
-   ! Legacy switch, kept for callers: true on the per-pair a2a path.
+   ! Both paths use the same application-side layout exchange and packing.
    logical function fe_a2a()
-      fe_a2a = (fe_exchange() == FE_EXCH_A2A)
+      fe_a2a = any(fe_exchange() == [FE_EXCH_A2A, FE_EXCH_ALLTOALLV])
    end function fe_a2a
 
    ! Exchange mode under comm_middleware='fe', parsed once. FE_EXCH_INVALID
-   ! means DIDA_FE_EXCHANGE is not one of root/a2a/gtc3 or contradicts
+   ! means DIDA_FE_EXCHANGE is not one of root/a2a/alltoallv/gtc3 or contradicts
    ! DIDA_FE_A2A=1; the reason is in fe_exchange_text and every rank aborts on
    ! it in fe_exchange_check before the first data message.
    integer function fe_exchange() result(mode)
@@ -119,12 +121,14 @@ contains
 
    pure function fe_exchange_name(mode) result(name)
       integer, intent(in) :: mode
-      character(len=8) :: name
+      character(len=9) :: name
       select case (mode)
       case (FE_EXCH_ROOT)
          name = 'root'
       case (FE_EXCH_A2A)
          name = 'a2a'
+      case (FE_EXCH_ALLTOALLV)
+         name = 'alltoallv'
       case (FE_EXCH_GTC3)
          name = 'gtc3'
       case default
@@ -134,7 +138,7 @@ contains
 
    ! With DIDA_FE_EXCHANGE unset or blank the legacy selection stands:
    ! DIDA_FE_A2A=1 means a2a, otherwise root. An explicit value must be one of
-   ! root, a2a, gtc3 and must not contradict DIDA_FE_A2A=1.
+   ! root, a2a, alltoallv, gtc3 and must not contradict DIDA_FE_A2A=1.
    subroutine fe_exchange_parse(mode, message)
       integer, intent(out) :: mode
       character(len=*), intent(out) :: message
@@ -158,17 +162,19 @@ contains
          mode = FE_EXCH_ROOT
       case ('a2a')
          mode = FE_EXCH_A2A
+      case ('alltoallv')
+         mode = FE_EXCH_ALLTOALLV
       case ('gtc3')
          mode = FE_EXCH_GTC3
       case default
-         message = "DIDA_FE_EXCHANGE='"//trim(adjustl(requested))//"' is not one of root, a2a, gtc3"
+         message = "DIDA_FE_EXCHANGE='"//trim(adjustl(requested))//"' is not one of root, a2a, alltoallv, gtc3"
          return
       end select
       if (legacy_a2a .and. mode /= FE_EXCH_A2A) then
          if (mode == FE_EXCH_GTC3) then
             message = 'DIDA_FE_EXCHANGE=gtc3 conflicts with DIDA_FE_A2A=1: unset DIDA_FE_A2A'
          else
-            message = 'DIDA_FE_EXCHANGE=root conflicts with DIDA_FE_A2A=1'
+            message = 'DIDA_FE_EXCHANGE='//trim(fe_exchange_name(mode))//' conflicts with DIDA_FE_A2A=1'
          end if
       end if
    end subroutine fe_exchange_parse
@@ -181,7 +187,7 @@ contains
       mode = fe_exchange()
       if (mode == FE_EXCH_INVALID) call fe_abort(comm, fe_exchange_text)
       call log_notice("[fe] exchange="//trim(fe_exchange_name(mode))//" role="//trim(fe_role())// &
-                      " (DIDA_FE_EXCHANGE selects root, a2a or gtc3)")
+                      " (DIDA_FE_EXCHANGE selects root, a2a, alltoallv or gtc3)")
    end subroutine fe_exchange_check
 
    ! Number of events the gtc3 transport has to run on every rank of both
@@ -785,7 +791,7 @@ contains
    subroutine fe_unpack_pair_tile(buf, tile, nmem, dnn, yl, xl, mem_st, mem_ed)
       integer, intent(in) :: nmem, dnn, yl, xl, mem_st, mem_ed
       xb_type, intent(in) :: buf(*)
-      xb_type, intent(out) :: tile(nmem, dnn, yl, xl)
+      xb_type, intent(inout) :: tile(nmem, dnn, yl, xl)
       integer :: im, iz, iy, ix, pos
       pos = 0
       do ix = 1, xl
@@ -822,7 +828,7 @@ contains
    subroutine fe_unpack_pair_shard(buf, shard, dnn, lmem, xst, xed, yst, yed)
       integer, intent(in) :: dnn, lmem, xst, xed, yst, yed
       xb_type, intent(in) :: buf(*)
-      xb_type, intent(out) :: shard(num_lon, num_lat, dnn, lmem)
+      xb_type, intent(inout) :: shard(num_lon, num_lat, dnn, lmem)
       integer :: im, iz, iy, ix, pos
       pos = 0
       do ix = xst, xed
@@ -836,6 +842,96 @@ contains
          end do
       end do
    end subroutine fe_unpack_pair_shard
+
+   ! Displacements are implicit prefix sums, in elements (not bytes).
+   ! The MPI rank stays in dida.exe. Its local adapter owns a persistent
+   ! Python client, including both directions' cached communication plans.
+   subroutine fe_batch(comm, sending, counts, buf)
+      use iso_c_binding, only: c_int, c_int64_t, c_ptr, c_loc
+      integer, intent(in) :: comm
+      logical, intent(in) :: sending
+      integer(c_int64_t), intent(in) :: counts(:)
+      xb_type, target, contiguous :: buf(:)
+      integer :: rank, nprocs, ierr, status
+      double precision :: t0
+      interface
+         integer(c_int) function exchange(r, n, tx, width, peers, lens, data, total) bind(C, name='dida_fe_alltoallv')
+            import c_int, c_int64_t, c_ptr
+            integer(c_int), value :: r, n, tx, width, peers
+            integer(c_int64_t), intent(in) :: lens(*)
+            type(c_ptr), value :: data
+            integer(c_int64_t), value :: total
+         end function
+      end interface
+      call MPI_Comm_rank(comm, rank, ierr)
+      call MPI_Comm_size(comm, nprocs, ierr)
+      t0 = MPI_Wtime()
+      status = exchange(rank, nprocs, merge(1, 0, sending), xb_size, size(counts), counts, c_loc(buf), size(buf, kind=8))
+      if (status /= 0) call fe_abort(comm, "alltoallv adapter failed, check rank log and launcher")
+      if (sending) then
+         fe_t_put = fe_t_put + (MPI_Wtime() - t0)
+         fe_nput = fe_nput + 1
+      else
+         fe_t_get = fe_t_get + (MPI_Wtime() - t0)
+         fe_nget = fe_nget + 1
+      end if
+   end subroutine fe_batch
+
+   subroutine fe_batch_tile(comm, yst, yed, xst, xed, nmem, dnn, src, dst)
+      integer, intent(in) :: comm, yst, yed, xst, xed, nmem, dnn
+      xb_type, optional, intent(in) :: src(nmem, dnn, yed-yst+1, xed-xst+1)
+      xb_type, optional, intent(out) :: dst(nmem, dnn, yed-yst+1, xed-xst+1)
+      xb_type, allocatable :: buf(:)
+      integer(kind=8) :: counts(fe_peer_nproc), pos
+      integer :: p, lo, hi
+      do p = 1, fe_peer_nproc
+         lo = fe_peer_table(1, p)
+         hi = fe_peer_table(2, p)
+         counts(p) = int(max(0, hi-lo+1), 8) * dnn * (yed-yst+1) * (xed-xst+1)
+      end do
+      allocate (buf(sum(counts)))
+      if (present(dst)) call fe_batch(comm, .false., counts, buf)
+      pos = 1
+      do p = 1, fe_peer_nproc
+         if (counts(p) == 0) cycle
+         lo = fe_peer_table(1, p)
+         hi = fe_peer_table(2, p)
+         if (present(src)) call fe_pack_pair_tile(src, nmem, dnn, yst, yed, xst, xed, lo, hi, buf(pos:))
+         if (present(dst)) call fe_unpack_pair_tile(buf(pos:), dst, nmem, dnn, yed-yst+1, xed-xst+1, lo, hi)
+         pos = pos + counts(p)
+      end do
+      if (present(src)) call fe_batch(comm, .true., counts, buf)
+   end subroutine fe_batch_tile
+
+   subroutine fe_batch_shard(comm, lmem, dnn, src, dst)
+      integer, intent(in) :: comm, lmem, dnn
+      yb_type, optional, intent(in) :: src(num_lon, num_lat, dnn, lmem)
+      yb_type, optional, intent(out) :: dst(num_lon, num_lat, dnn, lmem)
+      yb_type, allocatable :: buf(:)
+      integer(kind=8) :: counts(fe_peer_nproc), pos
+      integer :: p, y1, y2, x1, x2
+      do p = 1, fe_peer_nproc
+         y1 = fe_peer_table(1, p)
+         y2 = fe_peer_table(2, p)
+         x1 = fe_peer_table(3, p)
+         x2 = fe_peer_table(4, p)
+         counts(p) = int(lmem, 8) * dnn * max(0, y2-y1+1) * max(0, x2-x1+1)
+      end do
+      allocate (buf(sum(counts)))
+      if (present(dst)) call fe_batch(comm, .false., counts, buf)
+      pos = 1
+      do p = 1, fe_peer_nproc
+         if (counts(p) == 0) cycle
+         y1 = fe_peer_table(1, p)
+         y2 = fe_peer_table(2, p)
+         x1 = fe_peer_table(3, p)
+         x2 = fe_peer_table(4, p)
+         if (present(src)) call fe_pack_pair_shard(src, dnn, lmem, x1, x2, y1, y2, buf(pos:))
+         if (present(dst)) call fe_unpack_pair_shard(buf(pos:), dst, dnn, lmem, x1, x2, y1, y2)
+         pos = pos + counts(p)
+      end do
+      if (present(src)) call fe_batch(comm, .true., counts, buf)
+   end subroutine fe_batch_shard
 
    subroutine fe_da_put_pairs(comm, tile, yst, yed, xst, xed, nmem, dnn, key_prefix)
       integer, intent(in) :: comm, yst, yed, xst, xed, nmem, dnn
@@ -868,6 +964,10 @@ contains
       end if
       call fe_publish_layout(comm, 'dida/layout/da', layout)
       call fe_load_layout(comm, 'dida/layout/nn', 2)
+      if (fe_exchange() == FE_EXCH_ALLTOALLV) then
+         call fe_batch_tile(comm, yst, yed, xst, xed, nmem, dnn, src=tile)
+         return
+      end if
 
       do p = 1, fe_peer_nproc
          pm = fe_peer_table(2, p) - fe_peer_table(1, p) + 1
@@ -923,6 +1023,10 @@ contains
       end if
       call fe_publish_layout(comm, 'dida/layout/da', layout)
       call fe_load_layout(comm, 'dida/layout/nn', 2)
+      if (fe_exchange() == FE_EXCH_ALLTOALLV) then
+         call fe_batch_tile(comm, yst, yed, xst, xed, nmem, dnn, dst=tile)
+         return
+      end if
 
       t_budget = real(fe_wait_seconds(), 8)
       t_start = MPI_Wtime()
@@ -979,6 +1083,10 @@ contains
       end if
       call fe_publish_layout(comm, 'dida/layout/nn', layout)
       call fe_load_layout(comm, 'dida/layout/da', 4)
+      if (fe_exchange() == FE_EXCH_ALLTOALLV) then
+         call fe_batch_shard(comm, lmem, dnn, src=shard)
+         return
+      end if
 
       do p = 1, fe_peer_nproc
          yl = fe_peer_table(2, p) - fe_peer_table(1, p) + 1
@@ -1034,6 +1142,10 @@ contains
       end if
       call fe_publish_layout(comm, 'dida/layout/nn', layout)
       call fe_load_layout(comm, 'dida/layout/da', 4)
+      if (fe_exchange() == FE_EXCH_ALLTOALLV) then
+         call fe_batch_shard(comm, lmem, dnn, dst=shard)
+         return
+      end if
 
       t_budget = real(fe_wait_seconds(), 8)
       t_start = MPI_Wtime()
