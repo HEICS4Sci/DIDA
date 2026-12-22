@@ -18,8 +18,14 @@ nn=$(tail -1 nodes)
 cat nodes
 ssh-keyscan -T 5 -t ed25519,rsa "$da" "$nn" >primary.keys 2>/dev/null
 test -s primary.keys
+driver=replay
+if [[ ${1:-} == wire ]]; then
+  driver=wire
+  shift
+  [[ $# -gt 0 ]] || exit 2
+fi
 mpicxx -O3 -Wall -std=c++14 -fopenmp -I"$root/LIB/GTC/include" -I"$sdk/include" \
-  "$here/replay.cpp" "$root/build/LIB/GTC/libgtc.a" "$sdk/lib/libfusionengine_data.a" \
+  "$here/$driver.cpp" "$root/build/LIB/GTC/libgtc.a" "$sdk/lib/libfusionengine_data.a" \
   -ldl -lpthread -lrt -o replay
 sha256sum replay "$root/build/LIB/GTC/libgtc.a" "$sdk/lib/libfusionengine_data.a" | tee hashes
 export OMP_NUM_THREADS=1 UCX_TLS=sm,tcp,self UCX_RNDV_THRESH=512K
@@ -65,6 +71,10 @@ for trial in "${trials[@]}"; do
   echo "$(date -Ins) END $trial rc=$rc"
   if (( rc )); then tail -12 log.err; exit "$rc"; fi
   timeout 70 "$python" "$here/clocks.py" "$run" >after.json
-  [[ $(grep -h '^\[checked\]' ranklogs/rank_*.log | wc -l) == 128 ]]
+  if [[ $driver == wire ]]; then
+    [[ $(grep -h '^\[wire-ok\]' ranklogs/rank_*.log | wc -l) == 32 ]]
+  else
+    [[ $(grep -h '^\[checked\]' ranklogs/rank_*.log | wc -l) == 128 ]]
+  fi
 done
 echo REPLAY_OK
