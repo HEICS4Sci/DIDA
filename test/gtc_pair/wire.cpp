@@ -207,7 +207,7 @@ int main(int argc,char**argv) {
                 checked+=x.buf.size();
             }
             verify_cpu(rank);
-            fprintf(stderr,"[wire] %d %s %d %d %.9f %.9f %zu\n",rep,mode,down,int(tx),start,end,checked);
+            fprintf(stderr,"[wire] %d %s %d %d %.9f %.9f %zu\n",rep,mode.c_str(),down,int(tx),start,end,checked);
             MPI_Barrier(MPI_COMM_WORLD);
             if(!mpi && !rank) {
                 float v=seq;
