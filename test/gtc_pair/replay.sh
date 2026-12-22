@@ -23,14 +23,29 @@ mpicxx -O3 -Wall -std=c++14 -fopenmp -I"$root/LIB/GTC/include" -I"$sdk/include" 
   -ldl -lpthread -lrt -o replay
 sha256sum replay "$root/build/LIB/GTC/libgtc.a" "$sdk/lib/libfusionengine_data.a" | tee hashes
 export OMP_NUM_THREADS=1 UCX_TLS=sm,tcp,self UCX_RNDV_THRESH=512K
-mkdir r1 r2 r3
-for trial in r1/bridge r1/mpi r1/sdk r2/mpi r2/sdk r2/bridge r3/sdk r3/bridge r3/mpi; do
+trials=(r1/bridge r1/mpi r1/sdk r2/mpi r2/sdk r2/bridge r3/sdk r3/bridge r3/mpi)
+if [[ $# -gt 0 ]]; then
+  trials=()
+  for spec in "$@"; do
+    [[ $spec =~ ^r[0-9]+-(mpi|[1248]p?)$ ]] || exit 2
+    arm=bridge
+    if [[ ${spec#*-} == mpi ]]; then arm=mpi; fi
+    trials+=("$spec/$arm")
+  done
+fi
+printf '%s\n' "${trials[@]}" >order
+for trial in "${trials[@]}"; do
   arm=${trial#*/}
-  mkdir -p "$run/$trial/ranklogs"
+  mkdir -p "$run/$trial"
+  mkdir "$run/$trial/ranklogs"
   cd "$run/$trial"
   printf 'export DIDA_DA_HOST=%q DIDA_NN_HOST=%q FE_PYTHON=%q\n' "$da" "$nn" "$python" >dida_job.env
   printf 'export PYTHONPATH=%q OMP_NUM_THREADS=1 OMP_PROC_BIND=false DIDA_FE_GTC3_SYNC=event FE_COMPARE_DIDA_GTC=1\n' \
     "$HOME/FE-gtc-clock01/launch/src" >>dida_job.env
+  if [[ $trial == *-*/bridge ]]; then
+    param=${trial#*-}
+    printf 'export GTC_DIAG=%q\n' "${param%/*}" >>dida_job.env
+  fi
   cp "$here/replay-rank.sh" dida_rank_wrapper.sh
   command=("$python" "$here/transport.py")
   if [[ $arm == mpi ]]; then

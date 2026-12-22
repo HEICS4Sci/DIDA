@@ -81,12 +81,22 @@ def worker(index):
                     max_value_bytes=1024**3, timeout=300.)
     # Same last available service core on both nodes. Restore the worker's
     # original cpuset before launching MPI. All server threads inherit this core.
-    os.sched_setaffinity(0,{allowed[-1]})
+    probe = None
+    mask = {allowed[-1]}
+    if os.getenv("GTC_DIAG"):
+        from service_probe import Probe
+        probe = Probe(server, env, role)
+        mask = probe.cpus
+        if not mask.issubset(allowed) or mask & used:
+            raise RuntimeError("Incorrect service CPU allocation")
+    os.sched_setaffinity(0,mask)
     server.initialize(node)
     try:
         with server._Server(settings) as service:
             owner = threading.Thread(target=service.serve_forever,args=(0.1,),daemon=True)
             owner.start()
+            if probe:
+                probe.observe(owner)
             os.sched_setaffinity(0,allowed)
             try:
                 send(sys.stdout,"ready")
@@ -129,6 +139,8 @@ def worker(index):
             finally:
                 service.shutdown()
                 owner.join()
+        if probe:
+            probe.finish()
     finally:
         server.cleanup(node)
     send(sys.stdout,dict(clean=not Path(node["root"]).exists()))
