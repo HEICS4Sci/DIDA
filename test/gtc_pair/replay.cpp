@@ -6,6 +6,10 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
+#include <sstream>
+#include <string>
+#include <ctime>
 #include <sched.h>
 #include <unistd.h>
 #include <vector>
@@ -19,6 +23,51 @@ void require(bool ok, const char *msg) {
         MPI_Abort(MPI_COMM_WORLD,2);
         std::abort();
     }
+}
+
+double mono_time() {
+    timespec t;
+    clock_gettime(CLOCK_MONOTONIC,&t);
+    return t.tv_sec+t.tv_nsec*1e-9;
+}
+
+void device_probe(int rank, bool mpi, const char *phase) {
+    if (!rank) {
+        std::ifstream file("/proc/net/dev");
+        std::string line;
+        while(std::getline(file,line)) {
+            auto pos=line.find(':');
+            if(pos==std::string::npos) continue;
+            std::istringstream row(line.substr(pos+1));
+            unsigned long long rx,skip,tx;
+            row>>rx;
+            for(int i=0;i<7;i++) row>>skip;
+            if(row>>tx) fprintf(stderr,"[device] %s %s %llu %llu\n",phase,line.substr(0,pos).c_str(),rx,tx);
+        }
+    }
+    if(!mpi) return;
+    MPI_Barrier(MPI_COMM_WORLD);
+    int gid;
+    MPI_Comm_rank(MPI_COMM_WORLD,&gid);
+    if(!rank) {
+        double best=1e9,ref=0,offset=0;
+        for(int i=0;i<128;i++) {
+            double value=0;
+            if(!gid) {
+                double begin=mono_time();
+                MPI_Send(&value,1,MPI_DOUBLE,16,120,MPI_COMM_WORLD);
+                MPI_Recv(&value,1,MPI_DOUBLE,16,121,MPI_COMM_WORLD,MPI_STATUS_IGNORE);
+                double end=mono_time();
+                if(end-begin<best) {best=end-begin;ref=(begin+end)/2;offset=value-ref;}
+            } else {
+                MPI_Recv(&value,1,MPI_DOUBLE,0,120,MPI_COMM_WORLD,MPI_STATUS_IGNORE);
+                value=mono_time();
+                MPI_Send(&value,1,MPI_DOUBLE,0,121,MPI_COMM_WORLD);
+            }
+        }
+        if(!gid) fprintf(stderr,"[calibrate] %s %.9f %.9f %.9f\n",phase,ref,offset,best);
+    }
+    MPI_Barrier(MPI_COMM_WORLD);
 }
 
 void probe(int rank, int seq) {
@@ -63,6 +112,8 @@ int main(int argc,char **argv) {
     MPI_Comm_size(MPI_COMM_WORLD,&world);
     require(world==(mpi?32:16) && (!mpi || da==(rank<16)),"incorrect rank mapping");
     rank%=16;
+    const bool diagnose=std::getenv("GTC_GAP")!=nullptr;
+    const int cycles=diagnose?5:2;
     MPI_Comm task;
     MPI_Comm_split(MPI_COMM_WORLD,da,rank,&task);
     probe(rank,0);
@@ -90,11 +141,12 @@ int main(int argc,char **argv) {
     } else {
         int status;
         fe=gtc_fe_create(da?GTC_FE_ROLE_DA:GTC_FE_ROLE_NN,rank,16,16,16,D,N,
-                         x,xe,y,ye,1,69,w,we,GTC_FE_TYPE_F32,1,2,&status);
+                         x,xe,y,ye,1,69,w,we,GTC_FE_TYPE_F32,1,cycles,&status);
         require(fe && !status,fe?gtc_fe_error(fe):"open bridge");
     }
     fprintf(stderr,"[init] %.9f\n",MPI_Wtime()-begin);
-    for (int i=0;i<4;i++) {
+    if (diagnose) device_probe(rank,mpi,"before");
+    for (int i=0;i<2*cycles;i++) {
         const bool down=i%2, tx=da==down;
         if (tx) pattern(buf,rank,da,sdk,i,true);
         else std::fill(buf.begin(),buf.end(),0.f);
@@ -120,6 +172,10 @@ int main(int argc,char **argv) {
         probe(rank,i+1);
         if (!tx) pattern(buf,rank,da,sdk,i,false);
         fprintf(stderr,"[checked] %d %d\n",i+1,tx?0:count);
+    }
+    if (diagnose) {
+        MPI_Barrier(task);
+        device_probe(rank,mpi,"after");
     }
     if (fe) {
         require(!gtc_fe_final(fe),"bridge final");

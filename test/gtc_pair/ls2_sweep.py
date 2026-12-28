@@ -85,6 +85,15 @@ def trial(comm, hosts, index, name):
     routing = comm.bcast(secrets.token_hex(32) if not comm.rank else None, root=0)
     with socket.socket() as sock:
         addr = socket.gethostbyname(hosts[index])
+        if gap and os.environ.get("GTC_DEVICE"):
+            # Resolve just the requested interface, independently on each host.
+            import fcntl
+            import struct
+            device = os.environ["GTC_DEVICE"]
+            assert device in ("enp26s0f0", "roh1")
+            req = struct.pack("256s", device.encode())
+            addr = socket.inet_ntoa(fcntl.ioctl(sock, 0x8915, req)[20:24])
+            print("Owner interface", device, "same as hostname", addr == socket.gethostbyname(hosts[index]), flush=True)
         sock.bind((addr, 0))
         node = dict(host=addr, port=sock.getsockname()[1], node_id=f"node-{index}", node_index=index,
                     capacity=2*1024**3, cookie=secrets.token_hex(32), routing_id=routing,
