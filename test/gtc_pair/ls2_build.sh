@@ -5,7 +5,7 @@ umask 077
 base=$(cd "$(dirname "$0")/../../.." && pwd -P)
 source "$HOME/DIDA-master/kp.sourceme"
 export FE_HOME=$base/FusionEngine FE_PYTHON=$HOME/fusionengine-gate-venv/bin/python
-export DIDA_ROOT=$base/DIDA FE_SDK_ROOT=$base/sdk
+export DIDA_ROOT=$base/DIDA FE_SDK_ROOT=$FE_HOME/.runs/fe-sdk
 export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 PYTHONNOUSERSITE=1
 cd "$HOME"
 sha256sum --quiet -c deploy-1228/inputs.sha256
@@ -25,6 +25,6 @@ if grep -E 'not found|nsls_zhangmy' "$base/ldd"; then exit 4; fi
 nm build/dida.exe | grep -E ' T (fs_data_alltoallv_f32|fs_gtc_trace_emit)$'
 strings build/dida.exe | grep -F '[gtc-clock]'
 cd "$base"
-sha256sum DIDA/build/dida.exe sdk/lib/*.a FusionEngine/src/fusionengine/dataexchange/shared_memory/_buffers*.so > compiled.sha256
+sha256sum DIDA/build/dida.exe FusionEngine/.runs/fe-sdk/lib/*.a FusionEngine/src/fusionengine/dataexchange/shared_memory/_buffers*.so > compiled.sha256
 cat compiled.sha256
 echo BUILD_OK
