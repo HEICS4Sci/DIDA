@@ -74,6 +74,11 @@ def trial(comm, hosts, index, name):
     role = ("da", "nn")[index]
     size = int(name.split("-")[1])
     cpus = list(range(607-size, 607))
+    gap = os.environ.get("GTC_GAP") == "1"
+    if gap:
+        assert size == 8
+        cpus = ([38*i+28 for i in range(1,16,2)] if name.endswith("-spread")
+                else list(range(598,606)))
     allowed = os.sched_getaffinity(0)
     if not set(cpus+[38*i for i in range(16)]+[35]).issubset(allowed):
         raise RuntimeError("Task and service masks unavailable")
@@ -84,6 +89,8 @@ def trial(comm, hosts, index, name):
         node = dict(host=addr, port=sock.getsockname()[1], node_id=f"node-{index}", node_index=index,
                     capacity=2*1024**3, cookie=secrets.token_hex(32), routing_id=routing,
                     root=f"/dev/shm/fusionengine-gtc-{routing[:24]}-{index}")
+        if gap:
+            node["directory_keepalive"] = True
         nodes = sorted(comm.allgather(node), key=lambda n:n["node_index"])
     params = dict(nodes=nodes, pool_bytes=sum(n["capacity"] for n in nodes),
                   routing_id=routing, placement="first_writer_fixed")
@@ -95,6 +102,13 @@ def trial(comm, hosts, index, name):
     namespace = "gtc:coupled:"+routing
     env = {k:v for k,v in os.environ.items() if not k.startswith(("OMPI_","PMI_","PMIX_"))}
     env.update(export_environment(connection(namespace),connection(namespace+":shared")))
+    if gap:
+        env["GTC_DIAG"] = str(size)
+        if name.endswith("-spread"):
+            env["GTC_SPREAD"] = "1"
+        else:
+            env.pop("GTC_SPREAD", None)
+        print(name, hosts[index], role, "owner", cpus, flush=True)
     env.update(FUSIONENGINE_DATA_LOCAL_NODE_ID=node["node_id"],
                FUSIONENGINE_TASK_COLLECTIVE_SIDE=str(index),
                FUSIONENGINE_TASK_COLLECTIVE_MAIN_SIZE="16", FUSIONENGINE_TASK_COLLECTIVE_FOLLOWER_SIZE="16",
@@ -131,7 +145,8 @@ def run(base):
     hosts = (base/"nodes").read_text().split()
     index = hosts.index(socket.gethostname().split(".")[0])
     assert comm.size == 2 and sorted(comm.allgather(index)) == [0,1]
-    for name in (base/"order").read_text().split():
+    order = sys.argv[2] if len(sys.argv) > 2 else "order"
+    for name in (base/order).read_text().split():
         os.chdir(base/name)
         if comm.rank == 0:
             print(time.strftime("%H:%M:%S"), name, flush=True)

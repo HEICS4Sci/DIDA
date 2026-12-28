@@ -14,6 +14,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <future>
+#include <fstream>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -93,12 +95,28 @@ void verify_cpu(int rank) {
     check(!sched_getaffinity(0,sizeof mask,&mask) && CPU_COUNT(&mask)==1 &&
           CPU_ISSET(rank*38,&mask) && sched_getcpu()==rank*38,"rank CPU");
 }
-void service_cpu(int cores) {
+void service_cpu(int cores, bool gap, bool spread) {
     cpu_set_t mask,seen;
     CPU_ZERO(&mask);
-    for(int c=608-cores;c<608;c++) CPU_SET(c,&mask);
+    for(int i=0;i<cores;i++)
+        CPU_SET(spread?38*(2*i+1)+28:(gap?606:608)-cores+i,&mask);
     check(!sched_setaffinity(0,sizeof mask,&mask) &&
           !sched_getaffinity(0,sizeof seen,&seen) && CPU_EQUAL(&mask,&seen),"service CPU");
+}
+// The counters are node-wide. Use large deltas only to identify the path.
+void devices(int seq, int rank) {
+    if(rank) return;
+    std::ifstream file("/proc/net/dev");
+    string line;
+    while(std::getline(file,line)) {
+        auto colon=line.find(':');
+        if(colon==string::npos) continue;
+        std::istringstream row(line.substr(colon+1));
+        unsigned long long rx,skip,tx;
+        row>>rx;
+        for(int i=0;i<7;i++) row>>skip;
+        if(row>>tx) fprintf(stderr,"[wire-dev] %d %s %llu %llu\n",seq,line.substr(0,colon).c_str(),rx,tx);
+    }
 }
 } // namespace
 
@@ -113,6 +131,8 @@ int main(int argc,char**argv) {
     check(world==(mpi?32:16) && (!mpi || da==(rank<16)),"world");
     rank%=16;
     int gid=rank+(da?0:16), cores=mpi?0:atoi(getenv("GTC_DIAG"));
+    bool gap=getenv("GTC_GAP")!=nullptr, spread=gap && getenv("GTC_SPREAD");
+    if(gap && !mpi) check(cores==8,"gap CPU count");
     verify_cpu(rank);
     char host[256]={};
     gethostname(host,sizeof host-1);host[strcspn(host,".")]=0;
@@ -137,10 +157,13 @@ int main(int argc,char**argv) {
         idx++;
     }
     int seq=0;
+    if(gap) devices(seq,rank);
     for(int rep=0;rep<5;rep++) {
         vector<string> modes={"fe","fe-many","fe-par","tcp","tcp-par"};
-        rotate(modes.begin(),modes.begin()+rep,modes.end());
+        if(gap && !spread) modes.insert(modes.end(),{"tcp-rank","tcp-rank-par"});
         if(mpi) modes={"mpi"};
+        if(mpi && gap) modes.push_back("mpi-serial");
+        rotate(modes.begin(),modes.begin()+rep%modes.size(),modes.end());
         for(auto mode:modes) for(int down:{0,1}) {
             ++seq;
             bool tx=da==bool(down), tcp=mode.find("tcp")==0, parallel=mode.find("-par")!=string::npos;
@@ -167,7 +190,10 @@ int main(int argc,char**argv) {
             };
             if((tx && tcp) || (!tx && parallel)) {
                 for(auto& x:links) workers.emplace_back([&,link=&x]{
-                    if(tx) service_cpu(cores);
+                    if(tx) {
+                        if(mode.find("tcp-rank")==0) verify_cpu(rank);
+                        else service_cpu(cores,gap,spread);
+                    }
                     parked++;
                     if(tx) {
                         int req=0;
@@ -192,9 +218,11 @@ int main(int argc,char**argv) {
                 size_t j=0;
                 for(auto& x:links) {
                     if(tx) MPI_Isend(x.buf.data(),x.buf.size(),MPI_FLOAT,x.peer,42,MPI_COMM_WORLD,&req[j++]);
+                    else if(mode=="mpi-serial")
+                        MPI_Recv(x.buf.data(),x.buf.size(),MPI_FLOAT,x.peer,42,MPI_COMM_WORLD,MPI_STATUS_IGNORE);
                     else MPI_Irecv(x.buf.data(),x.buf.size(),MPI_FLOAT,x.peer,42,MPI_COMM_WORLD,&req[j++]);
                 }
-                MPI_Waitall(req.size(),req.data(),MPI_STATUSES_IGNORE);
+                if(j) MPI_Waitall(j,req.data(),MPI_STATUSES_IGNORE);
             } else if(!tx) {
                 if(parallel) release.set_value();
                 else for(auto& x:links) fetch(x);
@@ -213,6 +241,7 @@ int main(int argc,char**argv) {
                 float v=seq;
                 xfer(ctrl,base+"done",&v,1,!tx); check(v==seq,"done");
             }
+            if(gap) devices(seq,rank);
         }
     }
     for(auto& x:links) if(!mpi) {close(x.fd); fs_data_close(x.client);}
