@@ -50,7 +50,56 @@ module read_obs_mod
   real(4), allocatable          :: yo_tmp_3d(:,:,:,:)
   real(4), allocatable, dimension(:, :, :) :: src_data
 
+  private :: obs_fail, open_obs_file, check_obs_layout
 contains
+
+  subroutine obs_fail(msg)
+    use, intrinsic :: iso_fortran_env, only: error_unit
+    character(*), intent(in) :: msg
+    integer :: status_code
+    write(error_unit,'(a)') 'DIDA regular observations: '//trim(msg)
+    flush(error_unit)
+    call MPI_Abort(MPI_COMM_WORLD, 81, status_code)
+    error stop 81
+  end subroutine
+
+  subroutine open_obs_file(path, expected, unit)
+    character(*), intent(in) :: path
+    integer(8), intent(in) :: expected
+    integer, intent(out) :: unit
+    integer(8) :: actual
+    integer :: ios
+    character(100) :: sizes
+    open(newunit=unit, file=path, access='stream', form='unformatted', &
+         status='old', action='read', iostat=ios)
+    if (ios /= 0) call obs_fail('cannot open '//trim(path))
+    inquire(unit=unit, size=actual, iostat=ios)
+    if (ios /= 0) call obs_fail('cannot determine size of '//trim(path))
+    if (actual /= expected) then
+      write(sizes,'(a,i0,a,i0)') ' expected bytes=', expected, ' actual=', actual
+      call obs_fail(trim(path)//trim(sizes))
+    end if
+  end subroutine
+
+  subroutine check_obs_layout()
+    ! Older datasets have no layout file. Always check exact byte counts as well.
+    character(512) :: path, names
+    integer :: fd, ios, nx, ny, nc, levels(10)
+    logical :: present_file
+    path = trim(obs_root_path)//'obs_layout.txt'
+    inquire(file=path,exist=present_file)
+    if (.not.present_file) return
+    open(newunit=fd,file=path,status='old',action='read',iostat=ios)
+    if (ios /= 0) call obs_fail('cannot open '//trim(path))
+    read(fd,*,iostat=ios) nx, ny, nc
+    if (ios == 0) read(fd,'(a)',iostat=ios) names
+    if (ios == 0) read(fd,*,iostat=ios) levels(1:num_ov)
+    close(fd)
+    if (ios /= 0) call obs_fail('invalid '//trim(path))
+    if (nx /= num_lon .or. ny /= num_lat .or. nc /= ov_max .or. &
+        trim(names) /= trim(dnn_var_name) .or. any(levels(1:num_ov) /= dnn_var_lev(1:num_ov))) &
+        call obs_fail('grid or channel order mismatch in '//trim(path))
+  end subroutine
 
   ! 观测排序:观测纬度从小到大排，纬度相同则经度从小到大排
   recursive subroutine QsortC(L,R,A)
@@ -818,8 +867,8 @@ contains
   end subroutine read_obs
 
   subroutine read_obs_regular(ntimes, lats, late, lons, lone, obscomm, obsinfo)
+    use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
     implicit none
-    ! type(c_ptr), intent(in)       :: rc                      ! redis connection
     integer, intent(in)           :: ntimes                  ! time of data assimilation cycle
     integer, intent(in)           :: lats, late              ! latitude of first model grid and last grid in the block
     integer, intent(in)           :: lons, lone              ! longitude of first model grid and last grid in the block
@@ -842,7 +891,8 @@ contains
     integer                       :: obs_lat_num, obs_lon_num
     integer                       :: obs_z_start, obs_z_step, z_indx
     real(4)                       :: avg_lon, avg_lat
-    character(200)                :: obs_data_path, obs_err_path
+    character(512)                :: obs_data_path, obs_err_path
+    integer                       :: obs_unit, ios
     integer                       :: myrk, mysz, ierr, obs_size
     integer                       :: xid, yid, zid
     real(4), allocatable, dimension(:) :: temp_err
@@ -949,10 +999,13 @@ contains
     call GPTLstart("read_obs_regular_obserr_io_bcast")
     if (myrk == 0) then
       ! TODO: 单精度观测场
-      obs_size = 4 * ov_max
-      open(10, file=obs_err_path, access='direct', form='unformatted', status='old', recl=obs_size)
-      read(10,rec=1) temp_err
-      close(10)
+      call check_obs_layout()
+      call open_obs_file(obs_err_path, 4_8 * ov_max, obs_unit)
+      read(obs_unit,iostat=ios) temp_err
+      close(obs_unit)
+      if (ios /= 0) call obs_fail('short read '//trim(obs_err_path))
+      if (.not.ieee_is_finite(obs_err) .or. obs_err <= 0) call obs_fail('invalid obs_err')
+      if (.not.all(ieee_is_finite(temp_err))) call obs_fail('nonfinite '//trim(obs_err_path))
     end if
     call MPI_Bcast(temp_err, ov_max, MPI_REAL4, 0, obscomm, ierr)
     call GPTLstop("read_obs_regular_obserr_io_bcast")
@@ -970,9 +1023,15 @@ contains
           indx = i
         end if
       end do
+      if (indx == 0) call obs_fail('unknown variable '//trim(obsinfo%obs_varname(n)))
+      if (mpas_num_lev_start < 1 .or. obs_vtc_interval < 1 .or. &
+          mpas_num_lev_start + (obsinfo%obs_nz-1)*obs_vtc_interval > dnn_var_lev(indx)) &
+          call obs_fail('level outside '//trim(obsinfo%obs_varname(n)))
       do k = 1, obsinfo%obs_nz
         zid = ov_start(indx) +  mpas_num_lev_start + (k-1) * obs_vtc_interval - 1
         obs_r_tmp(n,k) = temp_err(zid) * obs_err
+        if (.not.ieee_is_finite(obs_r_tmp(n,k)) .or. obs_r_tmp(n,k) < sqrt(tiny(1.0)) .or. &
+            obs_r_tmp(n,k) > sqrt(huge(1.0))) call obs_fail('invalid sigma for '//trim(obsinfo%obs_varname(n)))
       end do
     end do
     call GPTLstop("read_obs_regular_obserr_build")
@@ -1040,10 +1099,11 @@ contains
     call GPTLstart("read_obs_regular_obsdata_io_bcast")
     if (myrk == 0) then
       ! TODO: 单精度观测场
-      obs_size = 4 * ov_max * num_lat * num_lon
-      open(10, file=obs_data_path, access='direct', form='unformatted', status='old', recl=obs_size)
-      read(10,rec=1) src_data
-      close(10)
+      call open_obs_file(obs_data_path, 4_8 * ov_max * num_lat * num_lon, obs_unit)
+      read(obs_unit,iostat=ios) src_data
+      close(obs_unit)
+      if (ios /= 0) call obs_fail('short read '//trim(obs_data_path))
+      if (.not.all(ieee_is_finite(src_data))) call obs_fail('nonfinite '//trim(obs_data_path))
     end if
     obs_size = ov_max * num_lat * num_lon
     call MPI_Bcast(src_data, obs_size, MPI_REAL4, 0, obscomm, ierr)
