@@ -30,7 +30,7 @@ def find_owner(root):
             if proc.stat().st_uid != os.getuid():
                 continue
             args = (proc / "cmdline").read_bytes().split(b"\0")
-            if b"fusionengine.dataexchange.shared_memory.server" not in args or b"--cleanup" in args:
+            if args[1:3] != [b"-m", b"fusionengine.dataexchange.shared_memory.server"] or b"--cleanup" in args:
                 continue
             arm = owner_group(proc, root)
             if arm:
@@ -43,7 +43,7 @@ def find_owner(root):
 def run(root):
     host = socket.gethostname().split(".")[0]
     assert host in (root / "nodes").read_text().split()
-    os.sched_setaffinity(0, {35})
+    os.sched_setaffinity(0, {34})
     ticks = os.sysconf("SC_CLK_TCK")
     print("monitor", host, flush=True)
     while not (root / "bridge/rc").exists():
@@ -57,7 +57,7 @@ def run(root):
             time.sleep(3)
             continue
         print(host, arm, proc.name, placement(proc), flush=True)
-        path = root / f"owner-{arm}-{host}.jsonl"
+        path = root / f"workers-{arm}-{host}.jsonl"
         try:
             with path.open("a") as out:
                 start = None
@@ -71,6 +71,9 @@ def run(root):
                                   cpu=(int(st[11])+int(st[12])) / ticks)
                     if i % 5 == 0:
                         sample["masks"] = placement(proc)
+                    if i % 20 == 0:
+                        sample["extension"] = sorted({r.split()[-1] for r in (proc / "maps").read_text().splitlines()
+                                                      if "/shared_memory/_buffers." in r})
                     print(json.dumps(sample), file=out, flush=i % 20 == 0)
                     i += 1
                     time.sleep(.05)
