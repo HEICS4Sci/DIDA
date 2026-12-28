@@ -11,6 +11,11 @@ if [[ $2 != mpi ]]; then
   export FUSIONENGINE_NODE_LOG_ROOT="$PWD/fe-nodelogs"
   session="$PWD/fe-session-$CCS_JOB_ID"
   echo "replica $(hostname -s) $(grep Cpus_allowed_list /proc/self/status)"
+  if [[ $2 == bridge-* ]]; then
+    here=$(cd "$(dirname "$0")" && pwd -P)
+    timeout 1200 "$FE_PYTHON" -B "$here/ls2_owner.py" "$PWD/.." "$2" \
+      </dev/null >"owner-$(hostname -s).log" 2>&1 &
+  fi
   cd "$FE_HOME"
   exec "$FE_PYTHON" -m fusionengine.launch --platform dsub --session-dir "$session" \
     --startup-timeout "$FE_SESSION_TIMEOUT" -- $FE_APP_ARGS

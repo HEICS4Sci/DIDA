@@ -9,13 +9,13 @@ import time
 from ls2_probe import placement
 
 
-def owner_group(proc, root):
+def owner_group(proc, root, arms):
     # A service is only in scope if its launch ancestry identifies this run.
     for _ in range(10):
         if proc.stat().st_uid != os.getuid():
             break
         command = (proc / "cmdline").read_bytes()
-        for arm in ("stock", "bridge"):
+        for arm in arms:
             if os.fsencode(root / arm) + b"/" in command:
                 return arm
         parent = (proc / "stat").read_text().rsplit(")", 1)[1].split()[1]
@@ -24,7 +24,7 @@ def owner_group(proc, root):
         proc = proc.parent / parent
 
 
-def find_owner(root):
+def find_owner(root, arms):
     for proc in Path("/proc").glob("[0-9]*"):
         try:
             if proc.stat().st_uid != os.getuid():
@@ -32,7 +32,7 @@ def find_owner(root):
             args = (proc / "cmdline").read_bytes().split(b"\0")
             if args[1:3] != [b"-m", b"fusionengine.dataexchange.shared_memory.server"] or b"--cleanup" in args:
                 continue
-            arm = owner_group(proc, root)
+            arm = owner_group(proc, root, arms)
             if arm:
                 return arm, proc
         except OSError:
@@ -40,19 +40,20 @@ def find_owner(root):
     return None, None
 
 
-def run(root):
+def run(root, single=None):
     host = socket.gethostname().split(".")[0]
     assert host in (root / "nodes").read_text().split()
     os.sched_setaffinity(0, {34})
     ticks = os.sysconf("SC_CLK_TCK")
     print("monitor", host, flush=True)
-    while not (root / "bridge/rc").exists():
+    arms = (single,) if single else ("stock", "bridge")
+    while not (root / arms[-1] / "rc").exists():
         if any(p.read_text().strip() not in ("", "0") for p in root.glob("*/rc")):
             break
-        if (root / "stock/rc").exists() and not (root / "bridge/begin").exists():
+        if not single and (root / "stock/rc").exists() and not (root / "bridge/begin").exists():
             time.sleep(4)
             continue
-        arm, proc = find_owner(root)
+        arm, proc = find_owner(root, arms)
         if not proc:
             time.sleep(3)
             continue
@@ -79,10 +80,10 @@ def run(root):
                     time.sleep(.05)
         except (FileNotFoundError, ProcessLookupError):
             pass
-        if arm == "bridge":
+        if arm == arms[-1]:
             break
         time.sleep(1)
 
 
 if __name__ == "__main__":
-    run(Path(sys.argv[1]).resolve())
+    run(Path(sys.argv[1]).resolve(), sys.argv[2] if len(sys.argv)>2 else None)

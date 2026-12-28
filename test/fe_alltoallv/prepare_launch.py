@@ -6,7 +6,7 @@ import sys
 import tarfile
 
 
-def prepare(repo, output):
+def prepare(repo, output, *, owner_cpus=False):
     base = subprocess.check_output(
         ["git", "-c", "core.autocrlf=false", "archive", "97744ae", "examples/dida_lingsheng"],
         cwd=repo,
@@ -22,10 +22,18 @@ def prepare(repo, output):
                 if data.count(old) != 1:
                     raise ValueError("Unexpected launcher revision")
                 data = data.replace(old, b"memory_bytes=(mem_per_node_bytes - MIB) * nn_nodes,")
+                if owner_cpus:
+                    # The historical CoupledTask example predates the native owner's CPU option.
+                    option = b'    parser.add_argument("--mem-per-node-gib",'
+                    backend = b"                pool_bytes=options.pool_mib * MIB,"
+                    if data.count(option) != 1 or data.count(backend) != 1:
+                        raise ValueError("Unexpected SHM launcher revision")
+                    data = data.replace(option, b'    parser.add_argument("--shm-cpus-per-node", type=int, default=0)\n' + option)
+                    data = data.replace(backend, backend + b"\n                per_node_cpus=options.shm_cpus_per_node,")
                 stream = io.BytesIO(data)
                 item.size = len(data)
             target.addfile(item, stream)
 
 
 if __name__ == "__main__":
-    prepare(Path(sys.argv[1]), Path(sys.argv[2]))
+    prepare(Path(sys.argv[1]), Path(sys.argv[2]), owner_cpus="--owner-cpus" in sys.argv[3:])

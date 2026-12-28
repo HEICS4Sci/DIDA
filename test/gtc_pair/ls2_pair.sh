@@ -10,7 +10,7 @@ set -u
 export DIDA_ROOT=$base/DIDA FE_HOME=$base/FusionEngine
 export FE_PYTHON=$HOME/fusionengine-gate-venv/bin/python
 export FE_SDK_ROOT=$FE_HOME/.runs/fe-sdk FE_DIDA_BUILD=$DIDA_ROOT/build
-export FE_NODES=2 FE_CPUS_PER_RANK=20 FE_DSUB_CPUS=324 FE_REPLICA_MODE=domain
+export FE_NODES=2 FE_CPUS_PER_RANK=20 FE_DSUB_CPUS=${FE_DSUB_CPUS:-324} FE_REPLICA_MODE=domain
 export FE_POOL_MIB=4096 FE_TASK_TIMEOUT=1200 FUSIONENGINE_REGISTER_TIMEOUT=240 FUSIONENGINE_RPC_TIMEOUT=120
 export DIDA_WRAPPER_SRC=$here/ls2_rank.sh
 cd "$base"
@@ -43,6 +43,7 @@ for arm in "$@"; do
   case "$arm" in
     stock) ;;
     bridge) mode=gtc3 ;;
+    bridge-[1248]) mode=gtc3 ;;
     mpi) FE_MODE=mpmd; suffix= ;;
     *) exit 2 ;;
   esac
@@ -60,6 +61,9 @@ for arm in "$@"; do
     printf 'export PYTHONPATH=%q\n' "$FE_HOME/src:$FE_HOME"
   } >>dida_job.env
   printf 'export FE_APP_ARGS="$FE_APP_ARGS --mpiexec %s/../fe_alltoallv/mpiexec.sh --mem-per-node-gib 128"\n' "$here" >>fe-worker-env.sh
+  if [[ $arm == bridge-* ]]; then
+    printf 'export FE_APP_ARGS="$FE_APP_ARGS --shm-cpus-per-node %s"\n' "${arm#bridge-}" >>fe-worker-env.sh
+  fi
   offset=0
   for host in "$primary" "$peer"; do
     echo "$host slots=16" >>gtc.hosts
