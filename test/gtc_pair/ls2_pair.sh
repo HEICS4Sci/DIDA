@@ -26,18 +26,13 @@ primary=$(head -1 nodes)
 peer=$(tail -1 nodes)
 [[ $primary =~ ^cn[0-9]+$ && $peer =~ ^cn[0-9]+$ && $CCS_JOB_ID =~ ^[0-9]+$ ]]
 awk -v required="$FE_DSUB_CPUS" '$2 < required {exit 1}' allocation
-ssh-keyscan -T 5 -t ed25519,rsa "$primary" "$peer" > "$run/primary.keys" 2>/dev/null || true
-test -s "$run/primary.keys"
-coordinator=(ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$run/primary.keys" "$primary")
-"${coordinator[@]}" 'hostname -s; grep Cpus_allowed_list /proc/self/status; nproc' >coordinator.txt
-cat coordinator.txt
-[[ $(head -1 coordinator.txt) == "$primary" && $(tail -1 coordinator.txt) -ge $((FE_DSUB_CPUS-3)) ]]
+# Use HMPI's site-configured remote startup for one process per host.
+replicas=(mpirun --bind-to none --map-by ppr:1:node -np 2 -x PATH -x LD_LIBRARY_PATH)
 # Only stage the worker environments. Reuse the existing Donau allocation.
 dsub() { [[ "${!#}" == "$PWD/fe-node-launch.sh" && -x "${!#}" ]]; }
 export -f dsub
 calibrate() {
-  timeout 70 "$FE_PYTHON" "$here/clocks.py" "$run" >"$1" ||
-    timeout 70 "$FE_PYTHON" "$here/clocks.py" "$run" >"$1"
+  timeout 90 "${replicas[@]}" "$FE_PYTHON" -B "$here/ls2_clocks.py" "$1"
 }
 if (( $# == 0 )); then set -- stock mpi bridge; fi
 for arm in "$@"; do
@@ -74,10 +69,14 @@ for arm in "$@"; do
     offset=16
   done
   calibrate before.json
-  printf -v cmd 'env CCS_JOB_ID=%q CCS_ALLOC_FILE=%q bash %q %q %q' "$CCS_JOB_ID" "$run/allocation" "$here/ls2_launch.sh" "$dir" "$arm"
+  if [[ $arm == mpi ]]; then
+    command=(bash "$here/ls2_launch.sh" "$dir" "$arm")
+  else
+    command=("${replicas[@]}" bash "$here/ls2_launch.sh" "$dir" "$arm" "$CCS_JOB_ID")
+  fi
   date +%s.%N >begin
   rc=0
-  "${coordinator[@]}" "$cmd" >log.out 2>log.err || rc=$?
+  "${command[@]}" >log.out 2>log.err || rc=$?
   date +%s.%N >end
   echo "$rc" >rc
   echo "$(date -Ins) END $arm rc=$rc"
