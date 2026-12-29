@@ -48,8 +48,13 @@ def sample():
         time.sleep(.1)
     else:
         raise RuntimeError("rank did not exec expected binary")
+    extra = {}
+    if os.environ.get("GTC_VERIFY_ACTIVE") == "1":
+        names = {b"OMP_WAIT_POLICY", b"OMP_NUM_THREADS", b"OMP_PROC_BIND", b"OMP_PLACES"}
+        extra["omp"] = {key.decode(): value.decode() for raw in (p / "environ").read_bytes().split(b"\0")
+                        for key, _, value in [raw.partition(b"=")] if key in names}
     emit(host=socket.gethostname().split(".")[0], pid=int(pid), role=role, rank=int(rank),
-         exe=str(target), cpus=sorted(os.sched_getaffinity(int(pid))))
+         exe=str(target), cpus=sorted(os.sched_getaffinity(int(pid))), **extra)
     owner = service() if rank == "0" and os.getenv("DIDA_FE_ROLE") else None
     if owner:
         emit(owner=int(owner.name), masks=placement(owner))

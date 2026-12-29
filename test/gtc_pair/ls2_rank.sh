@@ -22,6 +22,10 @@ echo "role=$role rank=$rank host=$host expected=$expected mask=$mask numa=$numa"
 [[ $host == "$expected" && $numa == "$rank" && $mask == "$((rank*38))-$((rank*38+OMP_NUM_THREADS-1))" ]] || exit 88
 exe=$DIDA_ROOT/build/noshared_libraries/numa_$numa/dida.exe
 test -x "$exe"
+if [[ ${GTC_VERIFY_ACTIVE:-0} == 1 ]]; then
+  [[ $OMP_WAIT_POLICY == active && $OMP_NUM_THREADS == 20 && $OMP_PROC_BIND == close && $OMP_PLACES == cores ]] || exit 89
+  exe=$(readlink -f "$exe")
+fi
 exec >>"ranklogs/rank_${role}_$rank.log" 2>&1
 echo "role=$role rank=$rank host=$host mask=$mask replica=$numa exe=$exe"
 "$FE_PYTHON" -B "$BENCH_ROOT/ls2_probe.py" "$$" "$role" "$rank" "$exe" \

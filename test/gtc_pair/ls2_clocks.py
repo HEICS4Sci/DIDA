@@ -10,7 +10,11 @@ from clocks import assignment
 
 comm = MPI.COMM_WORLD
 assert comm.size == 2
-layouts = comm.allgather(assignment())
+layout = assignment()
+if sys.argv[2:] == ["1"]:
+    from ls2_shared import network
+    layout["network"] = network(sys.argv[1] == "after.json")
+layouts = comm.allgather(layout)
 assert layouts[0]["host"] != layouts[1]["host"]
 samples = []
 for _ in range(128):

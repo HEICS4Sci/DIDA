@@ -7,6 +7,21 @@ base=$(cd "$(dirname "$0")/../../.." && pwd -P)
 here=$base/DIDA/test/gtc_pair
 source "$HOME/DIDA-master/kp.sourceme"
 set -u
+shared_pair=0
+if [[ ${1:-} == --shared-pair ]]; then
+  shared_pair=1
+  [[ $# == 4 ]] || { echo 'usage: ls2_pair.sh --shared-pair 1|2 DA_HOST NN_HOST' >&2; exit 2; }
+  da_host=$3
+  nn_host=$4
+  case $2 in
+    1) set -- a-dedicated a-shared ;;
+    2) set -- a-dedicated a-shared b-shared b-dedicated ;;
+    *) exit 2 ;;
+  esac
+  # Both arms use the same allocation, including four CPUs for the dedicated arm.
+  : "${FE_DSUB_CPUS:=328}"
+  (( FE_DSUB_CPUS >= 325 )) || exit 2
+fi
 export DIDA_ROOT=$base/DIDA FE_HOME=$base/FusionEngine
 export FE_PYTHON=$HOME/fusionengine-gate-venv/bin/python
 export FE_SDK_ROOT=$FE_HOME/.runs/fe-sdk FE_DIDA_BUILD=$DIDA_ROOT/build
@@ -26,13 +41,24 @@ primary=$(head -1 nodes)
 peer=$(tail -1 nodes)
 [[ $primary =~ ^cn[0-9]+$ && $peer =~ ^cn[0-9]+$ && $CCS_JOB_ID =~ ^[0-9]+$ ]]
 awk -v required="$FE_DSUB_CPUS" '$2 < required {exit 1}' allocation
+if (( shared_pair )); then
+  [[ $primary == "$da_host" && $peer == "$nn_host" ]] || {
+    echo "Expected DA=$da_host NN=$nn_host, allocation sorted to $primary $peer" >&2
+    exit 3
+  }
+  printf '%s\n' "$@" >order
+  cp "$base/compiled.sha256" .
+  sha256sum "$here"/ls2_{pair.sh,launch.sh,rank.sh,owner.py,probe.py,clocks.py,shared.py} \
+    "$FE_HOME/examples/dida_lingsheng/"{app.py,dida_env.sh} \
+    "$DIDA_ROOT/test/namelists/L1/L1-100km-cfengwu-C2-smoke-4c-fe.input" >inputs.sha256
+fi
 # Use HMPI's site-configured remote startup for one process per host.
 replicas=(mpirun --bind-to none --map-by ppr:1:node -np 2 -x PATH -x LD_LIBRARY_PATH)
 # Only stage the worker environments. Reuse the existing Donau allocation.
 dsub() { [[ "${!#}" == "$PWD/fe-node-launch.sh" && -x "${!#}" ]]; }
 export -f dsub
 calibrate() {
-  timeout 90 "${replicas[@]}" "$FE_PYTHON" -B "$here/ls2_clocks.py" "$1"
+  timeout 90 "${replicas[@]}" "$FE_PYTHON" -B "$here/ls2_clocks.py" "$1" "$shared_pair"
 }
 if (( $# == 0 )); then set -- stock mpi bridge; fi
 for arm in "$@"; do
@@ -44,6 +70,7 @@ for arm in "$@"; do
     stock) ;;
     bridge) mode=gtc3 ;;
     bridge-[1248]) mode=gtc3 ;;
+    [ab]-dedicated|[ab]-shared) (( shared_pair )); mode=gtc3 ;;
     mpi) FE_MODE=mpmd; suffix= ;;
     *) exit 2 ;;
   esac
@@ -63,6 +90,13 @@ for arm in "$@"; do
   printf 'export FE_APP_ARGS="$FE_APP_ARGS --mpiexec %s/../fe_alltoallv/mpiexec.sh --mem-per-node-gib 128"\n' "$here" >>fe-worker-env.sh
   if [[ $arm == bridge-* ]]; then
     printf 'export FE_APP_ARGS="$FE_APP_ARGS --shm-cpus-per-node %s"\n' "${arm#bridge-}" >>fe-worker-env.sh
+  elif (( shared_pair )); then
+    echo 'export GTC_VERIFY_ACTIVE=1' >>dida_job.env
+    if [[ $arm == *-dedicated ]]; then
+      echo 'export FE_APP_ARGS="$FE_APP_ARGS --shm-cpus-per-node 4"' >>fe-worker-env.sh
+    else
+      echo 'export FE_APP_ARGS="$FE_APP_ARGS --shm-shared-cpu-ids 586,587,588,589"' >>fe-worker-env.sh
+    fi
   fi
   offset=0
   for host in "$primary" "$peer"; do
@@ -88,5 +122,20 @@ for arm in "$@"; do
   calibrate after.json
   find letkf_output_nc_to_bin -type f -name 'rank_*.bin' | sort | xargs -r sha256sum >fields.sha256
   wc -l fields.sha256
+  if (( shared_pair )); then
+    "$FE_PYTHON" -B "$here/ls2_shared.py"
+    if [[ $arm != a-dedicated ]]; then cmp fields.sha256 ../a-dedicated/fields.sha256; fi
+  fi
 done
+if (( shared_pair )); then
+  cd "$run"
+  # Include only the measurements, with no deployment environment or session credentials.
+  archive=(nodes order compiled.sha256 inputs.sha256 workers-*.jsonl)
+  for arm in "$@"; do
+    archive+=("$arm"/{begin,end,rc,before.json,after.json,measured.json,verification.json,grants.log,fields.sha256})
+    archive+=("$arm"/{dida.summary,dida-nn.summary,evidence,ranklogs})
+  done
+  tar czf "$base/share-$CCS_JOB_ID.tar.gz" "${archive[@]}"
+  sha256sum "$base/share-$CCS_JOB_ID.tar.gz"
+fi
 echo PAIR_DONE

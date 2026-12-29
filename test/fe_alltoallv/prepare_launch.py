@@ -29,7 +29,16 @@ def prepare(repo, output, *, owner_cpus=False):
                     if data.count(option) != 1 or data.count(backend) != 1:
                         raise ValueError("Unexpected SHM launcher revision")
                     data = data.replace(option, b'    parser.add_argument("--shm-cpus-per-node", type=int, default=0)\n' + option)
+                    data = data.replace(
+                        option,
+                        b'    parser.add_argument("--shm-shared-cpu-ids", '
+                        b'type=lambda text: tuple(int(cpu) for cpu in text.split(",")), default=())\n'
+                        + option,
+                    )
                     data = data.replace(backend, backend + b"\n                per_node_cpus=options.shm_cpus_per_node,")
+                    data = data.replace(
+                        backend, backend + b"\n                shared_cpu_ids=options.shm_shared_cpu_ids,"
+                    )
                 stream = io.BytesIO(data)
                 item.size = len(data)
             target.addfile(item, stream)
