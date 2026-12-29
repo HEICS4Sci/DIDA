@@ -8,14 +8,21 @@ here=$base/DIDA/test/gtc_pair
 source "$HOME/DIDA-master/kp.sourceme"
 set -u
 shared_pair=0
+previous=
 if [[ ${1:-} == --shared-pair ]]; then
   shared_pair=1
-  [[ $# == 4 ]] || { echo 'usage: ls2_pair.sh --shared-pair 1|2 DA_HOST NN_HOST' >&2; exit 2; }
+  [[ $# == 4 ]] || { echo 'usage: ls2_pair.sh --shared-pair 1|2|reverse|finish-JOB DA_HOST NN_HOST' >&2; exit 2; }
   da_host=$3
   nn_host=$4
   case $2 in
     1) set -- a-dedicated a-shared ;;
     2) set -- a-dedicated a-shared b-shared b-dedicated ;;
+    reverse) set -- b-shared b-dedicated ;;
+    finish-*)
+      [[ $2 =~ ^finish-([0-9]+)$ ]] || exit 2
+      previous=$base/run-${BASH_REMATCH[1]}
+      set -- b-dedicated
+      ;;
     *) exit 2 ;;
   esac
   # Both arms use the same allocation, including four CPUs for the dedicated arm.
@@ -51,6 +58,16 @@ if (( shared_pair )); then
   sha256sum "$here"/ls2_{pair.sh,launch.sh,rank.sh,owner.py,probe.py,clocks.py,shared.py} \
     "$FE_HOME/examples/dida_lingsheng/"{app.py,dida_env.sh} \
     "$DIDA_ROOT/test/namelists/L1/L1-100km-cfengwu-C2-smoke-4c-fe.input" >inputs.sha256
+  if [[ -n $previous ]]; then
+    # A timed-out allocation may have finished the first arm of the reverse pair.
+    # Preserve both job IDs. Only this driver may differ between allocations.
+    cmp nodes "$previous/nodes"
+    cmp compiled.sha256 "$previous/compiled.sha256"
+    cmp <(tail -n +2 inputs.sha256) <(tail -n +2 "$previous/inputs.sha256")
+    test -s "$previous/b-shared/verification.json"
+    [[ $(<"$previous/b-shared/rc") == 0 && ! -s $previous/b-dedicated/verification.json ]]
+    printf '%s\n' "${previous##*/}" >predecessor
+  fi
 fi
 # Use HMPI's site-configured remote startup for one process per host.
 replicas=(mpirun --bind-to none --map-by ppr:1:node -np 2 -x PATH -x LD_LIBRARY_PATH)
@@ -130,13 +147,18 @@ for arm in "$@"; do
   wc -l fields.sha256
   if (( shared_pair )); then
     "$FE_PYTHON" -B "$here/ls2_shared.py"
-    if [[ $arm != a-dedicated ]]; then cmp fields.sha256 ../a-dedicated/fields.sha256; fi
+    if [[ -n $previous ]]; then
+      cmp fields.sha256 "$previous/b-shared/fields.sha256"
+    elif [[ $arm != "${1}" ]]; then
+      cmp fields.sha256 "../$1/fields.sha256"
+    fi
   fi
 done
 if (( shared_pair )); then
   cd "$run"
   # Include only the measurements, with no deployment environment or session credentials.
   archive=(nodes order compiled.sha256 inputs.sha256 workers-*.jsonl)
+  if [[ -n $previous ]]; then archive+=(predecessor); fi
   for arm in "$@"; do
     archive+=("$arm"/{begin,end,rc,before.json,after.json,measured.json,verification.json,grants.log,fields.sha256})
     archive+=("$arm"/{dida.summary,dida-nn.summary,evidence,ranklogs})
