@@ -58,7 +58,13 @@ replicas=(mpirun --bind-to none --map-by ppr:1:node -np 2 -x PATH -x LD_LIBRARY_
 dsub() { [[ "${!#}" == "$PWD/fe-node-launch.sh" && -x "${!#}" ]]; }
 export -f dsub
 calibrate() {
-  timeout 90 "${replicas[@]}" "$FE_PYTHON" -B "$here/ls2_clocks.py" "$1" "$shared_pair"
+  local -a transport=()
+  if (( shared_pair )); then
+    # The default inter-node MPI path may stall after MPI_Init. Scope TCP
+    # selection to the clock probe, keeping both application worlds unchanged.
+    transport=(--mca pml ob1 --mca btl self,vader,tcp --mca btl_tcp_if_include enp26s0f0)
+  fi
+  timeout -k 5 90 "${replicas[@]}" "${transport[@]}" "$FE_PYTHON" -B "$here/ls2_clocks.py" "$1" "$shared_pair"
 }
 if (( $# == 0 )); then set -- stock mpi bridge; fi
 for arm in "$@"; do
