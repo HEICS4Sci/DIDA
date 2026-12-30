@@ -26,6 +26,7 @@ DIDA_CMAKE_EXTRA="$opts" bash -e compile.sh kp >>"$log" 2>&1 || { tail -60 "$log
 test -x build/dida.exe
 # compile.sh only creates the per-NUMA copies for a fresh build.
 if (( incremental )); then
+    if [[ ! -x build/patchelf ]]; then ln -s "$root/test/scripts/patchelf" build/patchelf; fi
     (cd build && bash ../test/scripts/numa_duplication.sh ./dida.exe) >>"$log" 2>&1
 fi
 for i in {0..15}; do

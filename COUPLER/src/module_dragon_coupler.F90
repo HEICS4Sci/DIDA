@@ -136,8 +136,8 @@ contains
       allocate(own(4,nranks), peers(4,npeers))
       call MPI_Gather(bounds, 4, MPI_INTEGER, own, 4, MPI_INTEGER, 0, comm, ierr)
       if (rank == 0) then
-         call record(comm, merge(da_key,nn_key,role=="da"), 0, .true., c_loc(own), c_sizeof(own))
-         call record(comm, merge(nn_key,da_key,role=="da"), 0, .false., c_loc(peers), c_sizeof(peers))
+         call record(comm, merge(da_key,nn_key,role=="da"), 0, .true., c_loc(own), size(own,kind=c_size_t)*c_sizeof(own(1,1)))
+         call record(comm, merge(nn_key,da_key,role=="da"), 0, .false., c_loc(peers), size(peers,kind=c_size_t)*c_sizeof(peers(1,1)))
       end if
       call MPI_Bcast(peers, 4*npeers, MPI_INTEGER, 0, comm, ierr)
       ! Check all bounds before using peer-supplied indices in the packers.
@@ -191,7 +191,7 @@ contains
          hi = peers(2,p)
          allocate(buf((hi-lo+1)*dnn*(yed-yst+1)*(xed-xst+1)))
          if (sending) call pack_pair_tile(tile, svr_ensemble, dnn, yst, yed, xst, xed, lo, hi, buf)
-         call record(comm, key, p-1, sending, c_loc(buf), c_sizeof(buf))
+         call record(comm, key, p-1, sending, c_loc(buf), size(buf,kind=c_size_t)*c_sizeof(buf(1)))
          if (.not. sending) call unpack_pair_tile(buf, tile, svr_ensemble, dnn, yed-yst+1, xed-xst+1, lo, hi)
          deallocate(buf)
       end do
@@ -214,7 +214,7 @@ contains
          x2 = peers(4,p)
          allocate(buf(lmem*dnn*(y2-y1+1)*(x2-x1+1)))
          if (sending) call pack_pair_shard(shard, dnn, lmem, x1, x2, y1, y2, buf)
-         call record(comm, key, p-1, sending, c_loc(buf), c_sizeof(buf))
+         call record(comm, key, p-1, sending, c_loc(buf), size(buf,kind=c_size_t)*c_sizeof(buf(1)))
          if (.not. sending) call unpack_pair_shard(buf, shard, dnn, lmem, x1, x2, y1, y2)
          deallocate(buf)
       end do
