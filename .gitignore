@@ -13,6 +13,7 @@ test/*
 !test/namelists
 !test/scripts
 !test/submit
+!test/dragonhpc
 !test/*.py
 !test/*.input
 !test/*.sh
