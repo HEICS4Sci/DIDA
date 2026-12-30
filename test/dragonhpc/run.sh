@@ -50,4 +50,5 @@ if [[ $mode == *-ping ]]; then
     for role in da nn; do grep -q 'DRAGON_PING_OK' "$role.mpi.log"; done
 elif [[ $mode != probe ]]; then
     python -B "$here/verify.py" "$reference" "$out" --cycles 4
+    python -B "$here/audit.py" "$out" "$mode"
 fi
