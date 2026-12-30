@@ -1313,13 +1313,19 @@ contains
       integer, intent(in) :: comm
       integer :: rank, ierr
       call MPI_Comm_rank(comm, rank, ierr)
-      if (rank /= 0) return
 #ifdef WITH_FE_SDK
       if (fe_client_open) then
+         ! Slot-mode calls return on local completion. Both tasks drain once,
+         ! on every participating rank, before the follower can be stopped.
+         if (fe_exchange() == FE_EXCH_ALLTOALLV) then
+            call fe_client%alltoallv_drain(ierr, timeout=real(fe_wait_seconds(),8))
+            if (ierr /= FS_DATA_OK) call fe_abort(comm, "native drain: "//fe_client%error_message())
+         end if
          call fe_client%close()
          fe_client_open = .false.
       end if
 #endif
+      if (rank /= 0) return
       call log_print_root("[fe] finish role="//trim(fe_role())//" puts="//trim(fe_i2s(fe_nput))// &
          " gets="//trim(fe_i2s(fe_nget))//" t_pack="//trim(fe_r2s(fe_t_pack))// &
          " t_put="//trim(fe_r2s(fe_t_put))//" t_get="//trim(fe_r2s(fe_t_get))// &

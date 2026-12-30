@@ -86,6 +86,19 @@ void probe(int rank, int seq) {
 // Each (event,member,z,y,x) maps to a distinct, exactly representable f32.
 // DA has contiguous w,z,y,x and NN has x,y,z,w. SDK input uses the same
 // peer blocks as fe_pack_pair_tile / fe_pack_pair_shard, outside the call.
+// The SDK exchanges contiguous peer blocks. Time the application-side
+// WZYX/XYZW conversion separately from FE's plan and three data stages.
+void layout(std::vector<float>& field, std::vector<float>& wire, bool da, bool tx) {
+    for (int peer=0;peer<16;peer++) {
+        for (int x=0;x<64;x++) for (int y=0;y<32;y++) for (int z=0;z<69;z++) {
+            int i=(x*32+y)*69+z;
+            int pos=da?16*i+peer:peer%4*64+x+256*(peer/4*32+y+128*z);
+            if (tx) wire[peer*block+i]=field[pos];
+            else field[pos]=wire[peer*block+i];
+        }
+    }
+}
+
 void pattern(std::vector<float>& buf, int rank, bool da, bool sdk, int seq, bool fill) {
     for (int peer=0;peer<16;peer++) {
         const int tile=da?rank:peer, member=da?peer:rank;
@@ -125,6 +138,8 @@ int main(int argc,char **argv) {
     int64_t counts[16];
     std::fill(counts,counts+16,block);
     std::vector<float> buf(count);
+    const bool convert=sdk && std::getenv("GTC_SLOT_BENCH");
+    std::vector<float> wire(convert?count:0);
     gtc_fe *fe=nullptr;
     gtc_grid *grid=nullptr;
     gtc_trans *n2d=nullptr,*d2n=nullptr;
@@ -150,17 +165,25 @@ int main(int argc,char **argv) {
     if (diagnose) device_probe(rank,mpi,"before");
     for (int i=0;i<2*cycles;i++) {
         const bool down=i%2, tx=da==down;
-        if (tx) pattern(buf,rank,da,sdk,i,true);
+        if (tx) pattern(buf,rank,da,sdk && !convert,i,true);
         else std::fill(buf.begin(),buf.end(),0.f);
         MPI_Barrier(task);
         if (mpi) {
             gtc_trans_run_f32(down?d2n:n2d,buf.data(),da?"w:z:y:x":"x:y:z:w");
         } else if (sdk) {
             fs_alltoallv_info a={};
+            const double start=mono_time();
+            if (convert && tx) layout(buf,wire,da,true);
+            const double packed=mono_time();
+            // Keep caller layout skew out of the measured reuse decision.
+            if (convert) MPI_Barrier(task);
             begin=MPI_Wtime();
             const int status=fs_data_alltoallv_f32(client,tx?FS_A2AV_SEND:FS_A2AV_RECV,
-                            buf.data(),buf.size(),16,counts,nullptr,FS_A2AV_GTC3,180.,&a);
+                            convert?wire.data():buf.data(),buf.size(),16,counts,nullptr,FS_A2AV_GTC3,90.,&a);
             require(!status,fs_data_error_message(client));
+            const double returned=mono_time();
+            if (convert && !tx) layout(buf,wire,da,false);
+            if (convert) fprintf(stderr,"[layout] %.9f %.9f %.9f %.9f\n",start,packed,returned,mono_time());
             fprintf(stderr,"[fe-native] %lld %d %lld %lld %lld %lld %lld %.9f\n",
                     (long long)a.sequence,int(tx),(long long)a.generation,(long long)a.stages,
                     (long long)a.reused,(long long)a.sent_frames,(long long)a.received_frames,
@@ -172,9 +195,17 @@ int main(int argc,char **argv) {
             require(!status,gtc_fe_error(fe));
         }
         probe(rank,i+1);
-        if (!tx) pattern(buf,rank,da,sdk,i,false);
+        if (!tx) pattern(buf,rank,da,sdk && !convert,i,false);
         fprintf(stderr,"[checked] %d %d\n",i+1,tx?0:count);
     }
+#ifdef FS_DATA_HAS_ALLTOALLV_DRAIN
+    if (convert) {
+        const double t=mono_time();
+        require(!fs_data_alltoallv_drain(client,90.),fs_data_error_message(client));
+        fprintf(stderr,"[slot-final] %.9f %.9f\n",t,mono_time());
+        require(!fs_data_alltoallv_drain(client,90.),"repeat drain");
+    }
+#endif
     if (diagnose) {
         MPI_Barrier(task);
         device_probe(rank,mpi,"after");

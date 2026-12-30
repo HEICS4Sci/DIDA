@@ -80,12 +80,28 @@ def trial(comm, hosts, index, name):
         cpus = ([38*i+28 for i in range(1,16,2)] if name.endswith("-spread")
                 else list(range(598,606)))
     allowed = os.sched_getaffinity(0)
+    native = name.endswith("-sdk")
+    if native:
+        from fusionengine.dataexchange.config import SharedMemoryConfig
+        from fusionengine.executeflow.resources import _spread_numa_cpus
+        from fusionengine.executors.node_service import _interface_ipv4
+        config = SharedMemoryConfig(per_node_cpus=size, network_interface=os.environ["GTC_DEVICE"],
+                                    per_node_bytes=8*1024**3, max_value_bytes=1024**3, timeout=90.)
+        available = tuple(sorted(allowed)[:-1])
+        topo = {c: int(next(Path(f"/sys/devices/system/cpu/cpu{c}").glob("node[0-9]*")).name[4:])
+                for c in available}
+        cpus = list(_spread_numa_cpus(available, config.per_node_cpus, topo))
+        if set(cpus) & {38*i for i in range(16)}:
+            raise RuntimeError("Dedicated owner CPU overlaps rank binding")
+        print("SDK owner", config.network_interface, cpus, [topo[c] for c in cpus], flush=True)
     if not set(cpus+[38*i for i in range(16)]+[35]).issubset(allowed):
         raise RuntimeError("Task and service masks unavailable")
     routing = comm.bcast(secrets.token_hex(32) if not comm.rank else None, root=0)
     with socket.socket() as sock:
         addr = socket.gethostbyname(hosts[index])
-        if gap and os.environ.get("GTC_DEVICE"):
+        if native:
+            addr = _interface_ipv4(config.network_interface)
+        elif gap and os.environ.get("GTC_DEVICE"):
             # Resolve just the requested interface, independently on each host.
             import fcntl
             import struct
@@ -134,7 +150,8 @@ def trial(comm, hosts, index, name):
                 raise RuntimeError("SHM startup failed")
             comm.Barrier()
             with open(role+"-mpi.log","wb") as stream, subprocess.Popen(
-                    mpi_cmd,env=env,cwd="bridge",stdin=subprocess.DEVNULL,stdout=stream,stderr=subprocess.STDOUT) as proc:
+                    mpi_cmd,env=env,cwd="sdk" if name.endswith("-sdk") else "bridge",
+                    stdin=subprocess.DEVNULL,stdout=stream,stderr=subprocess.STDOUT) as proc:
                 os.sched_setaffinity(0, {35})
                 try:
                     rc = sample(proc, owner, Path(role+".jsonl"), cpus)
@@ -145,7 +162,11 @@ def trial(comm, hosts, index, name):
                 raise RuntimeError(f"Replay failed {codes}")
             # Exercise the real producer/consumer pair after data counters
             # and event timing have closed, while both owners are still up.
-            if name == "a-8-shm":
+            if name == "a-8-sdk":
+                env.update(export_environment(connection(namespace+":probe"),connection(namespace+":probe-shared")))
+                env.update(FUSIONENGINE_TASK_COLLECTIVE_MAIN_SIZE="1", FUSIONENGINE_TASK_COLLECTIVE_FOLLOWER_SIZE="1",
+                           FUSIONENGINE_TASK_WORLD_SIZE="1", FUSIONENGINE_ALLTOALLV_SHM_SLOT="1")
+            if name in ("a-8-shm", "a-8-sdk"):
                 with open(role+"-slot-probe.log", "w") as out:
                     probe = subprocess.run(
                         ["../slot_probe", role], env=dict(env, FUSIONENGINE_TASK_RANK="0"),
