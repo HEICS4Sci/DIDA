@@ -7,7 +7,7 @@ module dragon_coupler
    use mpi
    use coupler_config, only: comm_middleware, num_lat, num_lon, svr_ensemble, da_group, da_group_num, &
       ai_use_python, ai_share_process, init_enabled, init_from_nn, decouple_enabled
-   use pair_layout, only: pair_time_start, pair_time_stop, pair_time_flush
+   use pair_layout, only: pair_time_start, pair_time_stop, pair_time_flush, pair_probe
    use pair_layout, only: pack_pair_tile, unpack_pair_tile, pack_pair_shard, unpack_pair_shard
    implicit none
    private
@@ -227,10 +227,30 @@ contains
       events = events + 1
    end subroutine
 
+#ifdef WITH_DRAGONHPC
+   subroutine dragon_probe_block(comm, sending, key, buffer)
+      use iso_c_binding, only: c_float
+      integer, intent(in) :: comm
+      logical, intent(in) :: sending
+      character(*), intent(in) :: key
+      real(c_float), target, intent(inout) :: buffer(:)
+      integer(c_size_t) :: nbytes
+      integer(c_int) :: rc
+      nbytes = size(buffer,kind=c_size_t)*c_sizeof(buffer(1))
+      if (sending) then
+         rc = client_put(key//c_null_char, c_loc(buffer(1)), nbytes)
+      else
+         rc = client_get(key//c_null_char, c_loc(buffer(1)), nbytes)
+      end if
+      if (rc /= 0) call fail(comm,"probe "//key)
+   end subroutine
+#endif
+
    subroutine dragon_finish(comm)
       integer, intent(in) :: comm
       if (.not. opened) call fail(comm, "No DA/NN exchanges completed")
 #ifdef WITH_DRAGONHPC
+      call pair_probe(comm,role=="da",dragon_probe_block)
       if (client_close() /= 0) call fail(comm, "Client close failed")
 #endif
       deallocate(peers)

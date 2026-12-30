@@ -1,6 +1,6 @@
 // One client per MPI rank. The Python controller owns the dictionary or the
-// receiver queues until both MPI jobs have detached. Only descriptors pass
-// through the job-private file; all layouts and array bytes travel via Dragon.
+// receiver queues until both MPI jobs have detached. Only descriptors and
+// manager IDs use the job-private file; layouts and arrays travel via Dragon.
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
@@ -32,6 +32,9 @@ struct Client {
     bool external = false, dictionary = false;
     dragonExtAttachDescr_t runtime{};
     dragonDDictDescr_t dd{};
+    dragonDDictDescr_t tx{}, rx{};
+    bool tx_attached = false, rx_attached = false;
+    bool queue_flush = true;
     std::unique_ptr<Inbox> input;
     std::vector<std::unique_ptr<Inbox>> outputs;
     std::map<std::string, Bytes> pending;
@@ -44,6 +47,15 @@ Client client;
 void require(bool ok, const char* why)
 {
     if (!ok) throw std::runtime_error(why);
+}
+
+bool setting(const char* name, bool fallback)
+{
+    const char* value = std::getenv(name);
+    if (!value) return fallback;
+    if (std::strcmp(value, "0") == 0) return false;
+    if (std::strcmp(value, "1") == 0) return true;
+    throw std::runtime_error(std::string(name) + " must be 0 or 1");
 }
 
 void check(dragonError_t rc, const char* op)
@@ -113,7 +125,7 @@ void queue_put(int dst, const std::string& key, const void* data, size_t size)
     std::memcpy(wire.data(), key.c_str(), key.size() + 1);
     std::memcpy(wire.data() + key.size() + 1, data, size);
     client.outputs[dst]->put(Message(std::move(wire)), STREAM_CHANNEL_IS_MAIN_FOR_BUFFERED_SEND,
-                             nullptr, 0, true, &client.timeout);
+                             nullptr, 0, client.queue_flush, &client.timeout);
 }
 
 void queue_get(const std::string& key, void* data, size_t size)
@@ -137,13 +149,40 @@ void queue_get(const std::string& key, void* data, size_t size)
     client.pending.erase(item);
 }
 
+void attach_dictionary(std::istream& input)
+{
+    std::string descriptor, extra;
+    int managers[2];
+    require(bool(input >> descriptor >> managers[0] >> managers[1]) && !(input >> extra),
+            "expected DDict descriptor and DA/NN manager IDs");
+    require((managers[0] == 0 && managers[1] == 1) || (managers[0] == 1 && managers[1] == 0),
+            "invalid DDict manager placement");
+    const int local = managers[client.role], peer = managers[1 - client.role];
+    const bool local_write = setting("DIDA_DRAGON_LOCAL_WRITE", false);
+    check(dragon_ddict_attach(descriptor.c_str(), &client.dd, &client.timeout), "DDict attach");
+    client.dictionary = true;
+    uint64_t actual;
+    check(dragon_ddict_local_manager(&client.dd, &actual), "query local DDict manager");
+    require(actual == static_cast<uint64_t>(local), "DDict manager differs from role placement");
+    if (local_write) {
+        // The two roles live on different hosts. Both the PUT and consuming
+        // POP must target the sender's manager, bypassing normal key routing.
+        check(dragon_ddict_manager(&client.dd, &client.tx, local), "select local DDict writer");
+        client.tx_attached = true;
+        check(dragon_ddict_manager(&client.dd, &client.rx, peer), "select peer DDict reader");
+        client.rx_attached = true;
+    }
+    std::printf("[dragon-policy] role=%d rank=%d mode=ddict local_write=%d local_manager=%d peer_manager=%d\n",
+                client.role, client.rank, int(local_write), local, peer);
+}
+
 struct Request {
     dragonDDictRequestDescr_t id{};
     bool active = false;
     ~Request() { if (active) dragon_ddict_finalize_request(&id); }
-    void start(const char* key, const timespec_t* timeout)
+    void start(const dragonDDictDescr_t& dd, const char* key, const timespec_t* timeout)
     {
-        check(dragon_ddict_create_request_with_timeout(&client.dd, &id, timeout), "create DDict request");
+        check(dragon_ddict_create_request_with_timeout(&dd, &id, timeout), "create DDict request");
         active = true;
         check(dragon_ddict_write_bytes(&id, std::strlen(key),
               reinterpret_cast<uint8_t*>(const_cast<char*>(key))), "write DDict key");
@@ -158,7 +197,7 @@ struct Request {
 void dict_put(const char* key, const void* data, size_t size)
 {
     Request req;
-    req.start(key, &client.timeout);
+    req.start(client.tx_attached ? client.tx : client.dd, key, &client.timeout);
     check(dragon_ddict_put(&req.id), "DDict put");
     check(dragon_ddict_write_bytes(&req.id, size,
           static_cast<uint8_t*>(const_cast<void*>(data))), "write DDict value");
@@ -174,7 +213,7 @@ void dict_get(const char* key, void* data, size_t size)
         require(left > Clock::duration::zero(), "DDict pop deadline expired");
         timespec_t wait{std::chrono::duration_cast<std::chrono::seconds>(left).count() + 1, 0};
         Request req;
-        req.start(key, &wait);
+        req.start(client.rx_attached ? client.rx : client.dd, key, &wait);
         auto rc = dragon_ddict_pop(&req.id);
         if (rc == DRAGON_KEY_NOT_FOUND) {
             req.finish();
@@ -206,8 +245,14 @@ int release()
     client.input.reset();
     client.outputs.clear();
     int rc = 0;
+    // Directed handles are separate clients. Close them before the base
+    // handle, including when open failed halfway through creating them.
+    if (client.rx_attached)
+        rc |= guarded("detach", "DDict reader", [] { check(dragon_ddict_detach(&client.rx), "detach reader"); });
+    if (client.tx_attached)
+        rc |= guarded("detach", "DDict writer", [] { check(dragon_ddict_detach(&client.tx), "detach writer"); });
     if (client.dictionary)
-        rc = guarded("detach", "DDict", [] { check(dragon_ddict_detach(&client.dd), "DDict detach"); });
+        rc |= guarded("detach", "DDict", [] { check(dragon_ddict_detach(&client.dd), "DDict detach"); });
     if (client.external) {
         rc |= guarded("detach", "runtime", [] {
             dragonExtDetachErr_t remote{};
@@ -256,12 +301,12 @@ extern "C" int dida_dragon_open(int role, int rank, int nranks, int peers)
                     "cannot export assigned Dragon process id");
         }
         if (std::strcmp(mode, "ddict") == 0) {
-            std::string descriptor;
-            require(bool(descriptors >> descriptor), "missing DDict descriptor");
-            check(dragon_ddict_attach(descriptor.c_str(), &client.dd, &client.timeout), "DDict attach");
-            client.dictionary = true;
+            attach_dictionary(descriptors);
         } else if (std::strcmp(mode, "queue") == 0) {
+            client.queue_flush = setting("DIDA_DRAGON_QUEUE_FLUSH", true);
             attach_queues(descriptors);
+            std::printf("[dragon-policy] role=%d rank=%d mode=queue flush=%d\n",
+                        role, rank, int(client.queue_flush));
         } else {
             throw std::runtime_error("expected DRAGON_EXCHANGE=ddict|queue");
         }

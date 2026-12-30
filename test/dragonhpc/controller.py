@@ -35,7 +35,7 @@ def run_task(script, directory, mode, role, expected):
     with (work / f"{role}.mpi.log").open("w") as log:
         proc = subprocess.run(["bash", script, mode, role], cwd=directory, env=env,
                               stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
-                              timeout=430)
+                              timeout=720)
     (work / f"{role}.rc").write_text(f"{proc.returncode}\n")
     if proc.returncode:
         raise RuntimeError(f"{role} mpirun exited with {proc.returncode}")
@@ -50,7 +50,8 @@ def make_store(mode, hosts, policies, stack):
         if sorted(managers) != hosts:
             raise RuntimeError(f"Wrong manager placement: {managers}")
         print(f"DDict managers={managers}", flush=True)
-        return dd.serialize() + "\n"
+        # Keep manager order as reported by Dragon, independent of sorted host names.
+        return dd.serialize() + " " + " ".join(str(managers.index(h)) for h in hosts) + "\n"
     descriptors = []
     placements = []
     receivers = 1 if mode.endswith("-ping") else 16
@@ -95,7 +96,7 @@ def run():
                 worker.start()
                 processes[role] = worker
                 print(f"DRAGON_START role={role} host={node} puid={worker.puid} index={worker.node}", flush=True)
-            deadline = time.monotonic() + 455
+            deadline = time.monotonic() + 745
             while processes:
                 for role, worker in list(processes.items()):
                     rc = worker.join(timeout=0.5)

@@ -46,7 +46,7 @@
 module fe_coupler
 
    use mpi
-   use pair_layout, only: pair_time_start, pair_time_stop, pair_time_flush
+   use pair_layout, only: pair_time_start, pair_time_stop, pair_time_flush, pair_probe
    use pair_layout, only: pack_pair_tile, unpack_pair_tile, pack_pair_shard, unpack_pair_shard
    use coupler_config, only: comm_middleware, num_lat, num_lon, svr_ensemble, &
       init_enabled, init_from_nn, decouple_enabled, da_start_time, end_time, da_in_seconds
@@ -1258,10 +1258,34 @@ contains
 
    ! ---- lifecycle ----------------------------------------------------------
 
+#ifdef WITH_FE_SDK
+   subroutine fe_probe_block(comm, sending, key, buffer)
+      use iso_c_binding, only: c_float
+      integer, intent(in) :: comm
+      logical, intent(in) :: sending
+      character(*), intent(in) :: key
+      real(c_float), target, intent(inout) :: buffer(:)
+      integer :: status
+      integer(8) :: dims(4)
+      dims = [1_8,69_8,32_8,64_8]
+      if (size(buffer)==1) dims = 1
+      if (sending) then
+         call fe_client%put_tensor(key, buffer, dims, status)
+      else
+         call fe_client%get_tensor(key, buffer, dims, status, wait=.true., consume=.true., &
+            timeout=real(fe_wait_seconds(),8))
+      end if
+      if (status /= FS_DATA_OK) call fe_abort(comm, "probe "//key//" "//fe_client%error_message())
+   end subroutine
+#endif
+
    subroutine fe_finish(comm)
       integer, intent(in) :: comm
       integer :: rank, ierr
       call MPI_Comm_rank(comm, rank, ierr)
+#ifdef WITH_FE_SDK
+      if (fe_exchange()==FE_EXCH_A2A) call pair_probe(comm,fe_role()=="da",fe_probe_block)
+#endif
       if (rank /= 0) return
 #ifdef WITH_FE_SDK
       if (fe_client_open) then

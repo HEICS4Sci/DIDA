@@ -8,7 +8,7 @@ module pair_layout
    implicit none
    private
    public :: pack_pair_tile, unpack_pair_tile, pack_pair_shard, unpack_pair_shard
-   public :: pair_time_start, pair_time_stop, pair_time_flush
+   public :: pair_time_start, pair_time_stop, pair_time_flush, pair_probe
 
    ! One sequential stream per rank. Save the timestamps in memory so rank
    ! log I/O stays outside the 16 peer calls. The clock is local to a host.
@@ -21,6 +21,126 @@ module pair_layout
    integer(int64), save :: rate = -1_int64, begin_tick
 
 contains
+
+   ! The probe runs after the last application exchange, never in a timed
+   ! DIDA coupling window. Each side has a separate 16-rank communicator.
+   subroutine pair_probe(comm, is_da, exchange_block)
+      use mpi
+      use iso_c_binding, only: c_float
+      integer, intent(in) :: comm
+      logical, intent(in) :: is_da
+      interface
+         subroutine exchange_block(comm, sending, key, buffer)
+            use iso_c_binding, only: c_float
+            integer, intent(in) :: comm
+            logical, intent(in) :: sending
+            character(*), intent(in) :: key
+            real(c_float), target, intent(inout) :: buffer(:)
+         end subroutine
+      end interface
+      integer, parameter :: levels(5) = [1, 2, 4, 8, 16], count = 64*32*69
+      integer :: me, world, ierr, stage, trial, k, i, j, v, code, step, status
+      integer(int64) :: hz, tx0, tx1, rx0, rx1
+      real(c_float), allocatable :: tx(:,:), rx(:,:)
+      real(c_float) :: token(1)
+      character(8) :: order
+      character(96) :: putkey(16), getkey(16), key
+      character(5) :: outgoing, incoming
+      call get_environment_variable("DIDA_P2P_SWEEP", order, status=status)
+      if (status == 1 .or. order == "off") return
+      call MPI_Comm_size(comm, world, ierr)
+      call MPI_Comm_rank(comm, me, ierr)
+      call system_clock(count_rate=hz)
+      if (status /= 0 .or. (order /= "up" .and. order /= "down") .or. world /= 16 .or. hz <= 0) then
+         call MPI_Abort(comm, 87, ierr)
+      end if
+      outgoing = merge("da2nn","nn2da",is_da)
+      incoming = merge("nn2da","da2nn",is_da)
+      allocate(tx(count,16),rx(count,16))
+      do stage = 1, size(levels)
+         k = levels(merge(stage,6-stage,order=="up"))
+         do trial = 0, 2
+            step = 3*(stage-1)+trial
+            if (me < k) then
+               do j = 1, k
+                  write(putkey(j),'(3a,i0,a,i0,a,i0,a,i0)') "dida/", outgoing, "/bench", k, "/t", trial, &
+                     "/s", me, "/d", j-1
+                  write(getkey(j),'(3a,i0,a,i0,a,i0,a,i0)') "dida/", incoming, "/bench", k, "/t", trial, &
+                     "/s", j-1, "/d", me
+                  ! Each message has a unique base and a nonconstant exact FP32 payload.
+                  code = ((step*2+merge(0,1,is_da))*16+me)*16 + j-1
+                  do i = 1, count
+                     tx(i,j) = real(code*2048 + mod(i,2048), c_float)
+                  end do
+               end do
+               rx(:,1:k) = -1.0_c_float
+            end if
+            ! NN announces readiness only after the preceding exchange has drained.
+            call ready(step)
+            if (me < k) then
+               if (is_da) then
+                  call send_all()
+               else
+                  call receive_all()
+               end if
+            end if
+            call MPI_Barrier(comm, ierr)
+            if (me < k) then
+               if (is_da) then
+                  call receive_all()
+               else
+                  call send_all()
+               end if
+               do j = 1, k
+                  code = ((step*2+merge(1,0,is_da))*16+j-1)*16 + me
+                  do i = 1, count
+                     v = code*2048 + mod(i,2048)
+                     if (transfer(rx(i,j),0) /= transfer(real(v,c_float),0)) then
+                        write(output_unit,*) "[p2p-error] bad payload ",trim(getkey(j)),i
+                        flush(output_unit)
+                        call MPI_Abort(comm, 89, ierr)
+                     end if
+                  end do
+               end do
+               write(output_unit,'(a,4(1x,i0),4(1x,f0.9),a)') "[p2p-probe]", k, trial, me, count*4, &
+                  real(tx0,real64)/hz,real(tx1,real64)/hz,real(rx0,real64)/hz,real(rx1,real64)/hz," ok"
+               flush(output_unit)
+            end if
+         end do
+      end do
+      call ready(15)
+      write(output_unit,'(a,1x,a,1x,i0)') "[p2p-done]",trim(order),me
+      flush(output_unit)
+      deallocate(tx,rx)
+   contains
+      subroutine ready(seq)
+         integer, intent(in) :: seq
+         call MPI_Barrier(comm, ierr)
+         if (me == 0) then
+            write(key,'(a,i0,a)') "dida/nn2da/ready",seq,"/s0/d0"
+            token(1) = real(merge(-1,seq,is_da), c_float)
+            call exchange_block(comm,.not.is_da,trim(key),token)
+            if (token(1) /= real(seq,c_float)) call MPI_Abort(comm,88,ierr)
+         end if
+         call MPI_Barrier(comm, ierr)
+      end subroutine
+      subroutine send_all()
+         integer :: p
+         call system_clock(count=tx0)
+         do p = 1,k
+            call exchange_block(comm,.true.,trim(putkey(p)),tx(:,p))
+         end do
+         call system_clock(count=tx1)
+      end subroutine
+      subroutine receive_all()
+         integer :: p
+         call system_clock(count=rx0)
+         do p = 1,k
+            call exchange_block(comm,.false.,trim(getkey(p)),rx(:,p))
+         end do
+         call system_clock(count=rx1)
+      end subroutine
+   end subroutine pair_probe
 
    subroutine pair_time_start()
       character(8) :: setting
