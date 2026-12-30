@@ -45,7 +45,10 @@ def check(work, arm, ref):
             count = text.count("[pair-time]")
             require(count == (0 if arm in "CG" else 128), f"pair count {count} in {path.name}")
             if arm == "E" and rank == 0:
-                require("[fe] exchange=a2a" in text, "unexpected FE transport")
+                # Log notices during configuration can be filtered before role setup.
+                # Check the data operations that ran, not a pre-init mode banner.
+                event = "pair-get" if role == "da" else "pair-put"
+                require(f"[fe] chk {event} s0/d0" in text, "missing FE tensor exchange")
                 if role == "nn":
                     require("[fe] park: work complete" in text, "follower did not finish")
             if role == "da" and rank == 0:
