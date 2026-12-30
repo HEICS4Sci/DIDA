@@ -7,6 +7,8 @@ gid=${OMPI_COMM_WORLD_RANK:?}
 if [[ $role == world ]]; then
     [[ $OMPI_COMM_WORLD_SIZE == 32 ]]
     if (( gid < 16 )); then role=da; else role=nn; fi
+elif [[ $2 == fe ]]; then
+    [[ $OMPI_COMM_WORLD_SIZE == 16 && $DIDA_FE_ROLE == "$role" ]]
 else
     [[ $OMPI_COMM_WORLD_SIZE == 16 && $DIDA_DRAGON_ROLE == "$role" && $DRAGON_EXCHANGE == "$2" ]]
 fi
@@ -35,4 +37,8 @@ export GTC_MSTAGE_DIDA_99=$GTC_MSTAGE_DIDA_98
 export UCX_WARN_UNUSED_ENV_VARS=n UCX_RNDV_THRESH=512K BINDPROCNIC_NOSHOW=1
 export OMPI_MCA_grpcomm_direct_priority=100 OMPI_MCA_coll_tuned_use_dynamic_rules=true
 export OMPI_MCA_coll_tuned_alltoallv_algorithm=1
+if [[ -f paired-arm ]]; then
+    export DIDA_PAIR_TIMING=1 UCX_NET_DEVICES=enp26s0f0 UCX_TLS=sm,tcp,self
+    echo "paired-exec=$root/build/noshared_libraries/numa_$numa/dida.exe omp=$OMP_NUM_THREADS wait=$OMP_WAIT_POLICY"
+fi
 exec "$root/build/noshared_libraries/numa_$numa/dida.exe" "$PWD/namelists.input"

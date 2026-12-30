@@ -22,7 +22,8 @@ if __name__ == "__main__":
     nic, = [name for name, addrs in psutil.net_if_addrs().items()
             if name != "lo" and any(a.family == socket.AF_INET and a.address == addr for a in addrs)]
     os.environ["DRAGON_FE_EXTERNAL_IP_ADDR"] = addr
-    port = 18000 + 20 * (int(os.environ["CCS_JOB_ID"]) % 500)
+    offset = int(os.environ.get("DIDA_LAUNCH_INDEX", "0"))
+    port = 18000 + 20 * ((int(os.environ["CCS_JOB_ID"]) + offset) % 500)
     print(f"Donau HMPI hosts={hosts} nic={nic} mode={mode}", flush=True)
     # The Dragon head can be on the second host. dstart must address the
     # batch container's socket even when the HMPI parent runs on the first.
