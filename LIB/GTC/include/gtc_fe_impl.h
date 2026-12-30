@@ -24,6 +24,8 @@ struct gtc_fe {
     int type_code = GTC_FE_TYPE_F32;
     int n_init = 0, n_cycles = 0, n_events = 0, events_done = 0;
     int sync_mode = GTC_FE_SYNC_STAGE;
+    int slots = 1;
+    int generation[2] = {0, 0};  /* every fixed edge occurs once per invocation of its plan */
     int verbose = 0;
     int box[8] = {0, 0, 0, 0, 0, 0, 0, 0};   /* xst xed yst yed zst zed wst wed */
     long long cross_pairs = 0;       /* non-empty NN x DA intersections per plan */
@@ -50,6 +52,12 @@ struct gtc_fe {
 #define GTC_FE_KEY(...) "gtc3/" __VA_ARGS__
 
 namespace gtc_fe_detail {
+
+/* Retain the stage/event wire values, including for old binaries. */
+inline int sync_code(const gtc_fe *fe)
+{
+    return fe->sync_mode == GTC_FE_SYNC_SLOTS ? 1 + fe->slots : fe->sync_mode;
+}
 
 const double MAGIC = 20261217.0;
 const int VERSION = 1;

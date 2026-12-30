@@ -275,7 +275,7 @@ void fill_reg(const gtc_fe *fe, double *reg)
     reg[16] = fe->type_code;
     reg[17] = fe->n_init;
     reg[18] = fe->n_cycles;
-    reg[19] = fe->sync_mode;
+    reg[19] = sync_code(fe);
     reg[20] = fe->node_index;
     reg[21] = fe->node_capacity;
     reg[22] = fe->max_value_bytes;
@@ -338,7 +338,8 @@ int collect_registrations(gtc_fe *fe, std::vector<int> *colors, std::vector<int>
         if (!problem && (int)reg[16] != fe->type_code) problem = "peers disagree on the field precision";
         if (!problem && ((int)reg[17] != fe->n_init || (int)reg[18] != fe->n_cycles))
             problem = "peers disagree on the event sequence (init_from_nn or cycle count)";
-        if (!problem && (int)reg[19] != fe->sync_mode) problem = "peers disagree on DIDA_FE_GTC3_SYNC";
+        if (!problem && (int)reg[19] != sync_code(fe))
+            problem = "peers disagree on DIDA_FE_GTC3_SYNC or DIDA_FE_GTC3_SLOTS";
         if (!problem && ((int)reg[23] != fe->da_procs || (int)reg[24] != fe->nn_procs))
             problem = "peers disagree on the task sizes";
         if (!problem)
@@ -651,6 +652,17 @@ int build_plan(gtc_fe *fe, const std::vector<int> &colors, const std::vector<int
 
     long long largest = 0;
     gtc_plan_key_bytes(fe->plan, first_use, steady, &largest);
+    if (fe->sync_mode == GTC_FE_SYNC_SLOTS) {
+        // Every populated ring key has its own FE storage. Consumers also
+        // publish one small reusable credit per non-self incoming slot.
+        long long credits = 0;
+        for (const auto &e : plan_rows)
+            if (e.dst == fe->gid && e.src != e.dst)
+                credits += FRAME_HEADER + TOKEN_LEN * sizeof(double);
+        const int depth = std::min(fe->slots, std::max(fe->n_cycles, fe->n_events - fe->n_cycles));
+        *first_use = (*first_use + credits) * depth;
+        *steady = (*steady + 2 * credits) * depth;
+    }
     const long long largest_frame = largest > 0 ? largest + FRAME_HEADER : 0;
     if (fe->max_value_bytes > 0 && (double)largest_frame > fe->max_value_bytes)
         return fail(fe, GTC_FE_E_CAPACITY,
@@ -690,12 +702,14 @@ int build_plan(gtc_fe *fe, const std::vector<int> &colors, const std::vector<int
 
     long long send_elems = 0, recv_elems = 0;
     gtc_plan_volume(fe->plan, GTC_FE_PLAN_N2D, &send_elems, &recv_elems);
-    GTC3_LOG("ready role=%s rank=%d gid=%d host=%s D=%d N=%d events=%d sync=%s "
+    GTC3_LOG("ready role=%s rank=%d gid=%d host=%s D=%d N=%d events=%d sync=%s slots=%d "
              "cross_pairs=%lld actions=%zu n2d_send_elems=%lld n2d_recv_elems=%lld "
              "key_first=%.1fMiB key_steady=%.1fMiB max_msg=%.1fMiB",
              fe->role == GTC_FE_ROLE_DA ? "da" : "nn", fe->rank, fe->gid, fe->host_name,
              fe->da_procs, fe->nn_procs, fe->n_events,
-             fe->sync_mode == GTC_FE_SYNC_STAGE ? "stage" : "event", fe->cross_pairs, rows->size(),
+             fe->sync_mode == GTC_FE_SYNC_STAGE ? "stage" :
+             fe->sync_mode == GTC_FE_SYNC_EVENT ? "event" : "slots",
+             fe->slots, fe->cross_pairs, rows->size(),
              send_elems, recv_elems, *first_use / 1048576.0, *steady / 1048576.0,
              largest_frame / 1048576.0);
     return GTC_FE_OK;
@@ -823,7 +837,7 @@ int handshake(gtc_fe *fe)
         man[10] = low32(table_digest);
         man[11] = high32(table_digest);
         man[12] = (double)fe->cross_pairs;
-        man[13] = fe->sync_mode;
+        man[13] = sync_code(fe);
         man[14] = fe->n_events;
         man[15] = fe->type_code;
         rc = put_record(fe, GTC_FE_KEY("manifest"), man, MAN_LEN);
@@ -836,7 +850,7 @@ int handshake(gtc_fe *fe)
             return fail(fe, GTC_FE_E_PROTO, "malformed manifest");
         if ((int)man[2] != 1) return read_failure(fe, "manifest");
         if ((int)man[5] != world || (int)man[6] != fe->da_procs || (int)man[7] != fe->nn_procs ||
-            (int)man[13] != fe->sync_mode || (int)man[14] != fe->n_events ||
+            (int)man[13] != sync_code(fe) || (int)man[14] != fe->n_events ||
             (int)man[15] != fe->type_code)
             return fail(fe, GTC_FE_E_PROTO, "the manifest disagrees with this rank's configuration");
         /* The shard size is the writer's choice: take it from the manifest. */
@@ -880,7 +894,7 @@ int handshake(gtc_fe *fe)
         start[0] = MAGIC;
         start[1] = VERSION;
         start[2] = 1;                                 /* status: go */
-        start[5] = fe->sync_mode;
+        start[5] = sync_code(fe);
         start[6] = fe->n_events;
         start[7] = (double)fe->cross_pairs;
         return put_record(fe, GTC_FE_KEY("start"), start, STATUS_LEN);
@@ -891,7 +905,7 @@ int handshake(gtc_fe *fe)
     if (start[0] != MAGIC || (int)start[1] != VERSION)
         return fail(fe, GTC_FE_E_PROTO, "malformed start");
     if ((int)start[2] != 1) return read_failure(fe, "start");
-    if ((int)start[5] != fe->sync_mode || (int)start[6] != fe->n_events)
+    if ((int)start[5] != sync_code(fe) || (int)start[6] != fe->n_events)
         return fail(fe, GTC_FE_E_PROTO, "start disagrees with this rank's configuration");
     return GTC_FE_OK;
 }
@@ -964,8 +978,19 @@ gtc_fe *gtc_fe_create(int role, int rank, int size, int da_procs, int nn_procs,
         double number = 0.0;
         const char *sync = getenv("DIDA_FE_GTC3_SYNC");
         if (sync && !strcmp(sync, "event")) fe->sync_mode = GTC_FE_SYNC_EVENT;
+        else if (sync && !strcmp(sync, "slots")) {
+            fe->sync_mode = GTC_FE_SYNC_SLOTS;
+            fe->slots = 2;
+            if (getenv("DIDA_FE_GTC3_SLOTS")) {
+                if (!env_int("DIDA_FE_GTC3_SLOTS", &value) ||
+                    (value != 1 && value != 2 && value != 4 && value != 8))
+                    rc = fail(fe, GTC_FE_E_ENV, "DIDA_FE_GTC3_SLOTS must be 1, 2, 4 or 8");
+                else
+                    fe->slots = (int)value;
+            }
+        }
         else if (sync && *sync && strcmp(sync, "stage"))
-            rc = fail(fe, GTC_FE_E_ENV, "DIDA_FE_GTC3_SYNC='%s' is not 'stage' or 'event'", sync);
+            rc = fail(fe, GTC_FE_E_ENV, "invalid DIDA_FE_GTC3_SYNC='%s' (stage/event/slots)", sync);
         if (!rc && env_positive("DIDA_FE_WAIT", &number)) fe->wait_seconds = number;
         if (!rc && env_int("DIDA_FE_GTC3_VERBOSE", &value)) fe->verbose = value != 0;
         if (!rc) {

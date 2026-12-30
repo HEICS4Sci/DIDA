@@ -9,10 +9,13 @@
  * actions with the Engine's synchronous put and get:
  *
  *   data/<plan>/<stage>/<src>/<dst>/<slot>   one writer, one consumer per key
+ *   free/<plan>/<stage>/<src>/<dst>/<slot>   consumed generation (slot mode)
  *   up/<gid>, go/<gid>                       binary-tree completion of a window
  *
  * All calls are blocking and collective over both tasks in the agreed event
- * order (INIT, then D2N and N2D per cycle). They never call MPI. */
+ * order (INIT, then D2N and N2D per cycle). They never call MPI.
+ * DIDA_FE_GTC3_SYNC=slots selects local completion for run. Set
+ * DIDA_FE_GTC3_SLOTS=1,2,4 or 8 (default 2). All ranks must call final. */
 
 #include <stdint.h>
 
@@ -43,7 +46,7 @@ enum { GTC_FE_TYPE_F32 = 1, GTC_FE_TYPE_F64 = 2 };
 /* Fastest..slowest array axes: (w,z,y,x) is the DA tile, (x,y,z,w) the NN shard. */
 enum { GTC_FE_LAYOUT_WZYX = 0, GTC_FE_LAYOUT_XYZW = 1 };
 /* Completion confirmations: one per stage (window), or one per event. */
-enum { GTC_FE_SYNC_STAGE = 0, GTC_FE_SYNC_EVENT = 1 };
+enum { GTC_FE_SYNC_STAGE = 0, GTC_FE_SYNC_EVENT = 1, GTC_FE_SYNC_SLOTS = 2 };
 
 /* Blocking handshake; returns NULL only when the handle cannot be allocated.
  * *status is GTC_FE_OK or a GTC_FE_E_* code; on failure the handle still carries

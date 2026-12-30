@@ -50,6 +50,8 @@ double monotonic()
 int mock_put(const char *key, const void *buffer, size_t count, size_t item)
 {
     std::lock_guard<std::mutex> lock(store.mutex);
+    if ((!strncmp(key, "gtc3/data/", 10) || !strncmp(key, "gtc3/free/", 10)) &&
+        store.values.count(key)) return FS_DATA_SHAPE_MISMATCH;
     const unsigned char *p = (const unsigned char *)buffer;
     store.values[key].assign(p, p + count * item);
     return FS_DATA_OK;
@@ -158,12 +160,18 @@ struct Case {
     int nx, ny, nz, nw;
     int elem;             /* 4 or 8 */
     int n_init, n_cycles;
-    int sync;             /* GTC_FE_SYNC_STAGE or GTC_FE_SYNC_EVENT */
+    int sync;             /* stage/event, or slots (width below) */
     Outcome outcome;
     Fault fault;
+    int slots = 0;
 };
 
 const Case CASES[] = {
+    {"slots 1 skew", 3, 5, 40, 30, 7, 10, 4, 1, 9, GTC_FE_SYNC_SLOTS, OK, NO_FAULT, 1},
+    {"slots default", 5, 3, 40, 30, 7, 10, 8, 0, 9, GTC_FE_SYNC_SLOTS, OK, NO_FAULT},
+    {"slots 4 skew", 2, 3, 33, 17, 4, 8, 4, 1, 10, GTC_FE_SYNC_SLOTS, OK, NO_FAULT, 4},
+    {"slots 8 skew", 4, 4, 32, 24, 5, 6, 8, 1, 18, GTC_FE_SYNC_SLOTS, OK, NO_FAULT, 8},
+    {"slots peer death", 4, 4, 32, 24, 5, 6, 4, 1, 4, GTC_FE_SYNC_SLOTS, TIMEOUT, DIES_AT_EVENT, 1},
     {"smoke f32 stage", 16, 16, 256, 128, 69, 16, 4, 1, 1, GTC_FE_SYNC_STAGE, OK, NO_FAULT},
     {"smoke f64 event", 16, 16, 256, 128, 69, 16, 8, 1, 1, GTC_FE_SYNC_EVENT, OK, NO_FAULT},
     {"16+16 two cycles", 16, 16, 256, 128, 69, 16, 4, 1, 2, GTC_FE_SYNC_STAGE, OK, NO_FAULT},
@@ -338,6 +346,8 @@ int rank_main(const Case &c, int gid, const std::vector<Box> &da, const std::vec
     int wrong_status = GTC_FE_OK;
 
     for (int e = 0; e < n_events; e++) {
+        if (c.sync == GTC_FE_SYNC_SLOTS && gid == e % (c.da + c.nn))
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
         int plan, kind, seq;
         long long tag;
         if (n_init && e == 0) {
@@ -451,7 +461,10 @@ bool run_case(const Case &c, bool verbose)
         store.values.clear();
     }
     set_env("DIDA_FE_WAIT", c.outcome == TIMEOUT ? "0.3" : "10");
-    set_env("DIDA_FE_GTC3_SYNC", c.sync == GTC_FE_SYNC_EVENT ? "event" : "stage");
+    const char *mode = c.sync == GTC_FE_SYNC_EVENT ? "event" :
+                       c.sync == GTC_FE_SYNC_SLOTS ? "slots" : "stage";
+    set_env("DIDA_FE_GTC3_SYNC", mode);
+    set_env("DIDA_FE_GTC3_SLOTS", c.slots ? std::to_string(c.slots).c_str() : NULL);
     set_env("DIDA_FE_GTC3_VERBOSE", verbose ? "1" : NULL);
     set_env("FUSIONENGINE_DATA_MAX_VALUE_BYTES", c.fault == VALUE_CAP_TOO_SMALL ? "64" : NULL);
     /* All ranks share one host: a node pool of 1000 bytes cannot hold anything. */
@@ -507,7 +520,7 @@ bool run_case(const Case &c, bool verbose)
         }
     }
     printf("CASE %-20s ranks %2d elem %d sync %s -> %s (failed %d, by deadline %d, %.2fs)%s\n",
-           c.name, world, c.elem, c.sync == GTC_FE_SYNC_STAGE ? "stage" : "event",
+           c.name, world, c.elem, mode,
            ok ? "as declared" : "UNEXPECTED", failed, timed_out, elapsed, why.c_str());
     if (!ok && verbose)
         for (int gid = 0; gid < world; gid++)

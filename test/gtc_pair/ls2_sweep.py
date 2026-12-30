@@ -96,7 +96,8 @@ def trial(comm, hosts, index, name):
             print("Owner interface", device, "same as hostname", addr == socket.gethostbyname(hosts[index]), flush=True)
         sock.bind((addr, 0))
         node = dict(host=addr, port=sock.getsockname()[1], node_id=f"node-{index}", node_index=index,
-                    capacity=2*1024**3, cookie=secrets.token_hex(32), routing_id=routing,
+                    capacity=(8 if os.environ.get("GTC_SLOT_BENCH") else 2)*1024**3,
+                    cookie=secrets.token_hex(32), routing_id=routing,
                     root=f"/dev/shm/fusionengine-gtc-{routing[:24]}-{index}")
         if gap:
             node["directory_keepalive"] = True

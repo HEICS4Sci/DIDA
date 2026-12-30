@@ -113,7 +113,9 @@ int main(int argc,char **argv) {
     require(world==(mpi?32:16) && (!mpi || da==(rank<16)),"incorrect rank mapping");
     rank%=16;
     const bool diagnose=std::getenv("GTC_GAP")!=nullptr;
-    const int cycles=diagnose?5:2;
+    // Four warmups, six measured pairs, four drain pairs. All measured
+    // generations both acquire and release a credit, even with four slots.
+    const int cycles=std::getenv("GTC_SLOT_BENCH")?14:(diagnose?5:2);
     MPI_Comm task;
     MPI_Comm_split(MPI_COMM_WORLD,da,rank,&task);
     probe(rank,0);
@@ -178,7 +180,10 @@ int main(int argc,char **argv) {
         device_probe(rank,mpi,"after");
     }
     if (fe) {
+        const double t=mono_time();
         require(!gtc_fe_final(fe),"bridge final");
+        if (std::getenv("GTC_SLOT_BENCH"))
+            fprintf(stderr,"[slot-final] %.9f %.9f\n",t,mono_time());
         require(!gtc_fe_destroy(fe),"bridge close");
     }
     if (client) fs_data_close(client);

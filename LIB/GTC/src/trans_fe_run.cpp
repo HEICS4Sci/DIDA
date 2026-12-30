@@ -1,7 +1,7 @@
 /* FusionEngine put/get transport for GTC's default 3stage grouping ("gtc3"):
  * the data path. gtc_fe_run moves one event through the plans built by the
  * handshake in src/trans_fe.cpp, exactly as the MPI transport does, except that
- * a peer group becomes one put or get on a single-slot key:
+ * a peer group becomes one put or get on a bounded set of keys:
  *
  *   for each stage: fill the send buffer (pack from the field or copy from a
  *   forward buffer), put every peer group, consume every peer group, confirm
@@ -9,7 +9,9 @@
  *
  * A hop to the same rank stays a memcpy. Completion is a binary tree over the
  * gids: when the root has collected every "up", the whole window has been
- * consumed, and nobody rewrites a key before "go" comes back down. */
+ * consumed, and nobody rewrites a key before "go" comes back down. In slots
+ * mode only final uses the tree. A consumer releases a slot after a successful
+ * consuming get, and the next writer on that edge checks the exact generation. */
 
 #include "gtc_fe_impl.h"
 
@@ -68,11 +70,27 @@ int strides_for(gtc_fe *fe, int layout, const int dims[4], int strides[4])
 }
 
 /* Consumes one control message and checks that it carries the expected token. */
-int control_get(gtc_fe *fe, const char *key, const double *expect)
+int control_get(gtc_fe *fe, const char *key, const double *expect, int *misses = nullptr)
 {
     double seen[TOKEN_LEN] = {0};
-    const int rc = get_record(fe, key, seen, TOKEN_LEN, 1);
-    if (rc) return rc;
+    if (misses) {
+        const uint64_t shape = TOKEN_LEN;
+        const int status = fs_data_get_f64(fe->client, key, seen, TOKEN_LEN, 1, &shape,
+                                           FS_ORDER_C, 0, 1, fe->wait_seconds);
+        fe->n_get++;
+        if (status == FS_DATA_OK)
+            fe->bytes_get += sizeof seen;
+        else if (status == FS_DATA_NOT_FOUND && !fs_data_outcome_unknown(fe->client)) {
+            ++*misses;
+            const int rc = get_record(fe, key, seen, TOKEN_LEN, 1);
+            if (rc) return rc;
+        } else
+            return fail(fe, status == FS_DATA_TIMEOUT ? GTC_FE_E_TIMEOUT : GTC_FE_E_SDK,
+                        "slot '%s' failed: %s", key, fs_data_error_message(fe->client));
+    } else {
+        const int rc = get_record(fe, key, seen, TOKEN_LEN, 1);
+        if (rc) return rc;
+    }
     for (int i = 0; i < TOKEN_LEN; i++)
         if (seen[i] != expect[i])
             return fail(fe, GTC_FE_E_PROTO,
@@ -128,6 +146,15 @@ int run_event(gtc_fe *fe, gtc_trans_mstage *sm, T *data, const int strides[4], i
     const double event_begin = now_seconds();
     double pack = 0, put = 0, get = 0, fwd = 0, unpack = 0, sync = 0;
     long long puts = 0, gets = 0;
+    const bool local = fe->sync_mode == GTC_FE_SYNC_SLOTS;
+    const int generation = fe->generation[plan];
+    const int slot = generation % fe->slots;
+    const int rounds = plan == GTC_FE_PLAN_D2N ? fe->n_cycles : fe->n_events - fe->n_cycles;
+    const bool reuse = local && generation >= fe->slots;
+    // Omit credits that would have no reader, including in a short run.
+    const bool release = local && generation < rounds - fe->slots;
+    int acquired = 0, released = 0, misses = 0;
+    double acquire_time = 0, release_time = 0;
 #ifdef DIDA_GTC_TRACE
     double move[3] = {}, io[3] = {}, waits[3] = {}, final = 0;
     double complete_begin = 0;
@@ -159,12 +186,26 @@ int run_event(gtc_fe *fe, gtc_trans_mstage *sm, T *data, const int strides[4], i
         }
         const double t1 = now_seconds();
 
-        /* Writes first: a put never depends on the consumer having made room. */
+        /* A credit can only depend on a strictly earlier event. At the earliest
+         * unfinished stage all its credits exist, so all writes can precede
+         * reads without a same-stage credit cycle. Never wait for this put's
+         * own acknowledgement. Self copies use neither a key nor a credit. */
         for (size_t p = 0; p < st.send_peers.size(); p++) {
             const gtc_mstage_peer_group &pg = st.send_peers[p];
             if (pg.peer_rank == me) continue;          /* own hop: memcpy below */
-            snprintf(key, sizeof key, GTC_FE_KEY("data/%s/%d/%d/%d/0"), PLAN_NAME[plan], s, me,
-                     pg.peer_rank);
+            if (reuse) {
+                const double a = now_seconds();
+                const double token[TOKEN_LEN] = {MAGIC, double(generation - fe->slots),
+                                                 double(plan), double(s)};
+                snprintf(key, sizeof key, GTC_FE_KEY("free/%s/%d/%d/%d/%d"),
+                         PLAN_NAME[plan], s, me, pg.peer_rank, slot);
+                const int rc = control_get(fe, key, token, &misses);
+                if (rc) return rc;
+                acquire_time += now_seconds() - a;
+                ++acquired;
+            }
+            snprintf(key, sizeof key, GTC_FE_KEY("data/%s/%d/%d/%d/%d"), PLAN_NAME[plan], s, me,
+                     pg.peer_rank, slot);
             const int rc = sdk_put(fe, key, sbuf + pg.buf_offset, pg.total_count, fe->type_code);
             if (rc) return rc;
             puts++;
@@ -186,11 +227,21 @@ int run_event(gtc_fe *fe, gtc_trans_mstage *sm, T *data, const int strides[4], i
                 memcpy(in, sbuf + mirror->buf_offset, (size_t)pg.total_count * sizeof(T));
                 continue;
             }
-            snprintf(key, sizeof key, GTC_FE_KEY("data/%s/%d/%d/%d/0"), PLAN_NAME[plan], s,
-                     pg.peer_rank, me);
+            snprintf(key, sizeof key, GTC_FE_KEY("data/%s/%d/%d/%d/%d"), PLAN_NAME[plan], s,
+                     pg.peer_rank, me, slot);
             const int rc = sdk_get(fe, key, in, pg.total_count, 1, fe->type_code);
             if (rc) return rc;                         /* nothing is unpacked from here on */
             gets++;
+            if (release) {
+                const double a = now_seconds();
+                const double token[TOKEN_LEN] = {MAGIC, double(generation), double(plan), double(s)};
+                snprintf(key, sizeof key, GTC_FE_KEY("free/%s/%d/%d/%d/%d"),
+                         PLAN_NAME[plan], s, pg.peer_rank, me, slot);
+                const int credit_rc = put_record(fe, key, token, TOKEN_LEN);
+                if (credit_rc) return credit_rc;
+                release_time += now_seconds() - a;
+                ++released;
+            }
         }
         const double t3 = now_seconds();
 
@@ -255,6 +306,9 @@ int run_event(gtc_fe *fe, gtc_trans_mstage *sm, T *data, const int strides[4], i
     fprintf(stderr, "[gtc-clock] %.9f %.9f %.9f\n", event_begin,
             complete_begin != 0 ? complete_begin : done, done);
     if (fs_gtc_trace_emit) fs_gtc_trace_emit(fe->client);
+    if (local)
+        fprintf(stderr, "[gtc-slots] %d %d %d %d %d %d %.9f %.9f\n", fe->slots, generation,
+                slot, acquired, released, misses, acquire_time, release_time);
     for (int s = 0; s < sm->num_stages; ++s) {
         fprintf(stderr, "[gtc-stage] %d %.9f %.9f %.9f 1\n", s, move[s], io[s], waits[s]);
         for (const auto &peer : sm->stages[s].send_peers)
@@ -263,6 +317,7 @@ int run_event(gtc_fe *fe, gtc_trans_mstage *sm, T *data, const int strides[4], i
     }
 #endif
     fe->t_pack += pack;
+    ++fe->generation[plan];
     fe->t_put += put;
     fe->t_get += get;
     fe->t_fwd += fwd;
@@ -364,6 +419,11 @@ int gtc_fe_final(gtc_fe *fe)
     if (fe->events_done != fe->n_events)
         return fail(fe, GTC_FE_E_STATE, "final after %d of %d agreed events", fe->events_done,
                     fe->n_events);
+    if (fe->sync_mode == GTC_FE_SYNC_SLOTS) {
+        // No participant may tear down a service while a peer is still reading.
+        const int rc = gtc_fe_detail::tree_finish(fe, fe->n_events, -1);
+        if (rc) return rc;
+    }
     char key[96];
     if (fe->role == GTC_FE_ROLE_NN) {
         const double done[FINAL_LEN] = {MAGIC, VERSION, (double)fe->gid, (double)fe->events_done};
