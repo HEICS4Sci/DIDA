@@ -34,12 +34,17 @@ replicas=(mpirun --bind-to none --map-by ppr:1:node -np 2 -x PATH -x LD_LIBRARY_
 timeout 60 "${replicas[@]}" bash -c 'cd "$1"; n=$(hostname -s); hostname -I > "$n.ips"; grep Cpus_allowed_list /proc/self/status > "$n.cpu"' bash "$run"
 for host in "${hosts[@]}"; do test -s "$host.ips"; cat "$host.cpu"; done
 set -u
+sweep=0
+if [[ ${1:-} == --sweep ]]; then
+    sweep=1
+    shift
+fi
 
 prepare_fe() {
     export DIDA_ROOT="$root" FE_HOME="$base/FusionEngine" FE_DIDA_BUILD="$root/build"
     export FE_PYTHON="$HOME/fusionengine-gate-venv/bin/python" FE_SDK_ROOT="$base/.runs/fe-sdk"
     export FE_NODES=2 FE_CPUS_PER_RANK=20 FE_DSUB_CPUS=328 FE_REPLICA_MODE=domain
-    export FE_TASK_TIMEOUT=500 FE_SHM_CPUS_PER_NODE=4 FUSIONENGINE_RPC_TIMEOUT=120
+    export FE_TASK_TIMEOUT=720 FE_SHM_CPUS_PER_NODE=4 FUSIONENGINE_RPC_TIMEOUT=120
     export FE_POOL_MIB=4096 DIDA_WRAPPER_SRC="$here/paired_fe_rank.sh"
     unset _FE_SHM_REUSE _FE_SHM_CONTINUOUS FUSIONENGINE_SHM_NATIVE_LIBRARY
     local launcher="$tools/site-mpmd.sh" input="$nml.input"
@@ -85,6 +90,9 @@ run_one() (
     mkdir ranklogs
     cp "$run/nodes" .
     echo "$arm" > paired-arm
+    if ((sweep)); then
+        if ((r%2)); then echo up > sweep-order; else echo down > sweep-order; fi
+    fi
     for rank in {0..15}; do
         for j in 0 1; do
             echo "rank $((16*j+rank))=${hosts[j]} slot=$((rank*38))-$((rank*38+19))" >> gtc.ranks
@@ -94,14 +102,14 @@ run_one() (
     case "$arm" in
         C|E) mode=fe; prepare_fe ;;
         G) mode=gtc; prepare_dragon ;;
-        D) mode=ddict; prepare_dragon ;;
-        Q) mode=queue; prepare_dragon ;;
+        D|L) mode=ddict; prepare_dragon ;;
+        Q|B) mode=queue; prepare_dragon ;;
         *) exit 2 ;;
     esac
     echo "BEGIN r$r/$arm $(date -Is)"
     date +%s.%N > begin
     code=0
-    timeout -k 20s 580 "${cmd[@]}" > "$log" 2>log.err || code=$?
+    timeout -k 20s 810 "${cmd[@]}" > "$log" 2>log.err || code=$?
     date +%s.%N > end
     echo "$code" >rc
     echo "END r$r/$arm rc=$code $(date -Is)"

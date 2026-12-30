@@ -1,5 +1,6 @@
 """Validate the five-arm experiment before advancing to another arm."""
 from pathlib import Path
+import ast
 import json
 import re
 import sys
@@ -14,6 +15,26 @@ def read(path):
     return path.read_text(errors="replace")
 
 
+def check_sweep(text, order, rank, side):
+    widths = [1, 2, 4, 8, 16]
+    if order == "down":
+        widths.reverse()
+    require(order in ("up", "down") and text.count("[p2p-done]") == 1
+            and f"[p2p-done] {order} {rank}" in text, "unfinished sweep")
+    expected = [(width, t) for width in widths if rank < width for t in range(3)]
+    records = [line.split() for line in text.splitlines() if "[p2p-probe]" in line]
+    require(len(expected) == len(records), f"probe count rank {rank}")
+    last = 0.0
+    for (k, t), row in zip(expected, records):
+        require(len(row) == 10 and row[0] == "[p2p-probe]" and row[-1] == "ok"
+                and tuple(map(int, row[1:5])) == (k, t, rank, 565248), f"bad probe {row}")
+        tx0, tx1, rx0, rx1 = map(float, row[5:9])
+        intervals = [rx0, rx1, tx0, tx1] if side else [tx0, tx1, rx0, rx1]
+        require(last <= intervals[0] < intervals[1] <= intervals[2] < intervals[3] < float("inf"),
+                f"invalid probe clock {row}")
+        last = intervals[-1]
+
+
 def check(work, arm, ref):
     nodes = read(work.parent.parent / "nodes").split()
     require(len(nodes) == 2 and len(set(nodes)) == 2, "hosts")
@@ -21,7 +42,13 @@ def check(work, arm, ref):
     require(read(work / "paired-arm").strip() == arm, "arm")
     nml = read(work / "namelists.input")
     row = r"(?m)^.*comm_middleware.*$"
-    expected = dict(C="gtc", G="gtc", E="fe", D="dragonhpc", Q="dragonhpc")[arm]
+    expected = dict(C="gtc", G="gtc", E="fe", D="dragonhpc", Q="dragonhpc", L="dragonhpc", B="dragonhpc")[arm]
+    order = read(work / "sweep-order").strip() if (work / "sweep-order").is_file() else None
+    if arm in "DL":
+        matches = re.findall(r"^DDict managers=(.+)$", read(work / "dragon.log"), re.M)
+        require(len(matches) == 1, "unable to confirm DDict placement")
+        managers = ast.literal_eval(matches[0])
+        require(sorted(managers) == sorted(nodes), "manager hosts")
     require(f"comm_middleware = '{expected}'" in nml and
             re.sub(row, "", nml) == re.sub(row, "", read(ref / "namelists.input")), "input")
     numeric = json.loads(read(work / "numeric.json"))
@@ -42,6 +69,17 @@ def check(work, arm, ref):
             exes.add(exe)
             masks.update(range(38*rank, 38*rank+20))
             placed.append(dict(role=role, rank=rank, host=host, mask=mask, numa=rank, exe=exe))
+            if order is not None:
+                check_sweep(text, order, rank, index)
+            if arm in "DLQB":
+                prefix = f"[dragon-policy] role={index} rank={rank} mode="
+                if arm in "DL":
+                    policy = (f"ddict local_write={int(arm == 'L')} local_manager={managers.index(host)} "
+                              f"peer_manager={managers.index(nodes[1-index])}")
+                else:
+                    policy = f"queue flush={int(arm == 'Q')}"
+                require(text.count("[dragon-policy]") == 1 and prefix + policy in text.splitlines(),
+                        f"wrong policy {path.name}")
             count = text.count("[pair-time]")
             require(count == (0 if arm in "CG" else 128), f"pair count {count} in {path.name}")
             if arm == "E" and rank == 0:
@@ -56,6 +94,10 @@ def check(work, arm, ref):
     require(len(exes) == 16 and len(masks) == 320, "NUMA selection")
     info = dict(arm=arm, hosts=nodes, placement=placed, outputs=numeric["matched"],
                 checksums=numeric["checksums"]["compared"])
+    if order is not None:
+        info["sweep"] = order
+    if arm in "DL":
+        info["manager_nodes"] = managers
     if arm in "CE":
         owners = {}
         for host in nodes:

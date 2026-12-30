@@ -46,10 +46,21 @@ def audit_rank(path, mode, side, rank, host):
     # The two rank-zero clients also exchange one 4-by-16 int32 layout each.
     messages = 4 * 16 + int(rank == 0)
     nbytes = 4 * 16 * 64 * 32 * 69 * 4 + (4 * 16 * 4 if rank == 0 else 0)
+    puts = gets = messages
+    sent = received = nbytes
+    if (path.parent.parent / "sweep-order").is_file():
+        # 3 trials per active width. NN root sends 15 readiness words
+        # and one final acknowledgement to DA root.
+        extra = 3 * sum(k for k in (1, 2, 4, 8, 16) if rank < k)
+        ready = 16 * int(rank == 0)
+        puts += extra + side * ready
+        gets += extra + (1-side) * ready
+        sent += extra * 565248 + 4 * side * ready
+        received += extra * 565248 + 4 * (1-side) * ready
     closed = one_line(log, "[dragon-close]", path.name)
-    require(closed == f"[dragon-close] role={side} rank={rank} puts={messages} gets={messages} "
-            f"sent={nbytes} received={nbytes} pending=0", f"{path.name}: unexpected totals {closed}")
-    result.update(puts=messages, gets=messages, sent=nbytes, received=nbytes, pending=0)
+    require(closed == f"[dragon-close] role={side} rank={rank} puts={puts} gets={gets} "
+            f"sent={sent} received={received} pending=0", f"{path.name}: unexpected totals {closed}")
+    result.update(puts=puts, gets=gets, sent=sent, received=received, pending=0)
     return result
 
 
