@@ -22,7 +22,7 @@ def run_task(script, directory, mode, role, expected):
     env = {k: v for k, v in os.environ.items()
            if not k.startswith(("OMPI_", "PMIX_", "PMI_", "OPAL_", "DRAGON_", "PBS_"))}
     site = json.loads(env.pop("DIDA_SITE_MCA"))
-    env.update({key: site[key] for key in ("PATH", "LD_LIBRARY_PATH")})
+    env.update({key: site[key] for key in ("PATH", "LD_LIBRARY_PATH", "OPAL_PREFIX")})
     if role == "gtc":
         env.update(site)
     else:

@@ -6,11 +6,11 @@ mode=$1
 role=$2
 node=$(hostname -s)
 echo "task=$role host=$node pid=$$ allowed=$(awk '/Cpus_allowed_list/ {print $2}' /proc/self/status)"
-echo "MPI launcher=$(command -v mpirun)"
+echo "MPI launcher=$(command -v mpirun) prefix=${OPAL_PREFIX:?site HMPI not loaded}"
 export UCX_TLS=sm,tcp,self UCX_NET_DEVICES=enp26s0f0
-args=(--mca rmaps_rank_file_physical true -x PATH -x LD_LIBRARY_PATH -x UCX_TLS -x UCX_NET_DEVICES)
+args=(--mca rmaps_rank_file_physical true -x PATH -x LD_LIBRARY_PATH -x OPAL_PREFIX -x UCX_TLS -x UCX_NET_DEVICES)
 if [[ $mode == probe ]]; then
-    exec mpirun --bind-to none --map-by ppr:1:node -np 2 -x PATH -x LD_LIBRARY_PATH \
+    exec mpirun --bind-to none --map-by ppr:1:node -np 2 -x PATH -x LD_LIBRARY_PATH -x OPAL_PREFIX \
         bash -c 'echo "probe rank=$OMPI_COMM_WORLD_RANK host=$(hostname -s)"; hostname -s > "$PWD/probe.$OMPI_COMM_WORLD_RANK"'
 fi
 if [[ $role == gtc ]]; then
@@ -22,7 +22,7 @@ export DIDA_DRAGON_DA_SIZE=16 DIDA_DRAGON_NN_SIZE=16 DIDA_DRAGON_TIMEOUT=180
 export DIDA_DRAGON_ROLE=$role
 if [[ $mode == *-ping ]]; then
     export DIDA_DRAGON_TIMEOUT=45
-    exec mpirun --host "$node:1" --bind-to none -n 1 -x PATH -x LD_LIBRARY_PATH \
+    exec mpirun --host "$node:1" --bind-to none -n 1 -x PATH -x LD_LIBRARY_PATH -x OPAL_PREFIX \
         -x DRAGON_ATTACH_TOKEN -x DRAGON_ATTACH_DIR -x DRAGON_EXCHANGE \
         -x DIDA_DRAGON_DESCRIPTORS -x DIDA_DRAGON_TIMEOUT "$here/../../build/dragon_ping" "$role"
 fi
