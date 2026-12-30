@@ -46,6 +46,7 @@
 module fe_coupler
 
    use mpi
+   use pair_layout, only: pack_pair_tile, unpack_pair_tile, pack_pair_shard, unpack_pair_shard
    use coupler_config, only: comm_middleware, num_lat, num_lon, svr_ensemble, &
       init_enabled, init_from_nn, decouple_enabled, da_start_time, end_time, da_in_seconds
    use coupler_log, only: log_print_root, log_error_root, log_notice_root, log_notice, log_flush
@@ -776,80 +777,6 @@ contains
       end do
    end subroutine fe_load_layout
 
-   subroutine fe_pack_pair_tile(tile, nmem, dnn, yst, yed, xst, xed, mem_st, mem_ed, buf)
-      ! tile(m, z, iy, ix) member range -> buf, F order (pm, dnn, yl, xl)
-      integer, intent(in) :: nmem, dnn, yst, yed, xst, xed, mem_st, mem_ed
-      xb_type, intent(in) :: tile(nmem, dnn, yed - yst + 1, xed - xst + 1)
-      xb_type, intent(out) :: buf(*)
-      integer :: im, iz, iy, ix, pos
-      pos = 0
-      do ix = 1, xed - xst + 1
-         do iy = 1, yed - yst + 1
-            do iz = 1, dnn
-               do im = mem_st, mem_ed
-                  pos = pos + 1
-                  buf(pos) = tile(im, iz, iy, ix)
-               end do
-            end do
-         end do
-      end do
-   end subroutine fe_pack_pair_tile
-
-   subroutine fe_unpack_pair_tile(buf, tile, nmem, dnn, yl, xl, mem_st, mem_ed)
-      integer, intent(in) :: nmem, dnn, yl, xl, mem_st, mem_ed
-      xb_type, intent(in) :: buf(*)
-      xb_type, intent(inout) :: tile(nmem, dnn, yl, xl)
-      integer :: im, iz, iy, ix, pos
-      pos = 0
-      do ix = 1, xl
-         do iy = 1, yl
-            do iz = 1, dnn
-               do im = mem_st, mem_ed
-                  pos = pos + 1
-                  tile(im, iz, iy, ix) = buf(pos)
-               end do
-            end do
-         end do
-      end do
-   end subroutine fe_unpack_pair_tile
-
-   subroutine fe_pack_pair_shard(shard, dnn, lmem, xst, xed, yst, yed, buf)
-      ! shard(x, y, z, m) full-grid sub-tile -> buf, F order (lmem, dnn, yl, xl)
-      integer, intent(in) :: dnn, lmem, xst, xed, yst, yed
-      xb_type, intent(in) :: shard(num_lon, num_lat, dnn, lmem)
-      xb_type, intent(out) :: buf(*)
-      integer :: im, iz, iy, ix, pos
-      pos = 0
-      do ix = xst, xed
-         do iy = yst, yed
-            do iz = 1, dnn
-               do im = 1, lmem
-                  pos = pos + 1
-                  buf(pos) = shard(ix, iy, iz, im)
-               end do
-            end do
-         end do
-      end do
-   end subroutine fe_pack_pair_shard
-
-   subroutine fe_unpack_pair_shard(buf, shard, dnn, lmem, xst, xed, yst, yed)
-      integer, intent(in) :: dnn, lmem, xst, xed, yst, yed
-      xb_type, intent(in) :: buf(*)
-      xb_type, intent(inout) :: shard(num_lon, num_lat, dnn, lmem)
-      integer :: im, iz, iy, ix, pos
-      pos = 0
-      do ix = xst, xed
-         do iy = yst, yed
-            do iz = 1, dnn
-               do im = 1, lmem
-                  pos = pos + 1
-                  shard(ix, iy, iz, im) = buf(pos)
-               end do
-            end do
-         end do
-      end do
-   end subroutine fe_unpack_pair_shard
-
    ! Optional, identical per-peer audit for native collectives and pair keys.
    subroutine fe_trace_slice(comm, sending, peer, values)
       use iso_c_binding, only: c_int, c_size_t, c_ptr, c_loc
@@ -940,8 +867,8 @@ contains
          if (counts(p) == 0) cycle
          lo = fe_peer_table(1, p)
          hi = fe_peer_table(2, p)
-         if (present(src)) call fe_pack_pair_tile(src, nmem, dnn, yst, yed, xst, xed, lo, hi, buf(pos:))
-         if (present(dst)) call fe_unpack_pair_tile(buf(pos:), dst, nmem, dnn, yed-yst+1, xed-xst+1, lo, hi)
+         if (present(src)) call pack_pair_tile(src, nmem, dnn, yst, yed, xst, xed, lo, hi, buf(pos:))
+         if (present(dst)) call unpack_pair_tile(buf(pos:), dst, nmem, dnn, yed-yst+1, xed-xst+1, lo, hi)
          pos = pos + counts(p)
       end do
       if (present(src)) call fe_batch(comm, .true., counts, buf)
@@ -970,8 +897,8 @@ contains
          y2 = fe_peer_table(2, p)
          x1 = fe_peer_table(3, p)
          x2 = fe_peer_table(4, p)
-         if (present(src)) call fe_pack_pair_shard(src, dnn, lmem, x1, x2, y1, y2, buf(pos:))
-         if (present(dst)) call fe_unpack_pair_shard(buf(pos:), dst, dnn, lmem, x1, x2, y1, y2)
+         if (present(src)) call pack_pair_shard(src, dnn, lmem, x1, x2, y1, y2, buf(pos:))
+         if (present(dst)) call unpack_pair_shard(buf(pos:), dst, dnn, lmem, x1, x2, y1, y2)
          pos = pos + counts(p)
       end do
       if (present(src)) call fe_batch(comm, .true., counts, buf)
@@ -1017,7 +944,7 @@ contains
          pm = fe_peer_table(2, p) - fe_peer_table(1, p) + 1
          if (pm <= 0) cycle
          allocate (buf(pm*dnn*(yed - yst + 1)*(xed - xst + 1)))
-         call fe_pack_pair_tile(tile, nmem, dnn, yst, yed, xst, xed, &
+         call pack_pair_tile(tile, nmem, dnn, yst, yed, xst, xed, &
                                 fe_peer_table(1, p), fe_peer_table(2, p), buf)
          dims = [int(pm, 8), int(dnn, 8), int(yed - yst + 1, 8), int(xed - xst + 1, 8)]
          t0 = MPI_Wtime()
@@ -1094,7 +1021,7 @@ contains
          if (status /= FS_DATA_OK) then
             call fe_abort(comm, "pair get ('"//trim(key_prefix)//"') failed: "//fe_client%error_message())
          end if
-         call fe_unpack_pair_tile(buf, tile, nmem, dnn, yed - yst + 1, xed - xst + 1, &
+         call unpack_pair_tile(buf, tile, nmem, dnn, yed - yst + 1, xed - xst + 1, &
                                   fe_peer_table(1, p), fe_peer_table(2, p))
          if (rank == 0 .and. p == 1) then
             print '(a,i4,a,es22.14)', '[fe] chk pair-get s0/d0 pm=', pm, ' sum=', sum(real(buf, 8))
@@ -1146,7 +1073,7 @@ contains
          xl = fe_peer_table(4, p) - fe_peer_table(3, p) + 1
          if (yl <= 0 .or. xl <= 0) cycle
          allocate (buf(lmem*dnn*yl*xl))
-         call fe_pack_pair_shard(shard, dnn, lmem, fe_peer_table(3, p), fe_peer_table(4, p), &
+         call pack_pair_shard(shard, dnn, lmem, fe_peer_table(3, p), fe_peer_table(4, p), &
                                  fe_peer_table(1, p), fe_peer_table(2, p), buf)
          dims = [int(lmem, 8), int(dnn, 8), int(yl, 8), int(xl, 8)]
          t0 = MPI_Wtime()
@@ -1223,7 +1150,7 @@ contains
          if (status /= FS_DATA_OK) then
             call fe_abort(comm, "pair get ('"//trim(key_prefix)//"') failed: "//fe_client%error_message())
          end if
-         call fe_unpack_pair_shard(buf, shard, dnn, lmem, fe_peer_table(3, p), fe_peer_table(4, p), &
+         call unpack_pair_shard(buf, shard, dnn, lmem, fe_peer_table(3, p), fe_peer_table(4, p), &
                                    fe_peer_table(1, p), fe_peer_table(2, p))
          if (rank == 0 .and. p == 1) then
             print '(a,i4,a,es22.14)', '[fe] chk pair-get s0/d0 lmem=', lmem, ' sum=', sum(real(buf, 8))

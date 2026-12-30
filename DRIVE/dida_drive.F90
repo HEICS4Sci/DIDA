@@ -10,6 +10,7 @@ program dida
   use da_coupler
   use nn_coupler
   use fe_coupler
+  use dragon_coupler, only: dragon_enabled, dragon_role, dragon_finish
   use string
   use dida_timing_mod
   use letkf_workspace_mod
@@ -41,7 +42,7 @@ program dida
   end type peer_comm_desc_t
 
   integer :: i, ierr
-  integer :: env_status
+  integer :: env_status, summary_rank
   character(len=16) :: test_env
   character(256) namelist_path_dida, namelist_path_ATM
   real(8) :: t0, t1
@@ -248,13 +249,21 @@ program dida
     end if
   end if
 
+  if (dragon_enabled()) call dragon_finish(MPI_COMM_WORLD)
   t1 = MPI_Wtime()
   elapsed = t1 - t0
 
   call log_print_master("BEGIN: DIDA GPTL summary")
-  if (GPTLpr_enabled .and. myglobalrank < 512) call GPTLpr(myglobalrank)
+  ! Dragon's two worlds both finalize normally and can share the same output directory.
+  summary_rank = myglobalrank
+  if (dragon_enabled() .and. dragon_role() == 'nn') summary_rank = da_group*da_group_num + myglobalrank
+  if (GPTLpr_enabled .and. summary_rank < 512) call GPTLpr(summary_rank)
   if (GPTLpr_summary_enabled .and. .not. ai_use_python) then
-    call GPTLpr_summary_file(MPI_COMM_WORLD, "dida.summary")
+    if (dragon_enabled() .and. dragon_role() == 'nn') then
+      call GPTLpr_summary_file(MPI_COMM_WORLD, "dida-nn.summary")
+    else
+      call GPTLpr_summary_file(MPI_COMM_WORLD, "dida.summary")
+    end if
   end if
   call log_print_master("END: DIDA GPTL summary")
   call GPTLfinalize()

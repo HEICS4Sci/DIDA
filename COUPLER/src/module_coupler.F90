@@ -20,6 +20,7 @@ contains
   subroutine init_coupler_config(file_path)
     use coupler_log
     use fe_coupler, only: fe_sdk_built, fe_role, fe_exchange_check
+    use dragon_coupler, only: dragon_enabled, dragon_configure
     implicit none
 
     character(*), intent(in) :: file_path
@@ -33,10 +34,11 @@ contains
 
     da_proc_partition = to_lower_ascii(trim(adjustl(da_proc_partition)))
     if (trim(comm_middleware) /= 'gt' .and. trim(comm_middleware) /= 'mct' .and. &
-        trim(comm_middleware) /= 'gtc' .and. trim(comm_middleware) /= 'fe') then
-      call log_error_root("comm_middleware must be 'gt', 'gtc', 'mct', or 'fe', got: '"//trim(comm_middleware)//"'")
+        trim(comm_middleware) /= 'gtc' .and. trim(comm_middleware) /= 'fe' .and. .not. dragon_enabled()) then
+      call log_error_root("comm_middleware must be 'gt', 'gtc', 'mct', 'fe' or 'dragonhpc', got: '"//trim(comm_middleware)//"'")
       call MPI_Abort(MPI_COMM_WORLD, 1, ierr)
     end if
+    if (dragon_enabled()) call dragon_configure(MPI_COMM_WORLD)
     if (trim(comm_middleware) == 'fe') then
       if (.not. fe_sdk_built()) then
         call log_error_root("comm_middleware='fe' requires dida built with -DWITH_FE_SDK=ON "// &
@@ -83,7 +85,8 @@ contains
 
   subroutine init_coupler()
     use coupler_log
-    use fe_coupler, only: fe_enabled, fe_role, fe_sdk_built
+    use fe_coupler, only: fe_enabled, fe_role
+    use dragon_coupler, only: dragon_enabled, dragon_role
 
     implicit none
 
@@ -91,8 +94,8 @@ contains
     integer :: atm_ensemble_num  !atm ensemble num in one atm ensemble group
     integer :: range(3, 1)
 
-    if (fe_enabled()) then
-      ! Two engine tasks: this task's whole world holds one role's ranks.
+    if (fe_enabled() .or. dragon_enabled()) then
+      ! Independent tasks: this task's whole world holds one role's ranks.
       ! The namelist keeps the baseline MPMD topology (da_stride etc. cover
       ! the joint 32-rank layout), so the legacy range/color math must not
       ! run against the 16-rank task world.
@@ -187,11 +190,10 @@ contains
     atm_gcolor = DEFAULT_Color
     snode_atmgcolor = DEFAULT_Color
 
-    if (fe_enabled()) then
+    if (fe_enabled() .or. dragon_enabled()) then
       ! Whole-task coloring: every rank plays this task's role. The splits
-      ! below then make atm_groupmember%atm_subcomm the task world itself,
-      ! which fe_coupler uses as the gather/scatter communicator.
-      if (fe_role() == 'da') then
+      ! below then make atm_groupmember%atm_subcomm the task world itself.
+      if (merge(dragon_role(), fe_role(), dragon_enabled()) == 'da') then
         color = DA_Color
         atm_gcolor = DA_Color
       else

@@ -44,6 +44,7 @@ module da_coupler
    use flogger
    use grid_transfer  ! grid_transfer 模块提供 gt_* 类型和子程序
    use gtc             ! GTC (C++ grid transfer)
+   use dragon_coupler, only: dragon_enabled, dragon_tile
    use fe_coupler      ! FusionEngine tensor-store transport (comm_middleware='fe')
    use iso_c_binding
    use check_nan_mod
@@ -659,7 +660,8 @@ contains
       call end_log_and_timing(TID_DAFATM_COUPLING_INIT)
       call GPTLstop("dafatm_coupling_init")
 
-      if ((.not. decouple_enabled) .and. (.not. ai_use_python) .and. (.not. fe_enabled()) .and. DIDA_gbar_enabled) then
+      if ((.not. decouple_enabled) .and. (.not. ai_use_python) .and. (.not. fe_enabled()) .and. &
+             (.not. dragon_enabled()) .and. DIDA_gbar_enabled) then
          call GPTLstart("letkf_gbar_before_init_members")
          call begin_log_and_timing(TID_GBAR_BEFORE_INIT)
          call MPI_Barrier(MPI_COMM_WORLD, ierr)
@@ -729,7 +731,8 @@ contains
             call GPTLstop("da_lbar_after_da")
          end if
          
-         if ((.not. decouple_enabled) .and. (.not. ai_use_python) .and. (.not. fe_enabled()) .and. DIDA_gbar_enabled) then
+         if ((.not. decouple_enabled) .and. (.not. ai_use_python) .and. (.not. fe_enabled()) .and. &
+             (.not. dragon_enabled()) .and. DIDA_gbar_enabled) then
             call GPTLstart("letkf_gbar_before_send_to_nn")
             call begin_log_and_timing(TID_GBAR_BEFORE_SEND, to_str(ts))
             call MPI_Barrier(MPI_COMM_WORLD, ierr)
@@ -776,7 +779,8 @@ contains
             call GPTLstop("letkf_output")
          end if
          
-         if ((.not. decouple_enabled) .and. (.not. ai_use_python) .and. (.not. fe_enabled()) .and. DIDA_gbar_enabled) then
+         if ((.not. decouple_enabled) .and. (.not. ai_use_python) .and. (.not. fe_enabled()) .and. &
+             (.not. dragon_enabled()) .and. DIDA_gbar_enabled) then
             call GPTLstart("letkf_gbar_before_recv_from_nn")
             call begin_log_and_timing(TID_GBAR_BEFORE_RECV, to_str(ts))
             call MPI_Barrier(MPI_COMM_WORLD, ierr)
@@ -1020,8 +1024,11 @@ contains
       subroutine letkf_recv_from_nn(gt_tag)
          integer, intent(in) :: gt_tag
          integer :: status
-         ! --- FE recv (engine two-task mode): init exchange is tag 9002 ---
-         if (fe_enabled()) then
+         if (dragon_enabled()) then
+            data_from_svr = 0.0
+            call dragon_tile(MPI_DA_GROUP, data_from_svr(1:svr_ensemble, 1:dnn_max, 1:local_nlat, 1:local_nlon), &
+                             yst, yed, xst, xed, dnn_max, gt_tag, sending=.false.)
+         else if (fe_enabled()) then
             data_from_svr = 0.0
             if (fe_gtc3()) then
                ! NN -> DA over the 3stage chains: every DA rank takes its own
@@ -1099,8 +1106,10 @@ contains
       subroutine letkf_send_to_nn(gt_tag)
          integer, intent(in) :: gt_tag
          integer :: status
-         ! --- FE send (engine two-task mode): one full global tensor per cycle ---
-         if (fe_enabled()) then
+         if (dragon_enabled()) then
+            call dragon_tile(MPI_DA_GROUP, data_to_svr(1:svr_ensemble, 1:dnn_max, 1:local_nlat, 1:local_nlon), &
+                             yst, yed, xst, xed, dnn_max, gt_tag, sending=.true.)
+         else if (fe_enabled()) then
             if (fe_gtc3()) then
                ! DA -> NN over the reversed 3stage chains: every DA rank packs
                ! its tile and forwards the hops routed through it.
@@ -1312,9 +1321,8 @@ contains
                n_start = n_start + da_var_lev(i)
             end do
          else if (trim(comm_middleware) == 'gt' .or. trim(comm_middleware) == 'gtc' &
-                 .or. trim(comm_middleware) == 'fe') then
-            ! 'fe' fills data_from_svr with the same global tensor layout as gtc
-            ! (fe_da_get unpack), so the extraction and halo fill are identical.
+                 .or. fe_enabled() .or. dragon_enabled()) then
+            ! Both pair transports unpack the same DA layout as GTC before halo fill.
             n_start = 0
             do i = 1, da_nvar
                do iz = 1, da_var_lev(i)

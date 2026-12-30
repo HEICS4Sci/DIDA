@@ -44,11 +44,12 @@ module nn_coupler
   use fuxi_fortran
   use gtc                  ! GTC (C++ grid transfer): native bindings and the FusionEngine transport
   use fe_coupler
+  use dragon_coupler, only: dragon_enabled, dragon_shard
   use dida_timing_mod
   implicit none
 
   ! communicator info
-  integer :: nn_global_rk, nn_comm_rk, nn_comm_sz
+  integer :: nn_profile_rank, nn_comm_rk, nn_comm_sz
   ! local lon range
   integer :: lon_st, lon_ed, local_nlon
   ! local lat range
@@ -118,7 +119,9 @@ contains
     if (len_trim(nml_path) > 0) call parse_namelist(trim(nml_path))
 
     ! Get rank & size
-    call MPI_Comm_rank(MPI_COMM_WORLD, nn_global_rk, nn_ierr)
+    call MPI_Comm_rank(MPI_COMM_WORLD, nn_profile_rank, nn_ierr)
+    ! A separate Dragon world starts rank numbering at zero, just like the DA world.
+    if (dragon_enabled()) nn_profile_rank = da_group*da_group_num + nn_profile_rank
     nn_fe_comm = MPI_NN_GROUP
     call MPI_Comm_rank(MPI_NN_GROUP, nn_comm_rk, nn_ierr)
     call MPI_Comm_size(MPI_NN_GROUP, nn_comm_sz, nn_ierr)
@@ -210,10 +213,10 @@ contains
     if (trim(comm_middleware) == 'gtc-dbg') then
       allocate(gtc_dbg_nn_recv_buf(local_nlon, local_nlat, dnn_max, local_nmem))
     end if
-    if (fe_enabled()) then
-      ! FE transport stages sends through the same buffer shape as GTC.
+    if (fe_enabled() .or. dragon_enabled()) then
+      ! Both independent-domain transports stage the same send buffer as GTC.
       allocate(c_send_buf(local_nlon, local_nlat, dnn_max, local_nmem))
-      if (fe_gtc3() .and. .not. decouple_enabled) call nn_gtc3_init(MPI_NN_GROUP)
+      if (fe_enabled() .and. fe_gtc3() .and. .not. decouple_enabled) call nn_gtc3_init(MPI_NN_GROUP)
     end if
     call end_log_and_timing(TID_NN_COMM_INIT)
     call GPTLstop("nn_comm_init")
@@ -398,7 +401,7 @@ contains
 
     data_io_uses_c_send_buf = .false.
     if (nn_model_kind == NN_MODEL_FUXI .and. (trim(comm_middleware) == 'gtc' .or. &
-        trim(comm_middleware) == 'gtc-dbg' .or. fe_enabled())) then
+        trim(comm_middleware) == 'gtc-dbg' .or. fe_enabled() .or. dragon_enabled())) then
       if (nn_model_out_ch /= dnn_max) then
         call log_error_root("fuxi out_ch must equal dnn_max for gtc buffer reuse, got out_ch="//to_str(nn_model_out_ch)// &
           " dnn_max="//to_str(dnn_max))
@@ -418,7 +421,7 @@ contains
     call end_log_and_timing(TID_NN_MODEL_INIT)
     call GPTLstop("nn_model_init")
 
-    if ((.not. decouple_enabled) .and. (.not. fe_enabled()) .and. DIDA_gbar_enabled) then
+    if ((.not. decouple_enabled) .and. (.not. fe_enabled()) .and. (.not. dragon_enabled()) .and. DIDA_gbar_enabled) then
       call GPTLstart("nn_gbar_before_init_members")
       call begin_log_and_timing(TID_GBAR_BEFORE_INIT)
       call MPI_Barrier(MPI_COMM_WORLD, ierr)
@@ -474,7 +477,7 @@ contains
                 if (trim(comm_middleware) == 'gtc' .or. trim(comm_middleware) == 'gtc-dbg') then
                   c_send_buf(ix, iy, iz, 1) = real(perlin_out_1d(idx), kind=kind(c_send_buf))
                 end if
-                if (fe_enabled()) then
+                if (fe_enabled() .or. dragon_enabled()) then
                   c_send_buf(ix, iy, iz, 1) = real(perlin_out_1d(idx), kind=kind(c_send_buf))
                 end if
                 if (trim(comm_middleware) == 'mct' .or. trim(comm_middleware) == 'gtc-dbg') then
@@ -521,7 +524,7 @@ contains
                 end do
               end do
             end if
-            if (fe_enabled()) then
+            if (fe_enabled() .or. dragon_enabled()) then
               do iz = 1, dnn_max
                 do iy = 1, local_nlat
                   do ix = 1, local_nlon
@@ -614,7 +617,7 @@ contains
       if (ts < restart_ts .and. ts /= 1) cycle
 
 
-      if ((.not. decouple_enabled) .and. (.not. fe_enabled()) .and. DIDA_gbar_enabled) then
+      if ((.not. decouple_enabled) .and. (.not. fe_enabled()) .and. (.not. dragon_enabled()) .and. DIDA_gbar_enabled) then
         call GPTLstart("nn_gbar_before_recv_from_letkf")
         call begin_log_and_timing(TID_GBAR_BEFORE_RECV, to_str(ts))
         call MPI_Barrier(MPI_COMM_WORLD, ierr)
@@ -622,7 +625,7 @@ contains
         call GPTLstop("nn_gbar_before_recv_from_letkf")
       end if
 
-      if (GPTLpr_enabled .and. nn_comm_rk < 1024) call GPTLpr(nn_global_rk)
+      if (GPTLpr_enabled .and. nn_comm_rk < 1024) call GPTLpr(nn_profile_rank)
 
       if (.not. decouple_enabled) then
         call GPTLstart("nn_recv_from_letkf")
@@ -642,7 +645,7 @@ contains
         call GPTLstop("nn_predict")
       end if
 
-      if ((.not. decouple_enabled) .and. (.not. fe_enabled()) .and. DIDA_gbar_enabled) then
+      if ((.not. decouple_enabled) .and. (.not. fe_enabled()) .and. (.not. dragon_enabled()) .and. DIDA_gbar_enabled) then
         call GPTLstart("nn_gbar_before_send_to_letkf")
         call begin_log_and_timing(TID_GBAR_BEFORE_SEND, to_str(ts))
         call MPI_Barrier(MPI_COMM_WORLD, ierr)
@@ -659,7 +662,7 @@ contains
       end if
 
       call dida_timing_print_summary()
-      if (GPTLpr_enabled .and. nn_comm_rk < 1024) call GPTLpr(nn_global_rk)
+      if (GPTLpr_enabled .and. nn_comm_rk < 1024) call GPTLpr(nn_profile_rank)
       ! if (GPTLpr_summary_enabled) call GPTLpr_summary_file(MPI_NN_GROUP, "nn_cycle"//to_str(ts)//".summary")
     end do
   end subroutine nn_run
@@ -752,8 +755,10 @@ contains
     integer, intent(in) :: gt_tag
     integer, intent(in) :: MPI_NN_GROUP
     integer :: status
-    ! --- FE recv (engine two-task mode): one full global tensor per cycle ---
-    if (fe_enabled()) then
+    if (dragon_enabled()) then
+      data_in = 0.0
+      call dragon_shard(MPI_NN_GROUP, data_in, mem_st, local_nmem, nn_model_in_ch, gt_tag, sending=.false.)
+    else if (fe_enabled()) then
       data_in = 0.0
       if (fe_gtc3()) then
         ! DA -> NN over the reversed 3stage chains: this rank takes its own
@@ -804,14 +809,16 @@ contains
       integer :: status
       send_init = .false.
       if (present(from_init)) send_init = from_init
-      ! --- FE send (engine two-task mode): init exchange is tag 9002 ---
-      if (fe_enabled()) then
+      ! Independent tasks use tag 9002 for the initial NN ensemble.
+      if (fe_enabled() .or. dragon_enabled()) then
         if (.not. send_init) then
           if (nn_model_kind /= NN_MODEL_FUXI) then
             c_send_buf(:,:,:,:) = data_out(:,:,1:dnn_max,:)
           end if
         end if
-        if (fe_gtc3()) then
+        if (dragon_enabled()) then
+          call dragon_shard(nn_fe_comm, c_send_buf, mem_st, local_nmem, dnn_max, gt_tag, sending=.true.)
+        else if (fe_gtc3()) then
           ! NN -> DA over the 3stage chains: this rank packs its member shard
           ! for every DA tile it overlaps.
           if (send_init) then
@@ -915,7 +922,7 @@ contains
       call gtc_grid_destroy(c_grid_ptr)
     end if
     if (allocated(gtc_dbg_nn_recv_buf)) deallocate(gtc_dbg_nn_recv_buf)
-    if (fe_enabled()) then
+    if (fe_enabled() .or. dragon_enabled()) then
       if (allocated(c_send_buf)) deallocate(c_send_buf)
     end if
     if (.not. data_io_uses_c_send_buf) then
