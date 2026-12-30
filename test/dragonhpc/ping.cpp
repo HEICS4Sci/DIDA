@@ -8,7 +8,6 @@
 #include <vector>
 #include <unistd.h>
 
-extern "C" char* dragon_getlasterrstr();
 extern "C" int dida_dragon_open(int role, int rank, int nranks, int peers);
 extern "C" int dida_dragon_put(const char* key, const void* data, size_t nbytes);
 extern "C" int dida_dragon_get(const char* key, void* data, size_t nbytes);
@@ -51,11 +50,7 @@ int main(int argc, char** argv)
     char host[256]{};
     if (gethostname(host, sizeof(host) - 1) != 0) return 3;
     const bool da = std::strcmp(argv[1], "da") == 0;
-    if (dida_dragon_open(da ? 0 : 1, 0, 1, 1)) {
-        const auto* detail = dragon_getlasterrstr();
-        if (detail) std::fprintf(stderr, "open: %.2000s\n", detail);
-        return 4;
-    }
+    if (dida_dragon_open(da ? 0 : 1, 0, 1, 1)) return 4;
     int rc = roundtrip(da, "layout", 256);
     if (!rc) rc = roundtrip(da, "ts0", 552 * 1024);
     if (dida_dragon_close()) return 5;

@@ -30,7 +30,7 @@ case $mode in
         # The transport library can be tested before the forecast model finishes building.
         limit=130
         lib="$VIRTUAL_ENV/lib/python3.11/site-packages/dragon/lib"
-        g++ -std=c++17 -O2 "$here/ping.cpp" "$root/build/COUPLER/libdida_dragon_client.a" \
+        g++ -std=c++17 -O2 "$here/ping.cpp" "$root/COUPLER/src/dragon_transport.cpp" -I"$lib/../include" \
             -L"$lib" -Wl,-rpath,"$lib" -ldragon -pthread -o "$out/dragon_ping"
         ;;
     gtc) cp "$base" namelists.input ;;

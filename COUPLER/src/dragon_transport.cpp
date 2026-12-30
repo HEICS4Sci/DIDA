@@ -60,6 +60,7 @@ int guarded(const char* op, const char* key, Action action)
     } catch (const dragon::DragonError& e) {
         std::fprintf(stderr, "[dragon-error] role=%d rank=%d %s %s: %s (%d, %s)\n",
                      client.role, client.rank, op, key, e.err_str(), int(e.rc()), dragon_get_rc_string(e.rc()));
+        if (e.tb()) std::fprintf(stderr, "[dragon-trace] %.3000s\n", e.tb());
     } catch (const std::exception& e) {
         std::fprintf(stderr, "[dragon-error] role=%d rank=%d %s %s: %s\n",
                      client.role, client.rank, op, key, e.what());
@@ -214,6 +215,7 @@ int release()
             require(remote == DRAGON_EXT_DETACH_SUCCESS, "external detach refused");
         });
     }
+    if (client.external) ::unsetenv("DRAGON_MY_PUID");
     client = Client{};
     return rc;
 }
@@ -239,14 +241,19 @@ extern "C" int dida_dragon_open(int role, int rank, int nranks, int peers)
             require(value > 0 && value <= 86400 && !*end, "bad DIDA_DRAGON_TIMEOUT");
             client.timeout.tv_sec = value;
         }
-        const char* inherited = std::getenv("DIDA_DRAGON_INHERITED");
-        if (!(inherited && std::strcmp(inherited, "1") == 0)) {
+        {
             dragonExtRegisterErr_t remote{};
             auto status = dragon_ext_attach(nullptr, &client.timeout, &remote, &client.runtime);
             if (status != DRAGON_SUCCESS)
                 std::fprintf(stderr, "[dragon-error] external registration status=%d\n", int(remote));
             check(status, "external attach");
             client.external = true;
+            // Dragon 0.15 returns the assigned process id on the attach handle.
+            // Its process-local channel API also looks up this environment key.
+            dragonP_UID_t puid{};
+            check(dragon_ext_get_puid(&client.runtime, &puid), "get PUID");
+            require(::setenv("DRAGON_MY_PUID", std::to_string(puid).c_str(), 1) == 0,
+                    "cannot export assigned Dragon process id");
         }
         if (std::strcmp(mode, "ddict") == 0) {
             std::string descriptor;
