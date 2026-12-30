@@ -27,7 +27,7 @@ if [[ $mode == *-ping ]]; then
     export DIDA_DRAGON_TIMEOUT=45
     exec mpirun --host "$node:1" --bind-to none -n 1 -x PATH -x LD_LIBRARY_PATH -x OPAL_PREFIX \
         -x DRAGON_ATTACH_TOKEN -x DRAGON_ATTACH_DIR -x DRAGON_EXCHANGE \
-        -x DIDA_DRAGON_DESCRIPTORS -x DIDA_DRAGON_TIMEOUT "$here/../../build/dragon_ping" "$role"
+        -x DIDA_DRAGON_DESCRIPTORS -x DIDA_DRAGON_TIMEOUT "$PWD/dragon_ping" "$role"
 fi
 exec mpirun --host "$node:16" --rankfile "$PWD/$node.ranks" "${args[@]}" \
     -x DRAGON_ATTACH_TOKEN -x DRAGON_ATTACH_DIR -x DRAGON_EXCHANGE -x DIDA_DRAGON_DESCRIPTORS \

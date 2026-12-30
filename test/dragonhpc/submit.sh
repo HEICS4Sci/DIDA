@@ -10,7 +10,7 @@ case "$mode" in
     probe) cpu=4; mem=8; limit=180 ;;
     ddict-ping|queue-ping)
         cpu=4; mem=8; limit=180
-        test -x DIDA/build/dragon_ping
+        test -s DIDA/build/COUPLER/libdida_dragon_client.a
         ;;
     gtc|ddict|queue)
         cpu=328; mem=160; limit=600

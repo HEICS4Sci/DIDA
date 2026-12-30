@@ -25,7 +25,14 @@ reference="$HOME/DIDA-master/gtc-ls2-1228a/run-2786413/mpi"
 base="$root/test/namelists/L1/L1-100km-cfengwu-C2-smoke-4c.input"
 limit=500
 case $mode in
-    probe|*-ping) limit=130 ;;
+    probe) limit=130 ;;
+    *-ping)
+        # The transport library can be tested before the forecast model finishes building.
+        limit=130
+        lib="$VIRTUAL_ENV/lib/python3.11/site-packages/dragon/lib"
+        g++ -std=c++17 -O2 "$here/ping.cpp" "$root/build/COUPLER/libdida_dragon_client.a" \
+            -L"$lib" -Wl,-rpath,"$lib" -ldragon -pthread -o "$out/dragon_ping"
+        ;;
     gtc) cp "$base" namelists.input ;;
     ddict|queue) cp "$here/dragon-4c.input" namelists.input ;;
     *) exit 2 ;;
