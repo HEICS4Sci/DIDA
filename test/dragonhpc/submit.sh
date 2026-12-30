@@ -5,9 +5,13 @@ umask 077
 source "$HOME/DIDA-master/kp.sourceme"
 here=$(cd "$(dirname "$0")" && pwd -P)
 cd "$here/../../.."
-mode=${1:?gtc, ddict, queue or probe}
+mode=${1:?gtc, ddict, queue, probe, ddict-ping or queue-ping}
 case "$mode" in
     probe) cpu=4; mem=8; limit=180 ;;
+    ddict-ping|queue-ping)
+        cpu=4; mem=8; limit=180
+        test -x DIDA/build/dragon_ping
+        ;;
     gtc|ddict|queue)
         cpu=328; mem=160; limit=600
         test -x DIDA/build/noshared_libraries/numa_15/dida.exe

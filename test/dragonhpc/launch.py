@@ -26,10 +26,10 @@ if __name__ == "__main__":
     print(f"Donau HMPI hosts={hosts} nic={nic} mode={mode}", flush=True)
     # Preserve only the site's MPI launch settings, never the backend rank identity.
     os.environ["DIDA_SITE_MCA"] = json.dumps({
-        k: v for k, v in os.environ.items() if k.startswith(("OMPI_MCA_plm", "OMPI_MCA_ras"))
+        k: v for k, v in os.environ.items() if k in ("PATH", "LD_LIBRARY_PATH") or k.startswith(("OMPI_MCA_plm", "OMPI_MCA_ras"))
     })
     flags = []
-    if mode in ("ddict", "queue"):
+    if mode.removesuffix("-ping") in ("ddict", "queue"):
         flags = ["--attachable"]
         os.environ["DRAGON_ATTACH_TOKEN"] = secrets.token_hex(32)
 

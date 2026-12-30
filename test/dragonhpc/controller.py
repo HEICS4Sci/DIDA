@@ -21,8 +21,10 @@ def run_task(script, directory, mode, role, expected):
         raise RuntimeError(f"{role}: expected {expected}, got {here}")
     env = {k: v for k, v in os.environ.items()
            if not k.startswith(("OMPI_", "PMIX_", "PMI_", "OPAL_", "DRAGON_", "PBS_"))}
+    site = json.loads(env.pop("DIDA_SITE_MCA"))
+    env.update({key: site[key] for key in ("PATH", "LD_LIBRARY_PATH")})
     if role == "gtc":
-        env.update(json.loads(env.pop("DIDA_SITE_MCA")))
+        env.update(site)
     else:
         for key in ("DRAGON_ATTACH_DIR", "DRAGON_ATTACH_TOKEN"):
             env[key] = os.environ[key]
@@ -39,7 +41,7 @@ def run_task(script, directory, mode, role, expected):
 
 
 def make_store(mode, hosts, policies, stack):
-    if mode == "ddict":
+    if mode.removesuffix("-ping") == "ddict":
         dd = DDict(managers_per_node=None, n_nodes=None, policy=[policies[h] for h in hosts],
                    managers_per_policy=1, total_mem=1024**3)
         stack.callback(dd.destroy)
@@ -50,9 +52,10 @@ def make_store(mode, hosts, policies, stack):
         return dd.serialize() + "\n"
     descriptors = []
     placements = []
+    receivers = 1 if mode.endswith("-ping") else 16
     for role, host in enumerate(hosts):
         indices = set()
-        for rank in range(16):
+        for rank in range(receivers):
             queue = Queue(maxsize=64, policy=policies[host])
             stack.callback(queue.close)
             indices.add(queue.node)
@@ -62,7 +65,7 @@ def make_store(mode, hosts, policies, stack):
         placements.append(indices.pop())
     if len(set(placements)) != 2:
         raise RuntimeError(f"Both groups of queues on one host: {placements}")
-    print(f"Queue receivers=32 nodes_by_role={placements}", flush=True)
+    print(f"Queue receivers={len(descriptors)} nodes_by_role={placements}", flush=True)
     return "".join(descriptors)
 
 
@@ -76,7 +79,7 @@ def run():
     script = str(Path(__file__).resolve().with_name("task.sh"))
     with ExitStack() as stack:
         jobs = [("gtc", batch)]
-        if mode in ("ddict", "queue"):
+        if mode.removesuffix("-ping") in ("ddict", "queue"):
             jobs = list(zip(("da", "nn"), hosts))
             data = make_store(mode, hosts, policies, stack)
             path = Path("descriptors")

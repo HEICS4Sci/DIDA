@@ -25,12 +25,12 @@ reference="$HOME/DIDA-master/gtc-ls2-1228a/run-2786413/mpi"
 base="$root/test/namelists/L1/L1-100km-cfengwu-C2-smoke-4c.input"
 limit=500
 case $mode in
-    probe) limit=130 ;;
+    probe|*-ping) limit=130 ;;
     gtc) cp "$base" namelists.input ;;
     ddict|queue) cp "$here/dragon-4c.input" namelists.input ;;
     *) exit 2 ;;
 esac
-if [[ $mode != probe ]]; then
+if [[ $mode != probe && $mode != *-ping ]]; then
     test -d "$reference/letkf_output_nc_to_bin"
     cmp "$base" "$reference/namelists.input"
     sha256sum "$root/build/dida.exe" namelists.input
@@ -46,6 +46,8 @@ export PBS_NODEFILE="$out/nodes" PBS_JOBID="$CCS_JOB_ID"
 export DRAGON_ATTACH_DIR="/tmp/dida-dragon-$UID-$CCS_JOB_ID"
 timeout -k 20s "$limit" python -B "$here/launch.py" "$mode" "$batch" "${hosts[@]}" 2>&1 | tee dragon.log
 grep -q '^DIDA_DRAGON_OK' dragon.log
-if [[ $mode != probe ]]; then
+if [[ $mode == *-ping ]]; then
+    for role in da nn; do grep -q 'DRAGON_PING_OK' "$role.mpi.log"; done
+elif [[ $mode != probe ]]; then
     python -B "$here/verify.py" "$reference" "$out" --cycles 4
 fi

@@ -6,6 +6,7 @@ mode=$1
 role=$2
 node=$(hostname -s)
 echo "task=$role host=$node pid=$$ allowed=$(awk '/Cpus_allowed_list/ {print $2}' /proc/self/status)"
+echo "MPI launcher=$(command -v mpirun)"
 export UCX_TLS=sm,tcp,self UCX_NET_DEVICES=enp26s0f0
 args=(--mca rmaps_rank_file_physical true -x PATH -x LD_LIBRARY_PATH -x UCX_TLS -x UCX_NET_DEVICES)
 if [[ $mode == probe ]]; then
@@ -15,10 +16,16 @@ fi
 if [[ $role == gtc ]]; then
     exec mpirun --rankfile "$PWD/gtc.ranks" "${args[@]}" -n 32 bash "$here/rank.sh" "$PWD" gtc world
 fi
-export DRAGON_EXCHANGE=$mode
+export DRAGON_EXCHANGE=${mode%-ping}
 export DIDA_DRAGON_DESCRIPTORS="$PWD/descriptors"
 export DIDA_DRAGON_DA_SIZE=16 DIDA_DRAGON_NN_SIZE=16 DIDA_DRAGON_TIMEOUT=180
 export DIDA_DRAGON_ROLE=$role
+if [[ $mode == *-ping ]]; then
+    export DIDA_DRAGON_TIMEOUT=45
+    exec mpirun --host "$node:1" --bind-to none -n 1 -x PATH -x LD_LIBRARY_PATH \
+        -x DRAGON_ATTACH_TOKEN -x DRAGON_ATTACH_DIR -x DRAGON_EXCHANGE \
+        -x DIDA_DRAGON_DESCRIPTORS -x DIDA_DRAGON_TIMEOUT "$here/../../build/dragon_ping" "$role"
+fi
 exec mpirun --host "$node:16" --rankfile "$PWD/$node.ranks" "${args[@]}" \
     -x DRAGON_ATTACH_TOKEN -x DRAGON_ATTACH_DIR -x DRAGON_EXCHANGE -x DIDA_DRAGON_DESCRIPTORS \
     -x DIDA_DRAGON_DA_SIZE -x DIDA_DRAGON_NN_SIZE -x DIDA_DRAGON_ROLE -x DIDA_DRAGON_TIMEOUT \
