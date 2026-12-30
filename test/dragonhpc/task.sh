@@ -19,6 +19,9 @@ fi
 if [[ $role == gtc ]]; then
     exec mpirun --rankfile "$PWD/gtc.ranks" "${args[@]}" -n 32 bash "$here/rank.sh" "$PWD" gtc world
 fi
+# Each role already owns a single host. A second Donau allocation lookup
+# would address the batch socket from a non-batch container.
+export OMPI_MCA_ras=^donau OMPI_MCA_plm=isolated
 export DRAGON_EXCHANGE=${mode%-ping}
 export DIDA_DRAGON_DESCRIPTORS="$PWD/descriptors"
 export DIDA_DRAGON_DA_SIZE=16 DIDA_DRAGON_NN_SIZE=16 DIDA_DRAGON_TIMEOUT=180
