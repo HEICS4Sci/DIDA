@@ -8,6 +8,23 @@
 | `bridge` | `DIDA_FE_EXCHANGE=gtc3` | DIDA 的 `gtc_plan_build` 生成动作，FE 执行 put/get，`DIDA_FE_GTC3_SYNC=event` |
 | `sdk` | `DIDA_FE_EXCHANGE=alltoallv` | FE 原生 GTC3，从计数推导路径。专用构建按 DIDA 正向链反向转发，每阶段每对端整包传输 |
 
+## FE 按通信对复用槽位
+
+在 DIDA 原生计划的 `bridge` 路径上，将以下环境变量传给两端所有 rank。未设置时保留现有同步模式。只设置 `slots` 模式时，深度默认为 2，可选 1、2、4、8。
+
+```bash
+export DIDA_FE_GTC3_SYNC=slots
+export DIDA_FE_GTC3_SLOTS=2
+```
+
+每个方向的固定计划独立计数。各阶段的每条非自身边在计划每次执行时恰好出现一次。发送方取该方向的轮次对深度取模，接收方成功消费后在同一条边的对应槽位发布释放记录。下一次写入该槽位前，发送方消费记录并核对轮次。只有明确返回未找到时才进入限时等待。若已知槽位不再复用，就省掉这次释放记录。接收方会在等待下一轮前发布本轮记录，因此最早尚未完成的阶段无需等待本阶段产生的记录。
+
+`gtc_fe_run` 在当前 rank 的数据交付和接收处理完成后返回。所有参与者仍需按握手约定执行相同顺序的事件，并调用 `gtc_fe_final` 完成最后一次全组确认和 NN 完成通知。每个数据槽位在 FE 中使用独立的键，容量检查包含实际用到的数据键和释放记录。FE 通用 alltoallv 接口的语义不变。
+
+`ls2_slots.sh` 使用灵晟归档的 SDK 和原生计划库，提交前加载 `~/DIDA-master/kp.sourceme`。用 Donau 分配同一拓扑单元的两台机器，在计算节点执行 `bash test/gtc_pair/ls2_slots.sh <DA主机名> <NN主机名>`，主机名按升序传入。传 `mock` 作为唯一参数时只运行单节点协议测试。
+
+回放固定使用 enp26s0f0 和每节点 8 个 SHM 服务核。原生 MPI、FE event、1、2、4 槽串行正反各执行一次。每次 14 个双向往返中，取第 5 至 10 次，确保三个深度都要校验先前的释放记录，也都需要为后续写入发布记录。`[gtc-slots]` 依次记录深度、从 0 开始的方向轮次、槽号、检查数、发布数、首次检查未命中数、检查总秒数和发布总秒数。检查耗时包括读记录的固定代价，单独的 `[slot-final]` 记录收尾开始及结束时间。
+
 ## 构建和运行
 
 - 在独立 DIDA 工作树中保留 KP 的 `check.sh`、`compile.sh`、`kp.sourceme`、依赖库及 `test/scripts`。当前脚本的目录约定为 `~/DIDA-master/build-fe-gtc-clock01` 和 `~/FE-gtc-clock01`。FE 示例启动目录为 `launch`，使用本次 FE 源码及配套的 CoupledTask 启动示例。其他输入包括离线 hiredis 源码、绑核探针和已确认的 64 个参考输出，具体位置见脚本。

@@ -16,7 +16,9 @@ run=$src/slots-$CCS_JOB_ID
 mkdir "$run"
 cd "$run"
 awk 'NF {print $1}' "$CCS_ALLOC_FILE" | sort -u > nodes
-printf '%s\n' "$1" "$2" | cmp - nodes
+if [[ ${1:-} != mock ]]; then
+    printf '%s\n' "$1" "$2" | cmp - nodes
+fi
 cat nodes
 export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 OMP_PROC_BIND=false OMP_WAIT_POLICY=active
 export UCX_TLS=sm,tcp,self UCX_RNDV_THRESH=512K UCX_NET_DEVICES=enp26s0f0
@@ -32,6 +34,7 @@ objs=(trans_fe.o trans_fe_run.o "$gtc")
 "${cxx[@]}" "$src/LIB/GTC/tests/fe_mock_test.cpp" "${objs[@]}" -ldl -lpthread -lrt -o mock
 timeout 75 ./mock >mock.out 2>mock.err || { tail -30 mock.out; tail -12 mock.err; exit 2; }
 tail -1 mock.out
+if [[ $1 == mock ]]; then exit 0; fi
 "${cxx[@]}" "$here/replay.cpp" "${objs[@]}" "$sdk/lib/libfusionengine_data.a" -ldl -lpthread -lrt -o replay
 sha256sum mock replay "${objs[@]}" "$sdk/lib/libfusionengine_data.a" "$here/replay.cpp" "$here/ls2_sweep.py" >hashes
 opts=(-x PATH -x LD_LIBRARY_PATH -x PYTHONPATH -x GTC_GAP -x GTC_DEVICE -x GTC_SLOT_BENCH

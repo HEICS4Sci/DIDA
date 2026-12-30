@@ -45,7 +45,7 @@ enum { GTC_FE_EVENT_INIT = 1, GTC_FE_EVENT_CYCLE = 2 };
 enum { GTC_FE_TYPE_F32 = 1, GTC_FE_TYPE_F64 = 2 };
 /* Fastest..slowest array axes: (w,z,y,x) is the DA tile, (x,y,z,w) the NN shard. */
 enum { GTC_FE_LAYOUT_WZYX = 0, GTC_FE_LAYOUT_XYZW = 1 };
-/* Completion confirmations: one per stage (window), or one per event. */
+/* Global stage or event confirmation, or local completion with bounded peer slots. */
 enum { GTC_FE_SYNC_STAGE = 0, GTC_FE_SYNC_EVENT = 1, GTC_FE_SYNC_SLOTS = 2 };
 
 /* Blocking handshake; returns NULL only when the handle cannot be allocated.

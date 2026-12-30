@@ -167,6 +167,9 @@ struct Case {
 };
 
 const Case CASES[] = {
+    {"invalid slot depth", 2, 3, 33, 17, 4, 8, 4, 1, 2, GTC_FE_SYNC_SLOTS, FAIL_FAST, NO_FAULT, 3},
+    {"slots init only", 3, 5, 40, 30, 7, 10, 4, 1, 0, GTC_FE_SYNC_SLOTS, OK, NO_FAULT, 4},
+    {"slots short plan", 3, 5, 40, 30, 7, 10, 4, 0, 2, GTC_FE_SYNC_SLOTS, OK, NO_FAULT, 4},
     {"slots 1 skew", 3, 5, 40, 30, 7, 10, 4, 1, 9, GTC_FE_SYNC_SLOTS, OK, NO_FAULT, 1},
     {"slots default", 5, 3, 40, 30, 7, 10, 8, 0, 9, GTC_FE_SYNC_SLOTS, OK, NO_FAULT},
     {"slots 4 skew", 2, 3, 33, 17, 4, 8, 4, 1, 10, GTC_FE_SYNC_SLOTS, OK, NO_FAULT, 4},

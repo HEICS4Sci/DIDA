@@ -653,15 +653,25 @@ int build_plan(gtc_fe *fe, const std::vector<int> &colors, const std::vector<int
     long long largest = 0;
     gtc_plan_key_bytes(fe->plan, first_use, steady, &largest);
     if (fe->sync_mode == GTC_FE_SYNC_SLOTS) {
-        // Every populated ring key has its own FE storage. Consumers also
-        // publish one small reusable credit per non-self incoming slot.
-        long long credits = 0;
-        for (const auto &e : plan_rows)
-            if (e.dst == fe->gid && e.src != e.dst)
-                credits += FRAME_HEADER + TOKEN_LEN * sizeof(double);
-        const int depth = std::min(fe->slots, std::max(fe->n_cycles, fe->n_events - fe->n_cycles));
-        *first_use = (*first_use + credits) * depth;
-        *steady = (*steady + 2 * credits) * depth;
+        // Count keys by immediate peer group, not by the original endpoints
+        // of a forwarded tile. A short plan may not fill (or reuse) the ring.
+        *first_use = 0;
+        for (int p = 0; p < 2; ++p) {
+            const bool down = p == GTC_FE_PLAN_D2N;
+            const auto *sm = down ? fe->plan.d2n : fe->plan.n2d;
+            const int rounds = down ? fe->n_cycles : fe->n_events - fe->n_cycles;
+            const int data_keys = std::min(fe->slots, rounds);
+            const int free_keys = std::min(fe->slots, std::max(0, rounds - fe->slots));
+            for (int s = 0; s < sm->num_stages; ++s) {
+                for (const auto &pg : sm->stages[s].send_peers)
+                    if (pg.peer_rank != fe->gid)
+                        *first_use += data_keys * (FRAME_HEADER + (long long)pg.total_count * fe->plan.elem_size);
+                for (const auto &pg : sm->stages[s].recv_peers)
+                    if (pg.peer_rank != fe->gid)
+                        *first_use += free_keys * (FRAME_HEADER + TOKEN_LEN * sizeof(double));
+            }
+        }
+        *steady = 2 * *first_use;
     }
     const long long largest_frame = largest > 0 ? largest + FRAME_HEADER : 0;
     if (fe->max_value_bytes > 0 && (double)largest_frame > fe->max_value_bytes)
