@@ -46,13 +46,16 @@
 module fe_coupler
 
    use mpi
+   use pair_layout, only: pair_time_start, pair_time_stop, pair_time_flush
    use pair_layout, only: pack_pair_tile, unpack_pair_tile, pack_pair_shard, unpack_pair_shard
    use coupler_config, only: comm_middleware, num_lat, num_lon, svr_ensemble, &
       init_enabled, init_from_nn, decouple_enabled, da_start_time, end_time, da_in_seconds
    use coupler_log, only: log_print_root, log_error_root, log_notice_root, log_notice, log_flush
 #ifdef WITH_FE_SDK
-   use fusionengine_data, only: data_client, FS_DATA_OK, alltoallv_info, FS_A2AV_RECV, FS_A2AV_SEND, &
-      FS_A2AV_GTC3, FS_A2AV_DIRECT, FS_A2AV_AUTO
+   use fusionengine_data, only: data_client, FS_DATA_OK
+#ifndef DIDA_FE_PUTGET_ONLY
+   use fusionengine_data, only: alltoallv_info, FS_A2AV_RECV, FS_A2AV_SEND, FS_A2AV_GTC3, FS_A2AV_DIRECT, FS_A2AV_AUTO
+#endif
 #endif
    implicit none
 
@@ -190,6 +193,9 @@ contains
       integer :: mode
       mode = fe_exchange()
       if (mode == FE_EXCH_INVALID) call fe_abort(comm, fe_exchange_text)
+#ifdef DIDA_FE_PUTGET_ONLY
+      if (mode == FE_EXCH_ALLTOALLV) call fe_abort(comm, "Selected FE SDK does not support alltoallv")
+#endif
       call log_notice("[fe] exchange="//trim(fe_exchange_name(mode))//" role="//trim(fe_role())// &
                       " (DIDA_FE_EXCHANGE selects root, a2a, alltoallv or gtc3)")
    end subroutine fe_exchange_check
@@ -810,6 +816,9 @@ contains
       logical, intent(in) :: sending
       integer(kind=8), intent(in), contiguous :: counts(:)
       xb_type, contiguous, intent(inout) :: buf(:)
+#ifdef DIDA_FE_PUTGET_ONLY
+      call fe_abort(comm, "Selected FE SDK does not support alltoallv")
+#else
       type(alltoallv_info) :: info
       integer :: status, algorithm, p
       integer(kind=8) :: pos
@@ -846,6 +855,7 @@ contains
          fe_t_get = fe_t_get + elapsed
          fe_nget = fe_nget + 1
       end if
+#endif
    end subroutine fe_batch
 
    subroutine fe_batch_tile(comm, yst, yed, xst, xed, nmem, dnn, src, dst)
@@ -947,10 +957,12 @@ contains
          call pack_pair_tile(tile, nmem, dnn, yst, yed, xst, xed, &
                                 fe_peer_table(1, p), fe_peer_table(2, p), buf)
          dims = [int(pm, 8), int(dnn, 8), int(yed - yst + 1, 8), int(xed - xst + 1, 8)]
+         call pair_time_start()
          t0 = MPI_Wtime()
          call fe_client%put_tensor(trim(key_prefix)//'/s'//fe_i2s(rank)//'/d'//fe_i2s(p - 1), &
                                    buf, dims, status)
          t0 = MPI_Wtime() - t0
+         call pair_time_stop(key_prefix, .true., rank, p-1, size(buf,kind=8)*xb_size)
          fe_t_put = fe_t_put + t0
          fe_pair_time = fe_pair_time + t0
          fe_nput = fe_nput + 1
@@ -963,6 +975,7 @@ contains
          call fe_trace_slice(comm, .true., p-1, buf)
          deallocate (buf)
       end do
+      call pair_time_flush(key_prefix, .true.)
       call fe_trace_pairs(.true.)
       deallocate (bounds)
    end subroutine fe_da_put_pairs
@@ -1011,10 +1024,12 @@ contains
          allocate (buf(pm*dnn*(yed - yst + 1)*(xed - xst + 1)))
          dims = [int(pm, 8), int(dnn, 8), int(yed - yst + 1, 8), int(xed - xst + 1, 8)]
          remaining = max(0.0_8, t_budget - (MPI_Wtime() - t_start))
+         call pair_time_start()
          t0 = MPI_Wtime()
          call fe_client%get_tensor(trim(key_prefix)//'/s'//fe_i2s(p - 1)//'/d'//fe_i2s(rank), &
                                    buf, dims, status, wait=.true., consume=.true., timeout=remaining)
          t0 = MPI_Wtime() - t0
+         call pair_time_stop(key_prefix, .false., rank, p-1, size(buf,kind=8)*xb_size)
          fe_t_get = fe_t_get + t0
          fe_pair_time = fe_pair_time + t0
          fe_nget = fe_nget + 1
@@ -1029,6 +1044,7 @@ contains
          call fe_trace_slice(comm, .false., p-1, buf)
          deallocate (buf)
       end do
+      call pair_time_flush(key_prefix, .false.)
       call fe_trace_pairs(.false.)
       deallocate (bounds)
    end subroutine fe_da_get_pairs
@@ -1076,10 +1092,12 @@ contains
          call pack_pair_shard(shard, dnn, lmem, fe_peer_table(3, p), fe_peer_table(4, p), &
                                  fe_peer_table(1, p), fe_peer_table(2, p), buf)
          dims = [int(lmem, 8), int(dnn, 8), int(yl, 8), int(xl, 8)]
+         call pair_time_start()
          t0 = MPI_Wtime()
          call fe_client%put_tensor(trim(key_prefix)//'/s'//fe_i2s(rank)//'/d'//fe_i2s(p - 1), &
                                    buf, dims, status)
          t0 = MPI_Wtime() - t0
+         call pair_time_stop(key_prefix, .true., rank, p-1, size(buf,kind=8)*yb_size)
          fe_t_put = fe_t_put + t0
          fe_pair_time = fe_pair_time + t0
          fe_nput = fe_nput + 1
@@ -1092,6 +1110,7 @@ contains
          call fe_trace_slice(comm, .true., p-1, buf)
          deallocate (buf)
       end do
+      call pair_time_flush(key_prefix, .true.)
       call fe_trace_pairs(.true.)
       deallocate (shards)
    end subroutine fe_nn_put_pairs
@@ -1140,10 +1159,12 @@ contains
          allocate (buf(lmem*dnn*yl*xl))
          dims = [int(lmem, 8), int(dnn, 8), int(yl, 8), int(xl, 8)]
          remaining = max(0.0_8, t_budget - (MPI_Wtime() - t_start))
+         call pair_time_start()
          t0 = MPI_Wtime()
          call fe_client%get_tensor(trim(key_prefix)//'/s'//fe_i2s(p - 1)//'/d'//fe_i2s(rank), &
                                    buf, dims, status, wait=.true., consume=.true., timeout=remaining)
          t0 = MPI_Wtime() - t0
+         call pair_time_stop(key_prefix, .false., rank, p-1, size(buf,kind=8)*yb_size)
          fe_t_get = fe_t_get + t0
          fe_pair_time = fe_pair_time + t0
          fe_nget = fe_nget + 1
@@ -1158,6 +1179,7 @@ contains
          call fe_trace_slice(comm, .false., p-1, buf)
          deallocate (buf)
       end do
+      call pair_time_flush(key_prefix, .false.)
       call fe_trace_pairs(.false.)
       deallocate (shards)
    end subroutine fe_nn_get_pairs

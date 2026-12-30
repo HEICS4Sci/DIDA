@@ -51,6 +51,12 @@ if (WITH_FE_SDK)
     message(FATAL_ERROR "WITH_FE_SDK=ON requires FE_SDK_ROOT=<engine SDK build output> (contains include/ and lib/libfusionengine_data.a)")
   endif ()
   include_directories(${FE_SDK_ROOT}/include)
+  # Earlier tensor-store SDKs support point-to-point exchange but do not
+  # export the collective types in fusionengine_data.mod.
+  file(STRINGS "${FE_SDK_ROOT}/include/fusionengine_data.h" fe_a2av_api REGEX "fs_data_alltoallv_f32")
+  if (NOT fe_a2av_api)
+    target_compile_definitions(coupler PRIVATE DIDA_FE_PUTGET_ONLY)
+  endif ()
   add_definitions(-DWITH_FE_SDK)
   # Fortran wrapper first: it references the C core in libfusionengine_data.a
   target_link_libraries(coupler ${FE_SDK_ROOT}/lib/libfusionengine_fortran.a

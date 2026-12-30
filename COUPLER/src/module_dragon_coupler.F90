@@ -7,6 +7,7 @@ module dragon_coupler
    use mpi
    use coupler_config, only: comm_middleware, num_lat, num_lon, svr_ensemble, da_group, da_group_num, &
       ai_use_python, ai_share_process, init_enabled, init_from_nn, decouple_enabled
+   use pair_layout, only: pair_time_start, pair_time_stop, pair_time_flush
    use pair_layout, only: pack_pair_tile, unpack_pair_tile, pack_pair_shard, unpack_pair_shard
    implicit none
    private
@@ -111,11 +112,14 @@ contains
       character(len=128) :: key
       integer(c_int) :: rc
       write(key, "(2a,i0,a,i0)") trim(prefix), "/s", merge(rank,peer,sending), "/d", merge(peer,rank,sending)
+      ! Layout records are exchanged before opened becomes true.
+      if (opened) call pair_time_start()
       if (sending) then
          rc = client_put(trim(key)//c_null_char, ptr, nbytes)
       else
          rc = client_get(trim(key)//c_null_char, ptr, nbytes)
       end if
+      if (opened) call pair_time_stop(prefix, sending, rank, peer, nbytes)
       if (rc /= 0) call fail(comm, merge("put ", "get ", sending)//trim(key))
 #else
       call fail(comm, "Dragon client unavailable")
@@ -195,6 +199,7 @@ contains
          if (.not. sending) call unpack_pair_tile(buf, tile, svr_ensemble, dnn, yed-yst+1, xed-xst+1, lo, hi)
          deallocate(buf)
       end do
+      call pair_time_flush(key, sending)
       events = events + 1
    end subroutine
 
@@ -218,6 +223,7 @@ contains
          if (.not. sending) call unpack_pair_shard(buf, shard, dnn, lmem, x1, x2, y1, y2)
          deallocate(buf)
       end do
+      call pair_time_flush(key, sending)
       events = events + 1
    end subroutine
 
