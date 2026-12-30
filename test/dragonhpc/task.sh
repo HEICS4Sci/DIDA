@@ -10,6 +10,9 @@ echo "MPI launcher=$(command -v mpirun) prefix=${OPAL_PREFIX:?site HMPI not load
 export UCX_TLS=sm,tcp,self UCX_NET_DEVICES=enp26s0f0
 args=(--mca rmaps_rank_file_physical true -x PATH -x LD_LIBRARY_PATH -x OPAL_PREFIX -x UCX_TLS -x UCX_NET_DEVICES)
 if [[ $mode == probe ]]; then
+    for sock in /opt/batch/agent/work/container_${CCS_JOB_ID}_*/${CCS_JOB_ID}_drun.socket; do
+        if [[ -S $sock ]]; then echo "Donau socket=$sock"; fi
+    done
     exec mpirun --bind-to none --map-by ppr:1:node -np 2 -x PATH -x LD_LIBRARY_PATH -x OPAL_PREFIX \
         bash -c 'echo "probe rank=$OMPI_COMM_WORLD_RANK host=$(hostname -s)"; hostname -s > "$PWD/probe.$OMPI_COMM_WORLD_RANK"'
 fi

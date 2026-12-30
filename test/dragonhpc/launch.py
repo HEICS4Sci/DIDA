@@ -24,10 +24,15 @@ if __name__ == "__main__":
     os.environ["DRAGON_FE_EXTERNAL_IP_ADDR"] = addr
     port = 18000 + 20 * (int(os.environ["CCS_JOB_ID"]) % 500)
     print(f"Donau HMPI hosts={hosts} nic={nic} mode={mode}", flush=True)
-    # Preserve only the site's MPI launch settings, never the backend rank identity.
-    os.environ["DIDA_SITE_MCA"] = json.dumps({
-        k: v for k, v in os.environ.items() if k in ("PATH", "LD_LIBRARY_PATH", "OPAL_PREFIX") or k.startswith(("OMPI_MCA_plm", "OMPI_MCA_ras"))
-    })
+    # The Dragon head can be on the second host. dstart must address the
+    # batch container's socket even when the HMPI parent runs on the first.
+    site = {k: v for k, v in os.environ.items()
+            if k in ("PATH", "LD_LIBRARY_PATH", "OPAL_PREFIX")
+            or k.startswith(("OMPI_MCA_plm", "OMPI_MCA_ras"))
+            or (k.startswith(("CCS_", "DONAU_")) and
+                not re.search("TOKEN|SECRET|PASS|KEY|CRED|AUTH|ENV|COOKIE", k, re.I))}
+    os.environ["DIDA_SITE_MCA"] = json.dumps(site)
+    print(f"Site settings={sorted(site)}", flush=True)
     flags = []
     if mode.removesuffix("-ping") in ("ddict", "queue"):
         flags = ["--attachable"]

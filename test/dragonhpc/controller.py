@@ -24,6 +24,7 @@ def run_task(script, directory, mode, role, expected):
     site = json.loads(env.pop("DIDA_SITE_MCA"))
     env.update({key: site[key] for key in ("PATH", "LD_LIBRARY_PATH", "OPAL_PREFIX")})
     if role == "gtc":
+        env = {k: v for k, v in env.items() if not k.startswith(("CCS_", "DONAU_"))}
         env.update(site)
     else:
         for key in ("DRAGON_ATTACH_DIR", "DRAGON_ATTACH_TOKEN"):
