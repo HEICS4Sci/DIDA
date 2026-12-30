@@ -24,6 +24,19 @@ export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 OMP_PROC_BIND=false OMP_WAIT_POL
 export UCX_TLS=sm,tcp,self UCX_RNDV_THRESH=512K UCX_NET_DEVICES=enp26s0f0
 export GTC_GAP=1 GTC_DEVICE=enp26s0f0 GTC_SLOT_BENCH=1
 export PYTHONPATH="$base/FusionEngine/src:$base/FusionEngine"
+trials=(a-mpi a-8-event a-8-1 a-8-2 a-8-4 b-8-4 b-8-2 b-8-1 b-8-event b-mpi)
+if [[ ${3:-} == shm ]]; then
+    fe=$src/FusionEngine
+    sdk=$run/.runs/fe-sdk
+    CC=mpicc FC=mpifort AR=ar CFLAGS="-O2 -g -include $fe/benchmarks/dataexchange/gtc/dida_compare.h" \
+        bash "$fe/src/fusionengine/dataexchange/redis/native/build.sh" --output-dir "$sdk" \
+        --hiredis-source "$HOME/fusionengine-gate-tools/redis-7.2.11/deps/hiredis"
+    mpicc -O2 -Wall -std=c99 -I"$sdk/include" "$fe/tests/assets/native/shm_slot_probe.c" \
+        "$sdk/lib/libfusionengine_data.a" -ldl -lpthread -lrt -o slot_probe
+    # Reverse each block and alternate the position of the MPI reference.
+    trials=(a-mpi a-8-1 a-8-shm b-8-shm b-8-1 b-mpi
+            c-8-1 c-8-shm c-mpi d-mpi d-8-shm d-8-1)
+fi
 cxx=(mpicxx -O3 -Wall -std=c++14 -fopenmp -I"$sdk/include" -I"$src/LIB/GTC/include" -I"$src/LIB/GTC/src")
 # Only these two translation units include the private transport handle.
 for unit in trans_fe trans_fe_run; do
@@ -43,7 +56,7 @@ opts=(-x PATH -x LD_LIBRARY_PATH -x PYTHONPATH -x GTC_GAP -x GTC_DEVICE -x GTC_S
 for i in {0..31}; do
     echo "rank $i=$(sed -n "$((i/16+1))p" nodes) slot=$((38*(i%16)))" >>ranks
 done
-for trial in a-mpi a-8-event a-8-1 a-8-2 a-8-4 b-8-4 b-8-2 b-8-1 b-8-event b-mpi; do
+for trial in "${trials[@]}"; do
     echo "$trial" >>order
     echo "$(date -Ins) BEGIN $trial"
     mode=bridge
@@ -56,6 +69,8 @@ for trial in a-mpi a-8-event a-8-1 a-8-2 a-8-4 b-8-4 b-8-2 b-8-1 b-8-event b-mpi
         echo 'export DIDA_FE_WAIT=45 GTC_SLOT_BENCH=1'
         if [[ $trial == *-8-[124] ]]; then
             echo "export DIDA_FE_GTC3_SYNC=slots DIDA_FE_GTC3_SLOTS=${trial##*-}"
+        elif [[ $trial == *-8-shm ]]; then
+            echo "export DIDA_FE_GTC3_SYNC=shm DIDA_FE_GTC3_SLOTS=1"
         fi
     } >"$dir/dida_job.env"
     date +%s.%N >"$trial/begin"
@@ -75,5 +90,5 @@ for trial in a-mpi a-8-event a-8-1 a-8-2 a-8-4 b-8-4 b-8-2 b-8-1 b-8-event b-mpi
     [[ $(grep -h '^\[checked\]' "$dir"/ranklogs/rank_*.log | wc -l) == 896 ]]
     echo "$(date -Ins) END $trial"
 done
-tar czf "../slots-$CCS_JOB_ID.tar.gz" nodes ranks hashes order mock.out a-* b-*
+tar czf "../slots-$CCS_JOB_ID.tar.gz" nodes ranks hashes order mock.out "${trials[@]}"
 echo SLOTS_OK

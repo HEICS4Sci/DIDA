@@ -47,9 +47,16 @@ double monotonic()
     return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
-int mock_put(const char *key, const void *buffer, size_t count, size_t item)
+int mock_put(const char *key, const void *buffer, size_t count, size_t item,
+             double timeout = 0, int *occupied = nullptr)
 {
-    std::lock_guard<std::mutex> lock(store.mutex);
+    std::unique_lock<std::mutex> lock(store.mutex);
+    if (occupied) {
+        *occupied = store.values.count(key) != 0;
+        if (!store.wake.wait_for(lock, std::chrono::duration<double>(timeout),
+                                 [&] { return !store.values.count(key); }))
+            return FS_DATA_TIMEOUT;
+    }
     if ((!strncmp(key, "gtc3/data/", 10) || !strncmp(key, "gtc3/free/", 10)) &&
         store.values.count(key)) return FS_DATA_SHAPE_MISMATCH;
     const unsigned char *p = (const unsigned char *)buffer;
@@ -67,7 +74,10 @@ int mock_get(const char *key, void *buffer, size_t count, size_t item, int wait,
         if (it != store.values.end()) {
             if (it->second.size() != count * item) return FS_DATA_SHAPE_MISMATCH;
             memcpy(buffer, it->second.data(), count * item);
-            if (consume) store.values.erase(it);
+            if (consume) {
+                store.values.erase(it);
+                store.wake.notify_all();
+            }
             return FS_DATA_OK;
         }
         if (!wait) return FS_DATA_NOT_FOUND;
@@ -101,6 +111,22 @@ void fs_data_close(fs_data_client *client) { delete client; }
 const char *fs_data_error_message(const fs_data_client *client) { return client->error; }
 
 int fs_data_outcome_unknown(const fs_data_client *client) { return client->unknown; }
+
+#ifdef FS_DATA_HAS_SHM_SLOT
+int fs_data_shm_put_slot_f32(fs_data_client *, const char *key, const float *buffer, size_t count,
+                             uint32_t, const uint64_t *, int, double timeout, int *occupied)
+{
+    int seen;
+    return mock_put(key, buffer, count, sizeof(float), timeout, occupied ? occupied : &seen);
+}
+
+int fs_data_shm_put_slot_f64(fs_data_client *, const char *key, const double *buffer, size_t count,
+                             uint32_t, const uint64_t *, int, double timeout, int *occupied)
+{
+    int seen;
+    return mock_put(key, buffer, count, sizeof(double), timeout, occupied ? occupied : &seen);
+}
+#endif
 
 int fs_data_put_f32(fs_data_client *, const char *key, const float *buffer, size_t count, uint32_t,
                     const uint64_t *, int, double)
@@ -167,6 +193,12 @@ struct Case {
 };
 
 const Case CASES[] = {
+#ifdef FS_DATA_HAS_SHM_SLOT
+    {"shm single f32", 3, 5, 40, 30, 7, 10, 4, 1, 12, GTC_FE_SYNC_SHM, OK, NO_FAULT, 1},
+    {"shm single f64", 5, 3, 40, 30, 7, 10, 8, 0, 12, GTC_FE_SYNC_SHM, OK, NO_FAULT},
+    {"shm bad depth", 2, 3, 33, 17, 4, 8, 4, 1, 2, GTC_FE_SYNC_SHM, FAIL_FAST, NO_FAULT, 2},
+    {"shm peer death", 4, 4, 32, 24, 5, 6, 4, 1, 4, GTC_FE_SYNC_SHM, TIMEOUT, DIES_AT_EVENT, 1},
+#endif
     {"invalid slot depth", 2, 3, 33, 17, 4, 8, 4, 1, 2, GTC_FE_SYNC_SLOTS, FAIL_FAST, NO_FAULT, 3},
     {"slots init only", 3, 5, 40, 30, 7, 10, 4, 1, 0, GTC_FE_SYNC_SLOTS, OK, NO_FAULT, 4},
     {"slots short plan", 3, 5, 40, 30, 7, 10, 4, 0, 2, GTC_FE_SYNC_SLOTS, OK, NO_FAULT, 4},
@@ -349,7 +381,7 @@ int rank_main(const Case &c, int gid, const std::vector<Box> &da, const std::vec
     int wrong_status = GTC_FE_OK;
 
     for (int e = 0; e < n_events; e++) {
-        if (c.sync == GTC_FE_SYNC_SLOTS && gid == e % (c.da + c.nn))
+        if ((c.sync == GTC_FE_SYNC_SLOTS || c.sync == GTC_FE_SYNC_SHM) && gid == e % (c.da + c.nn))
             std::this_thread::sleep_for(std::chrono::milliseconds(5));
         int plan, kind, seq;
         long long tag;
@@ -464,7 +496,7 @@ bool run_case(const Case &c, bool verbose)
         store.values.clear();
     }
     set_env("DIDA_FE_WAIT", c.outcome == TIMEOUT ? "0.3" : "10");
-    const char *mode = c.sync == GTC_FE_SYNC_EVENT ? "event" :
+    const char *mode = c.sync == GTC_FE_SYNC_SHM ? "shm" : c.sync == GTC_FE_SYNC_EVENT ? "event" :
                        c.sync == GTC_FE_SYNC_SLOTS ? "slots" : "stage";
     set_env("DIDA_FE_GTC3_SYNC", mode);
     set_env("DIDA_FE_GTC3_SLOTS", c.slots ? std::to_string(c.slots).c_str() : NULL);

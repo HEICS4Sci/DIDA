@@ -25,6 +25,12 @@ export DIDA_FE_GTC3_SLOTS=2
 
 回放固定使用 enp26s0f0 和每节点 8 个 SHM 服务核。原生 MPI、FE event、1、2、4 槽串行正反各执行一次。每次 14 个双向往返中，取第 5 至 10 次，确保三个深度都要校验先前的释放记录，也都需要为后续写入发布记录。`[gtc-slots]` 依次记录深度、从 0 开始的方向轮次、槽号、检查数、发布数、首次检查未命中数、检查总秒数和发布总秒数。检查耗时包括读记录的固定代价，单独的 `[slot-final]` 记录收尾开始及结束时间。
 
+## SHM 单槽对照
+
+两端同时设置 `DIDA_FE_GTC3_SYNC=shm` 和 `DIDA_FE_GTC3_SLOTS=1`。需要带 `FS_DATA_HAS_SHM_SLOT` 的 FE SDK、由首次写入方持有的本机 SHM 键和固定的单发送者、单接收者顺序。接收者仍执行原子消费，发送者在写入时由 SHM 检查空槽。任意传输失败都必须终止本次交换。保留最终全组确认。原有 `slots` 模式仍可用于显式释放记录的对照。
+
+将 FE 源码放在本次 DIDA 快照的 `FusionEngine/` 下，向双节点脚本 `ls2_slots.sh` 追加第三个参数 `shm`。脚本编译带计时的 C SDK，三组共用同一回放程序。每组启动四次，每次取第 5 至第 10 个往返。计时结束后第一轮 SHM 组继续做双节点单槽协议探针。`[gtc-shm-slot]` 的三列分别为方向轮次、单槽写入次数和持锁观察到尚未消费数据的次数。
+
 ## 构建和运行
 
 - 在独立 DIDA 工作树中保留 KP 的 `check.sh`、`compile.sh`、`kp.sourceme`、依赖库及 `test/scripts`。当前脚本的目录约定为 `~/DIDA-master/build-fe-gtc-clock01` 和 `~/FE-gtc-clock01`。FE 示例启动目录为 `launch`，使用本次 FE 源码及配套的 CoupledTask 启动示例。其他输入包括离线 hiredis 源码、绑核探针和已确认的 64 个参考输出，具体位置见脚本。

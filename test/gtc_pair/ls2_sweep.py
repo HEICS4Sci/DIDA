@@ -143,6 +143,16 @@ def trial(comm, hosts, index, name):
             codes = comm.allgather(rc)
             if any(codes):
                 raise RuntimeError(f"Replay failed {codes}")
+            # Exercise the real producer/consumer pair after data counters
+            # and event timing have closed, while both owners are still up.
+            if name == "a-8-shm":
+                with open(role+"-slot-probe.log", "w") as out:
+                    probe = subprocess.run(
+                        ["../slot_probe", role], env=dict(env, FUSIONENGINE_TASK_RANK="0"),
+                        stdout=out, stderr=subprocess.STDOUT, timeout=45)
+                codes = comm.allgather(probe.returncode)
+                if any(codes):
+                    raise RuntimeError(f"SHM slot probe failed {codes}")
         finally:
             owner.stdin.close()
             if owner.wait(timeout=20):

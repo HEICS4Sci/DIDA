@@ -178,11 +178,23 @@ void expected_event(const gtc_fe *fe, int index, int *plan, int *kind, int *seq)
  * wait_seconds. A failed get leaves nothing to unpack: the caller returns
  * before touching its field. */
 
-int sdk_put(gtc_fe *fe, const char *key, const void *data, long long count, int type_code)
+int sdk_put(gtc_fe *fe, const char *key, const void *data, long long count, int type_code,
+            int *occupied)
 {
     const uint64_t shape = (uint64_t)count;
     int status;
-    if (type_code == GTC_FE_TYPE_F64)
+    if (occupied) {
+#ifdef FS_DATA_HAS_SHM_SLOT
+        if (type_code == GTC_FE_TYPE_F64)
+            status = fs_data_shm_put_slot_f64(fe->client, key, (const double *)data, (size_t)count,
+                                              1, &shape, FS_ORDER_C, fe->wait_seconds, occupied);
+        else
+            status = fs_data_shm_put_slot_f32(fe->client, key, (const float *)data, (size_t)count,
+                                              1, &shape, FS_ORDER_C, fe->wait_seconds, occupied);
+#else
+        return fail(fe, GTC_FE_E_NOSDK, "need a FusionEngine SDK with SHM slots");
+#endif
+    } else if (type_code == GTC_FE_TYPE_F64)
         status = fs_data_put_f64(fe->client, key, (const double *)data, (size_t)count, 1, &shape,
                                  FS_ORDER_C, fe->wait_seconds);
     else
@@ -718,7 +730,8 @@ int build_plan(gtc_fe *fe, const std::vector<int> &colors, const std::vector<int
              fe->role == GTC_FE_ROLE_DA ? "da" : "nn", fe->rank, fe->gid, fe->host_name,
              fe->da_procs, fe->nn_procs, fe->n_events,
              fe->sync_mode == GTC_FE_SYNC_STAGE ? "stage" :
-             fe->sync_mode == GTC_FE_SYNC_EVENT ? "event" : "slots",
+             fe->sync_mode == GTC_FE_SYNC_EVENT ? "event" :
+             fe->sync_mode == GTC_FE_SYNC_SHM ? "shm" : "slots",
              fe->slots, fe->cross_pairs, rows->size(),
              send_elems, recv_elems, *first_use / 1048576.0, *steady / 1048576.0,
              largest_frame / 1048576.0);
@@ -988,6 +1001,16 @@ gtc_fe *gtc_fe_create(int role, int rank, int size, int da_procs, int nn_procs,
         double number = 0.0;
         const char *sync = getenv("DIDA_FE_GTC3_SYNC");
         if (sync && !strcmp(sync, "event")) fe->sync_mode = GTC_FE_SYNC_EVENT;
+        else if (sync && !strcmp(sync, "shm")) {
+#ifdef FS_DATA_HAS_SHM_SLOT
+            fe->sync_mode = GTC_FE_SYNC_SHM;
+            if (getenv("DIDA_FE_GTC3_SLOTS") &&
+                (!env_int("DIDA_FE_GTC3_SLOTS", &value) || value != 1))
+                rc = fail(fe, GTC_FE_E_ENV, "DIDA_FE_GTC3_SYNC=shm requires exactly one slot");
+#else
+            rc = fail(fe, GTC_FE_E_NOSDK, "DIDA_FE_GTC3_SYNC=shm requires an SDK with SHM slots");
+#endif
+        }
         else if (sync && !strcmp(sync, "slots")) {
             fe->sync_mode = GTC_FE_SYNC_SLOTS;
             fe->slots = 2;
@@ -1000,7 +1023,7 @@ gtc_fe *gtc_fe_create(int role, int rank, int size, int da_procs, int nn_procs,
             }
         }
         else if (sync && *sync && strcmp(sync, "stage"))
-            rc = fail(fe, GTC_FE_E_ENV, "invalid DIDA_FE_GTC3_SYNC='%s' (stage/event/slots)", sync);
+            rc = fail(fe, GTC_FE_E_ENV, "invalid DIDA_FE_GTC3_SYNC='%s' (stage/event/slots/shm)", sync);
         if (!rc && env_positive("DIDA_FE_WAIT", &number)) fe->wait_seconds = number;
         if (!rc && env_int("DIDA_FE_GTC3_VERBOSE", &value)) fe->verbose = value != 0;
         if (!rc) {

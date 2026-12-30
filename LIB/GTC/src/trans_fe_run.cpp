@@ -11,7 +11,9 @@
  * gids: when the root has collected every "up", the whole window has been
  * consumed, and nobody rewrites a key before "go" comes back down. In slots
  * mode only final uses the tree. A consumer releases a slot after a successful
- * consuming get, and the next writer on that edge checks the exact generation. */
+ * consuming get, and the next writer on that edge checks the exact generation.
+ * The SHM variant uses one writer and one ordered consumer per key. The
+ * backend only admits a new value after the preceding consume releases it. */
 
 #include "gtc_fe_impl.h"
 
@@ -147,6 +149,8 @@ int run_event(gtc_fe *fe, gtc_trans_mstage *sm, T *data, const int strides[4], i
     double pack = 0, put = 0, get = 0, fwd = 0, unpack = 0, sync = 0;
     long long puts = 0, gets = 0;
     const bool local = fe->sync_mode == GTC_FE_SYNC_SLOTS;
+    const bool shm_slot = fe->sync_mode == GTC_FE_SYNC_SHM;
+    int full_slots = 0;
     const int generation = fe->generation[plan];
     const int slot = generation % fe->slots;
     const int rounds = plan == GTC_FE_PLAN_D2N ? fe->n_cycles : fe->n_events - fe->n_cycles;
@@ -206,8 +210,11 @@ int run_event(gtc_fe *fe, gtc_trans_mstage *sm, T *data, const int strides[4], i
             }
             snprintf(key, sizeof key, GTC_FE_KEY("data/%s/%d/%d/%d/%d"), PLAN_NAME[plan], s, me,
                      pg.peer_rank, slot);
-            const int rc = sdk_put(fe, key, sbuf + pg.buf_offset, pg.total_count, fe->type_code);
+            int occupied = 0;
+            const int rc = sdk_put(fe, key, sbuf + pg.buf_offset, pg.total_count, fe->type_code,
+                                   shm_slot ? &occupied : nullptr);
             if (rc) return rc;
+            full_slots += occupied;
             puts++;
         }
         const double t2 = now_seconds();
@@ -306,6 +313,8 @@ int run_event(gtc_fe *fe, gtc_trans_mstage *sm, T *data, const int strides[4], i
     fprintf(stderr, "[gtc-clock] %.9f %.9f %.9f\n", event_begin,
             complete_begin != 0 ? complete_begin : done, done);
     if (fs_gtc_trace_emit) fs_gtc_trace_emit(fe->client);
+    if (shm_slot)
+        fprintf(stderr, "[gtc-shm-slot] %d %lld %d\n", generation, puts, full_slots);
     if (local)
         fprintf(stderr, "[gtc-slots] %d %d %d %d %d %d %.9f %.9f\n", fe->slots, generation,
                 slot, acquired, released, misses, acquire_time, release_time);
@@ -419,7 +428,7 @@ int gtc_fe_final(gtc_fe *fe)
     if (fe->events_done != fe->n_events)
         return fail(fe, GTC_FE_E_STATE, "final after %d of %d agreed events", fe->events_done,
                     fe->n_events);
-    if (fe->sync_mode == GTC_FE_SYNC_SLOTS) {
+    if (fe->sync_mode == GTC_FE_SYNC_SLOTS || fe->sync_mode == GTC_FE_SYNC_SHM) {
         // No participant may tear down a service while a peer is still reading.
         const int rc = gtc_fe_detail::tree_finish(fe, fe->n_events, -1);
         if (rc) return rc;

@@ -56,6 +56,7 @@ namespace gtc_fe_detail {
 /* Retain the stage/event wire values, including for old binaries. */
 inline int sync_code(const gtc_fe *fe)
 {
+    if (fe->sync_mode == GTC_FE_SYNC_SHM) return 10;  /* distinct from slot depths 1,2,4,8 */
     return fe->sync_mode == GTC_FE_SYNC_SLOTS ? 1 + fe->slots : fe->sync_mode;
 }
 
@@ -114,7 +115,8 @@ const char PLAN_NAME[2][4] = {"n2d", "d2n"};
 /* Adds context to the message a failed SDK call already left behind. */
 int fail_after(gtc_fe *fe, int code, const char *what, int gid);
 /* Field data: count elements of the registered precision (F32 or F64). */
-int sdk_put(gtc_fe *fe, const char *key, const void *data, long long count, int type_code);
+int sdk_put(gtc_fe *fe, const char *key, const void *data, long long count, int type_code,
+            int *occupied = nullptr);
 /* Always waits (bounded by wait_seconds); consume=1 removes the key. */
 int sdk_get(gtc_fe *fe, const char *key, void *data, long long count, int consume, int type_code);
 /* Control records are always f64, whatever the field precision is. */

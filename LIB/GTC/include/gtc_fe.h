@@ -15,7 +15,9 @@
  * All calls are blocking and collective over both tasks in the agreed event
  * order (INIT, then D2N and N2D per cycle). They never call MPI.
  * DIDA_FE_GTC3_SYNC=slots selects local completion for run. Set
- * DIDA_FE_GTC3_SLOTS=1,2,4 or 8 (default 2). All ranks must call final. */
+ * DIDA_FE_GTC3_SLOTS=1,2,4 or 8 (default 2). With SYNC=shm the local
+ * SHM writer waits for one free slot without exchanging explicit credits.
+ * All ranks must call final. */
 
 #include <stdint.h>
 
@@ -46,7 +48,7 @@ enum { GTC_FE_TYPE_F32 = 1, GTC_FE_TYPE_F64 = 2 };
 /* Fastest..slowest array axes: (w,z,y,x) is the DA tile, (x,y,z,w) the NN shard. */
 enum { GTC_FE_LAYOUT_WZYX = 0, GTC_FE_LAYOUT_XYZW = 1 };
 /* Global stage or event confirmation, or local completion with bounded peer slots. */
-enum { GTC_FE_SYNC_STAGE = 0, GTC_FE_SYNC_EVENT = 1, GTC_FE_SYNC_SLOTS = 2 };
+enum { GTC_FE_SYNC_STAGE = 0, GTC_FE_SYNC_EVENT = 1, GTC_FE_SYNC_SLOTS = 2, GTC_FE_SYNC_SHM = 3 };
 
 /* Blocking handshake; returns NULL only when the handle cannot be allocated.
  * *status is GTC_FE_OK or a GTC_FE_E_* code; on failure the handle still carries
