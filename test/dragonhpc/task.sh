@@ -1,0 +1,25 @@
+#!/bin/bash
+# A Dragon-managed task owns the mpirun process and propagates its exit status.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd -P)
+mode=$1
+role=$2
+node=$(hostname -s)
+echo "task=$role host=$node pid=$$ allowed=$(awk '/Cpus_allowed_list/ {print $2}' /proc/self/status)"
+export UCX_TLS=sm,tcp,self UCX_NET_DEVICES=enp26s0f0
+args=(--mca rmaps_rank_file_physical true -x PATH -x LD_LIBRARY_PATH -x UCX_TLS -x UCX_NET_DEVICES)
+if [[ $mode == probe ]]; then
+    exec mpirun --bind-to none --map-by ppr:1:node -np 2 -x PATH -x LD_LIBRARY_PATH \
+        bash -c 'echo "probe rank=$OMPI_COMM_WORLD_RANK host=$(hostname -s)"; hostname -s > "$PWD/probe.$OMPI_COMM_WORLD_RANK"'
+fi
+if [[ $role == gtc ]]; then
+    exec mpirun --rankfile "$PWD/gtc.ranks" "${args[@]}" -n 32 bash "$here/rank.sh" "$PWD" gtc world
+fi
+export DRAGON_EXCHANGE=$mode
+export DIDA_DRAGON_DESCRIPTORS="$PWD/descriptors"
+export DIDA_DRAGON_DA_SIZE=16 DIDA_DRAGON_NN_SIZE=16 DIDA_DRAGON_TIMEOUT=180
+export DIDA_DRAGON_ROLE=$role
+exec mpirun --host "$node:16" --rankfile "$PWD/$node.ranks" "${args[@]}" \
+    -x DRAGON_ATTACH_TOKEN -x DRAGON_ATTACH_DIR -x DRAGON_EXCHANGE -x DIDA_DRAGON_DESCRIPTORS \
+    -x DIDA_DRAGON_DA_SIZE -x DIDA_DRAGON_NN_SIZE -x DIDA_DRAGON_ROLE -x DIDA_DRAGON_TIMEOUT \
+    -n 16 bash "$here/rank.sh" "$PWD" "$mode" "$role"
